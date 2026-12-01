@@ -385,7 +385,7 @@ def test_a_four_leg_cage_is_kept_over_three_the_detailer_would_change() -> None:
 
 
 def test_symmetric_faces_with_no_moment_keep_the_bottom_floor() -> None:
-    """Shear alone: both faces carry at least the 1.8‰ of b·h a design lays on a bare bottom (2.70 cm²)."""
+    """Shear alone: both faces carry at least the 1.8‰ of b·h a design lays on a bare bottom (3.24 cm²)."""
     beam = _symmetric_beam(symmetric_faces=True)
     beam.design([Forces(label="V", V_z=60 * kN)])
 
@@ -516,3 +516,53 @@ def test_no_axial_force_no_warning() -> None:
     beam.design([Forces(label="ULS", M_y=60 * kNm, V_z=40 * kN)])
 
     assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]
+
+
+# --- third review ---------------------------------------------------------------------
+
+
+def test_min_bars_per_face_steps_down_when_its_bars_do_not_close() -> None:
+    """Three bars on a 20 cm web fit only as Ø12 and Ø16 in two layers, short of the moment: two that close."""
+    concrete, steel = _aci()
+    forces = [Forces(label="M+", M_y=72 * kNm, V_z=24 * kN), Forces(label="M-", M_y=-43.2 * kNm, V_z=24 * kN)]
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=20 * cm,
+        height=30 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=3),
+    )
+    beam.design(forces)
+
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in beam.flexure_checks) <= 1.0
+    assert beam.verification_status["resistance"] == "passed"
+
+
+@pytest.mark.parametrize("d_b", [10, 20])
+def test_min_bars_per_face_lays_exactly_that_many(d_b: int) -> None:
+    """Five bars' area is asked a hair under, so round-off does not turn five bars into six."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=50 * cm,
+        height=60 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=5, minimum_longitudinal_diameter=d_b * mm),
+    )
+    beam.design([Forces(label="M+", M_y=150 * kNm, V_z=40 * kN)])
+
+    assert beam.reinforcement.top.n_bars == 5
+
+
+def test_four_legs_with_less_left_pending_are_kept_over_three() -> None:
+    """Three legs leave the compression bars pending and the detailer proposing four; four leave only the former."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=50 * cm, height=40 * cm, c_c=35 * mm)
+    beam.design([Forces(label="M+", M_y=404.6 * kNm, V_z=170 * kN), Forces(label="M-", M_y=-526 * kNm, V_z=170 * kN)])
+
+    assert beam.reinforcement.transverse.n_legs == 4
+    assert "transverse_legs_added_for_compression_support" not in [w.code for w in beam.warnings]

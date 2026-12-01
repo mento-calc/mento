@@ -1298,9 +1298,15 @@ class Rebar:
         # the section cannot hold is no reason to leave the face bare.
         search = design_code(self.beam.concrete).longitudinal_rebar
         n = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0) if self.mode != "slab" else 0
+        # A design that does not close with that many bars asks for fewer
+        # (RectangularBeam._design_flexure).
+        limit = getattr(self.beam, "_min_face_bars_limit", None)
+        if limit is not None:
+            n = min(n, limit)
         while True:
             self._min_face_bars = n
-            asked = max(A_s_req, self._face_floor(n).to(A_s_req.units))
+            # A hair under n bars' area, so the n bars that make it exactly are not lost to round-off.
+            asked = max(A_s_req, (self._face_floor(n) * (1 - 1e-9)).to(A_s_req.units))
             result = search(self, asked, A_s_max, mech_cover)
             table = self._long_combos_df
             # Done when a layout carries what was asked; a table holding only
