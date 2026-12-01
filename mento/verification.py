@@ -104,6 +104,7 @@ WARNING_CATEGORY: dict[str, str] = {
     "depth_too_small_for_one_layer": "resistance",
     "stirrups_required": "resistance",
     "force_component_not_checked": "resistance",
+    "axial_force_not_in_flexure": "resistance",
     "Av_below_min": "resistance",
     "stirrup_spacing_exceeds_max_l": "failed",
     "stirrup_spacing_exceeds_max_w": "failed",
@@ -148,7 +149,12 @@ def verification_status(beam: RectangularBeam) -> dict[str, str]:
     flexure, shear = beam.flexure_checks, beam.shear_checks
     strength_failed = any(not item.complies for item in flexure) or any(item.DCR > 1 for item in shear)
     warnings = beam.warnings
-    outside = {"axial_load_beyond_beam", "force_component_not_checked", "column_force_component_not_checked"}
+    outside = {
+        "axial_load_beyond_beam",
+        "force_component_not_checked",
+        "column_force_component_not_checked",
+        "axial_force_not_in_flexure",
+    }
     strength_failed = strength_failed or any(
         warning_category(w.code) == "resistance" and w.code not in outside for w in warnings
     )

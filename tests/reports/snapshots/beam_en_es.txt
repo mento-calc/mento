@@ -123,10 +123,10 @@ Resistencia total al corte           VRd       155.15  kN
 Verificación de corte máximo                       ✅
 Factor de Utilización                DCR        0.967  ✅ 
 
-Verificación                              Estado               Notas de detallado
-------------------------------  ---------------------------  --------------------
-Resistencia                     Cumple (chequeos modelados)
-Detallado (chequeos modelados)           Pendiente 
+Verificación                     Estado      Notas de detallado
+------------------------------  ---------  --------------------
+Resistencia                     Pendiente
+Detallado (chequeos modelados)  Pendiente 
 
 
 
@@ -229,7 +229,7 @@ Verificación de corte máximo |  | ✅ |
 Factor de Utilización | DCR | 0.97 | ✅
 Resistencia y detallado
 Verificación | Estado | Notas de detallado
-Resistencia | Cumple (chequeos modelados) | 
+Resistencia | Pendiente | 
 Detallado (chequeos modelados) | Pendiente | 
 
 ### results
@@ -252,6 +252,7 @@ Shear reinforcing 1 stirrup Ø8 mm @ 29 cm · 14.2 cm between legs (max 34.31 cm
 1 stirrup Ø8 mm @ 29 cm
 
 ### warnings
+axial_force_not_in_flexure: N_x = 20 kN no se considera en flexión: las barras se diseñan y verifican sólo para M_y, y únicamente el corte lee N_x.
 compression_detailing_en_pending: Mento no verifica la sujeción de barras comprimidas EN (§9.2.1.2(3), 15φ).
 
 ### plot

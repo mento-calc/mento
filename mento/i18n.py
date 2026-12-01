@@ -258,6 +258,13 @@ ES.update(
             "{component} = {value} está dado pero no se verifica: este elemento lee sólo N_x, V_z y M_y."
         ),
         (
+            "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "
+            "and only the shear reads N_x."
+        ): (
+            "N_x = {value} no se considera en flexión: las barras se diseñan y verifican sólo para M_y, "
+            "y únicamente el corte lee N_x."
+        ),
+        (
             "The section is not tension-controlled (§{clause}): A_s = {A_s} on the {face} exceeds "
             "A_s,max = {A_s_max}. It does not comply, even where its capacity covers the moment."
         ): (

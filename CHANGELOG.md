@@ -26,6 +26,10 @@ from the release history and are summaries rather than complete lists.
   more). `RectangularBeam(..., max_layers=1)`
   keeps every face in one layer, as `Footing.max_layers` does. All default to the
   behaviour before.
+- **Warning `axial_force_not_in_flexure`** (#231): a beam, slab strip or footing combination
+  with `N_x` ≠ 0 says that its flexure design and check leave `N_x` out (only the shear
+  reads it), and `verification_status` reads its resistance as pending. N–M flexure for
+  beams is not implemented.
 - **`BeamSettings(target_DCR=0.95)`: a strength margin for the design** (#230). Every face
   is sized to a flexural DCR of at most the target, while A_s,min and its 4/3 relief
   (ACI 318-19 / CIRSOC 201-25 §9.6.1.3) read the real moments, so the margin adds no

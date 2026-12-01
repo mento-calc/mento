@@ -58,6 +58,7 @@ from mento.design_warnings import (
     skin_warnings,
     spacing_warnings,
     unread_force_warnings,
+    axial_flexure_warnings,
 )
 from mento.verification import resolve_legs, validate_supported_forces, verification_status
 from mento.forces import Forces
@@ -1478,6 +1479,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self._flexure_checks.append(capture_flexure_check(self, force.label, state, force))
             self._flexure_warnings.extend(flexure_warnings(self, combination_label(force.label, position), state))
             self._flexure_warnings.extend(unread_force_warnings(force, combination_label(force.label, position)))
+            self._flexure_warnings.extend(axial_flexure_warnings(force, combination_label(force.label, position)))
             self._note_compression_face(force, state)
         self._flexure_checked = True
         return tuple(self._flexure_checks)
@@ -1658,6 +1660,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self._flexure_checks.append(capture_flexure_check(self, force.label, state, force))
             self._flexure_warnings.extend(flexure_warnings(self, combination_label(force.label, position), state))
             self._flexure_warnings.extend(unread_force_warnings(force, combination_label(force.label, position)))
+            self._flexure_warnings.extend(axial_flexure_warnings(force, combination_label(force.label, position)))
 
             # Extract the DCR values for top and bottom from the results
             current_dcr_top = self._DCRb_top

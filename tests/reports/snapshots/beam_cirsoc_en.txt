@@ -129,7 +129,7 @@ Demand Capacity Ratio                DCR         0.97  ✅
 
 Verification                         Status            Detailing notes
 ---------------------------  ----------------------  -----------------
-Resistance                   Pass (modelled checks)
+Resistance                          Pending
 Detailing (modelled checks)  Pass (modelled checks) 
 
 
@@ -237,7 +237,7 @@ Max shear check |  | ✅ |
 Demand Capacity Ratio | DCR | 0.97 | ✅
 Resistance and detailing
 Verification | Status | Detailing notes
-Resistance | Pass (modelled checks) | 
+Resistance | Pending | 
 Detailing (modelled checks) | Pass (modelled checks) | 
 
 ### results
@@ -260,7 +260,7 @@ Shear reinforcing 1 stirrup Ø8 mm @ 15 cm · 14.2 cm between legs (max 40 cm), 
 1 stirrup Ø8 mm @ 15 cm
 
 ### warnings
-
+axial_force_not_in_flexure: N_x = 20 kN is not taken in flexure: the bars are designed and checked for M_y alone, and only the shear reads N_x.
 
 ### plot
 20 cm

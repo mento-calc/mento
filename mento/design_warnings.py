@@ -188,6 +188,12 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     adjacent legs across it, past the limit of Table 10.7.6.5.2.
 ``column_shear_exceeds_section_limit``
     The shear passes the most the section can carry, however it is tied.
+``axial_force_not_in_flexure``
+    A combination of a beam, slab strip or footing gives an axial force
+    ``N_x``, which the flexure design and check leave out: the bars are sized
+    and their DCR computed for ``M_y`` alone. Only the shear reads ``N_x``.
+    The flexure result is then not a verification of that combination, and
+    ``verification_status`` reads its resistance as pending.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not
     checked. (Under EN 1992-1-1 a circle reads it to tell whether it is
@@ -330,6 +336,10 @@ _MESSAGES: Dict[str, str] = {
     "stirrups_required": "The section has no stirrups and requires shear reinforcement A_v = {A_v_req}.",
     "force_component_not_checked": (
         "{component} = {value} is given but not checked: this element reads only N_x, V_z and M_y."
+    ),
+    "axial_force_not_in_flexure": (
+        "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "
+        "and only the shear reads N_x."
     ),
     "Av_below_min": "The stirrups provide A_v = {A_v}, below the minimum A_v,min = {A_v_min}.",
     "stirrup_spacing_exceeds_max_l": "Stirrup spacing along the member: {s} exceeds the maximum {s_max}.",
@@ -996,6 +1006,14 @@ def unread_force_warnings(force: "Forces", label: str) -> List[_Raw]:
                 )
             )
     return found
+
+
+def axial_flexure_warnings(force: "Forces", label: str) -> List[_Raw]:
+    """``axial_force_not_in_flexure`` when ``force`` gives an ``N_x``: the flexure of a beam leaves it out (issue #231)."""
+    value = force.N_x
+    if value.magnitude == 0:
+        return []
+    return [_Raw("axial_force_not_in_flexure", {"value": value}, None, label, severity=abs(float(value.magnitude)))]
 
 
 def collect(raws: List[_Raw]) -> Tuple[DesignWarning, ...]:

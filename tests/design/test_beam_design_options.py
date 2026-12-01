@@ -484,3 +484,35 @@ def test_the_default_target_dcr_changes_nothing() -> None:
 def test_target_dcr_is_validated(value: object) -> None:
     with pytest.raises(ValueError, match="target_DCR"):
         BeamSettings(target_DCR=value)
+
+
+# --- #231 -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("N", [300, -300])
+def test_an_axial_force_left_out_of_flexure_is_warned(N: float) -> None:
+    """#231: N_x reaches only the shear; the flexure says it did not take it, and resistance is pending."""
+    import mento
+
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
+    beam.design([Forces(label="ULS", N_x=N * kN, M_y=60 * kNm, V_z=40 * kN)])
+
+    warning = next(w for w in beam.warnings if w.code == "axial_force_not_in_flexure")
+    assert warning.values["value"] == N * kN
+    assert warning.combinations == ("ULS",)
+    assert beam.verification_status["resistance"] == "pending"
+    mento.set_language("es")
+    try:
+        spanish = next(w for w in beam.warnings if w.code == "axial_force_not_in_flexure")
+        assert "no se considera en flexión" in spanish.message
+    finally:
+        mento.set_language("en")
+
+
+def test_no_axial_force_no_warning() -> None:
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
+    beam.design([Forces(label="ULS", M_y=60 * kNm, V_z=40 * kN)])
+
+    assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]
