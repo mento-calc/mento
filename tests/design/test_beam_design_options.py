@@ -692,3 +692,32 @@ def test_target_dcr_warning_survives_a_check_of_the_designed_forces() -> None:
     beam.check(forces)
 
     assert "target_DCR_not_met" in [w.code for w in beam.warnings]
+
+
+def test_target_dcr_warning_is_judged_again_on_the_section_as_it_is() -> None:
+    """A check of the designed moments re-judges: in any order, with the target now set, and dropped for others."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.9),
+    )
+    a, b = Forces(label="A", M_y=230 * kNm, V_z=60 * kN), Forces(label="B", M_y=-120 * kNm, V_z=60 * kN)
+    beam.design([a, b])
+    beam.check([b, a])
+    warning = next(w for w in beam.warnings if w.code == "target_DCR_not_met")
+    assert warning.values["DCR"] == pytest.approx(max(c.bottom.DCR for c in beam.flexure_checks), abs=1e-3)
+
+    beam.settings.target_DCR = 1.0  # type: ignore[union-attr]
+    beam.check([a, b])
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+    beam.settings.target_DCR = 0.9  # type: ignore[union-attr]
+    beam.check([a, b])
+    assert "target_DCR_not_met" in [w.code for w in beam.warnings]
+    beam.check([Forces(label="C", M_y=100 * kNm, V_z=60 * kN)])
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]

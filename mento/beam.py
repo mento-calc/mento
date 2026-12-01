@@ -1497,8 +1497,6 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._flexure_checks = []
         self._flexure_warnings = []
         self._compression_faces = set()
-        if not self._designing and self._moments_key(forces) != self._target_forces:
-            self._target_warnings = []
         for position, force in enumerate(forces, 1):
             state = self._run_flexure_check(force, report=False)
             self._flexure_checks.append(capture_flexure_check(self, force.label, state, force))
@@ -1507,6 +1505,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self._flexure_warnings.extend(axial_flexure_warnings(force, combination_label(force.label, position)))
             self._note_compression_face(force, state)
         self._flexure_checked = True
+        self._rejudge_target(forces)
         return tuple(self._flexure_checks)
 
     def _note_compression_face(self, force: Forces, state: Any) -> None:
@@ -1652,8 +1651,6 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         validate_supported_forces(self, forces)
         # A check of its own is not the design the target was asked of:
         # target_DCR_not_met is the design's verdict on its own forces.
-        if not self._designing and self._moments_key(forces) != self._target_forces:
-            self._target_warnings = []
         max_dcr_top: float = 0
         max_dcr_bot: float = 0
         limiting_case_top = None
@@ -1727,6 +1724,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         # Mark shear as checked
         self._flexure_checked = True
+        self._rejudge_target(forces)
 
         return all_results
 
@@ -2124,8 +2122,20 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
     @staticmethod
     def _moments_key(forces: list[Forces]) -> Tuple[float, ...]:
-        """The moments of ``forces``, in N·mm, to tell the forces a design ran on from others."""
-        return tuple(round(float(force._M_y.to("N*mm").magnitude), 6) for force in forces)
+        """The moments of ``forces``, in N·mm and in order, to tell the forces a design ran on from others."""
+        return tuple(sorted(round(float(force._M_y.to("N*mm").magnitude), 6) for force in forces))
+
+    def _rejudge_target(self, forces: list[Forces]) -> None:
+        """After a check of its own: ``target_DCR_not_met`` judged again on it, if it ran on the moments designed for.
+
+        Judged on the fresh check and the target now set, so a stirrup, a
+        material or a target changed since the design is read as it is; a
+        check of other moments drops the design's verdict.
+        """
+        if self._designing:
+            return
+        same = self._target_forces != () and self._moments_key(forces) == self._target_forces
+        self._target_warnings = target_dcr_warnings(self) if same else []
 
     def _round_done(self, verdict: _Verdict) -> bool:
         """Whether a design round can stop: it passes, sits on the legs, meets the preferred limit, its cage

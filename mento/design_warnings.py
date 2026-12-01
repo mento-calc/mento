@@ -199,8 +199,8 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     past 1, which ``As_below_required`` reports): the design found no layout
     that reaches the margin asked for -- which need not mean none exists; a
     looser target can end on a closer one. The design's verdict on its own
-    forces: a check of the same moments keeps it; one of other moments, or
-    bars or stirrups set by hand, drop it.
+    forces: a check of the same moments judges it again on the section as it
+    is; one of other moments, or bars or stirrups set by hand, drop it.
     Informative: the section still carries its moment.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not
