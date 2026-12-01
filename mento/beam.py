@@ -2026,8 +2026,19 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             parity = 1 - legs % 2
             start_legs = n_min if parity == 1 else n_min + 1
             start = (start_legs // 2 if start_legs % 2 == 0 else start_legs / 2, self._stirrup_d_b, self._stirrup_s_l)
-            # As many rounds as the first parity had: the stirrup the shear
-            # design picks for the other count moves the bars again.
+            # First the stirrups alone, on the bars the section has: the cage
+            # of the other count can take them as they are.
+            self._leg_parity = parity
+            try:
+                self.design_shear(forces)
+            finally:
+                self._leg_parity = None
+            verdict = self._round_verdict(forces)
+            if verdict.passes and verdict.seated and verdict.preferred and not verdict.cage:
+                return
+            # Then as many rounds as the first parity had: the stirrup the
+            # shear design picks for the other count moves the bars again. Each
+            # redesigns the flexure, so the section ends on a round recorded.
             for _ in range(self._DESIGN_ROUNDS):
                 self._redesign_from(start, forces, parity=parity)
                 verdict = self._round_verdict(forces)
