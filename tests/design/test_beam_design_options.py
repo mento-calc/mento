@@ -350,3 +350,63 @@ def test_max_layers_defaults_to_two() -> None:
 def test_max_layers_is_validated(value: int) -> None:
     with pytest.raises(ValueError, match="max_layers"):
         _one_layer_beam(value)
+
+
+# --- second review --------------------------------------------------------------------
+
+
+def test_min_bars_per_face_never_trades_strength_for_bar_count() -> None:
+    """Five bars fit the 25 cm web only as Ø10, too thin for 200 kN·m: fewer bars that carry it."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=5),
+    )
+    beam.design([Forces(label="M+", M_y=200 * kNm, V_z=40 * kN)])
+
+    assert beam.flexure_checks[0].bottom.DCR <= 1.0
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_a_four_leg_cage_is_kept_over_three_the_detailer_would_change() -> None:
+    """Three legs passed, with the detailer proposing four for the compression bars; four detail cleanly."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=60 * cm, height=40 * cm, c_c=35 * mm)
+    beam.design([Forces(label="M+", M_y=346.8 * kNm, V_z=204 * kN), Forces(label="M-", M_y=-450.8 * kNm, V_z=204 * kN)])
+
+    assert beam.reinforcement.transverse.n_legs == 4
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
+
+
+def test_symmetric_faces_with_no_moment_keep_the_bottom_floor() -> None:
+    """Shear alone: both faces carry at least the 1.8‰ of b·h a design lays on a bare bottom (2.70 cm²)."""
+    beam = _symmetric_beam(symmetric_faces=True)
+    beam.design([Forces(label="V", V_z=60 * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert beam.reinforcement.bottom.A_s.to("cm**2").magnitude >= 0.0018 * 30 * 60
+
+
+def test_settings_validate_a_value_set_later_and_keep_their_units() -> None:
+    settings = BeamSettings()
+    with pytest.raises(ValueError, match="min_bars_per_face"):
+        settings.min_bars_per_face = -3
+    # Metric settings on a US customary beam: the mounting bar keeps its 8 mm, as the other fields do.
+    from mento.units import inch, psi
+
+    RectangularBeam(
+        label="B",
+        concrete=Concrete_ACI_318_19(name="C4", f_c=4000 * psi),
+        steel_bar=SteelBar(name="G60", f_y=60000 * psi),
+        width=12 * inch,
+        height=20 * inch,
+        c_c=1.5 * inch,
+        settings=settings,
+    )
+    assert settings.mounting_bar_diameter == 8 * mm

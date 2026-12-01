@@ -1300,7 +1300,12 @@ class Rebar:
         n = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0) if self.mode != "slab" else 0
         while True:
             self._min_face_bars = n
-            result = search(self, max(A_s_req, self._face_floor(n).to(A_s_req.units)), A_s_max, mech_cover)
-            if n == 0 or not self._long_combos_df.empty:
+            asked = max(A_s_req, self._face_floor(n).to(A_s_req.units))
+            result = search(self, asked, A_s_max, mech_cover)
+            table = self._long_combos_df
+            # Done when a layout carries what was asked; a table holding only
+            # the search's fallback -- the most steel it fit, short of it --
+            # means that many bars fit only in bars too thin to carry it.
+            if n == 0 or (not table.empty and table["total_as"].iloc[0] >= asked * (1 - 1e-9)):
                 return result
             n -= 1

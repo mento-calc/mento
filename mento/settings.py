@@ -88,7 +88,9 @@ class BeamSettings:
     that many do not: ``min_bars_per_face=2`` with
     ``minimum_longitudinal_diameter=12 * mm`` puts at least 2Ø12 on top and
     bottom. They are reported in ``reinforcement`` and credited in strength,
-    as compression steel where the face is compressed. A bottom no moment
+    as compression steel where the face is compressed -- and, like the
+    faces of ``symmetric_faces``, the stirrup design adds no crossties to
+    brace them where they need some (``cage_detailing_infeasible``). A bottom no moment
     pulls still takes the 1.8‰ of the gross section a design gives it when
     that is more. Practice, not a code minimum; slabs and footings ignore it.
 
@@ -173,6 +175,9 @@ class BeamSettings:
         # first pass, since a beam runs this again once it knows its units.
         if not hasattr(self, "_mounting_follows_minimum"):
             self._mounting_follows_minimum = self.mounting_bar_diameter is _NOT_SET
+            # The defaults the other fields took: a beam in other units does
+            # not move them, so it does not move the mounting bar either.
+            self._built_unit_system = self.unit_system
 
         for f in fields(self):
             if not f.init or f.name == "unit_system":
@@ -186,6 +191,10 @@ class BeamSettings:
 
         self._follow_minimum()
 
+        self._validate()
+
+    def _validate(self) -> None:
+        """The checks a value set later has to pass as well as one given at construction."""
         if self.max_bars_per_layer < 1:
             raise ValueError("max_bars_per_layer must be at least 1")
         if isinstance(self.design_options, bool) or not isinstance(self.design_options, int) or self.design_options < 1:
@@ -199,7 +208,8 @@ class BeamSettings:
     def _follow_minimum(self) -> None:
         """Put the mounting bar a design was not given at the larger of its default and the longitudinal minimum."""
         if getattr(self, "_mounting_follows_minimum", False) and self.minimum_longitudinal_diameter is not _NOT_SET:
-            defaults = self._imperial_defaults if self.unit_system == "imperial" else self._metric_defaults
+            built = getattr(self, "_built_unit_system", self.unit_system)
+            defaults = self._imperial_defaults if built == "imperial" else self._metric_defaults
             object.__setattr__(
                 self,
                 "mounting_bar_diameter",
@@ -212,13 +222,21 @@ class BeamSettings:
         Setting ``mounting_bar_diameter`` once the settings exist makes it a
         given value, which no longer follows.
         """
+        built = hasattr(self, "_mounting_follows_minimum")
+        before = getattr(self, name, _NOT_SET)
         object.__setattr__(self, name, value)
-        if not hasattr(self, "_mounting_follows_minimum"):
+        if not built:
             return  # still being built: __post_init__ settles it
         if name == "mounting_bar_diameter":
             object.__setattr__(self, "_mounting_follows_minimum", False)
-        elif name in ("minimum_longitudinal_diameter", "unit_system"):
+        elif name == "minimum_longitudinal_diameter":
             self._follow_minimum()
+        elif name in ("min_bars_per_face", "symmetric_faces", "max_bars_per_layer", "design_options"):
+            try:
+                self._validate()
+            except ValueError:
+                object.__setattr__(self, name, before)  # a rejected value leaves the settings as they were
+                raise
 
     def __str__(self) -> str:
         """Returns only the current settings, excluding class defaults."""

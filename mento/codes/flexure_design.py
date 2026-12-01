@@ -1023,7 +1023,16 @@ def _run_flexure_design(
         if table.empty:
             return
         # In the search's own order, which weighs steel, bar count and layers.
-        rows = [row for _, row in table.iterrows() if _mech_cover(row) is not None]
+        # A face no moment pulls asks for no strength, only the floor a
+        # design lays on it -- the 1.8‰ of a bare bottom -- which nothing
+        # else holds it to: the layout keeps it.
+        floor = max(
+            A_req_bot if not pulled["bot"] else 0 * (cm**2),
+            A_req_top if not pulled["top"] and not pulled["bot"] else 0 * (cm**2),
+        )
+        rows = [
+            row for _, row in table.iterrows() if _mech_cover(row) is not None and row["total_as"] >= floor * (1 - 1e-9)
+        ]
         best: Optional[tuple] = None
         best_row: Any = None
 
@@ -1045,7 +1054,13 @@ def _run_flexure_design(
             # limits: a section too small for them. The lighter layouts below
             # it come closer within the limits (tension-controlled under ACI
             # 318-19 §9.3.3.1) than heavier ones past them.
-            trial([row for row in _depth_front("top", 0.85 * asked) if _mech_cover(row) is not None])
+            trial(
+                [
+                    row
+                    for row in _depth_front("top", 0.85 * asked)
+                    if _mech_cover(row) is not None and row["total_as"] >= floor * (1 - 1e-9)
+                ]
+            )
         if best_row is None:
             return
         _apply_pair(self, best_row, best_row)

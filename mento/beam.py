@@ -85,6 +85,19 @@ def _positive_or_none(value: Quantity) -> Optional[Quantity]:
     return value if value.magnitude > 0 else None
 
 
+#: Detailing warnings that say a design round's cage, or the support of its
+#: compression bars, is not settled (see RectangularBeam._cage_detailable).
+_CAGE_NOT_CLEAN = frozenset(
+    {
+        "cage_detailing_infeasible",
+        "transverse_legs_added_for_compression_support",
+        "compression_detailing_pending",
+        "compression_detailing_failed",
+        "compression_detailing_en_pending",
+    }
+)
+
+
 class _Verdict(NamedTuple):
     """What values-only checks of the section as it stands found, over every combination.
 
@@ -2000,9 +2013,9 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         # kept the lighter (issue #224). The other one is a different cage:
         # three legs ask the first layer of a face in tension for a bar at the
         # middle leg, four leave less room between them. When no round came
-        # out clean, the parity not taken is tried as well: under EN 1992-1-1
-        # a 40x30 at -300 kN·m keeps x_u/d within delta = 0.85 on four legs
-        # and not on three.
+        # out clean, the parity not taken is tried as well: a CIRSOC 30x40
+        # whose lighter three legs leave a cage the detailer rejects details
+        # cleanly on four.
         row = getattr(self, "_best_rebar_design", None)
         n_min = int(row.get("n_legs_min", 0) or 0) if row is not None else 0
         legs = leg_count(self)
@@ -2068,16 +2081,15 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         return verdict
 
     def _cage_detailable(self) -> bool:
-        """Whether the base cage of the section as it stands can be detailed (``verification_status`` reads the same)."""
-        if self._stirrups_optional or not self._stirrup_n:
-            return True
-        from mento.cage_detailing import CageDetailingError, build_cage_detailing
+        """Whether the cage of the section as it stands details cleanly: nothing failed, and nothing left pending
+        about the cage or the support of its compression bars.
 
-        try:
-            build_cage_detailing(self, include_skin=False)
-        except CageDetailingError as error:
-            return error.reason in ("unsupported_bend", "compression_support_search")
-        return True
+        The detailing warnings ``verification_status`` reads, of the base cage
+        and the compression bars only: a three-leg cage the detailer wants as
+        four is no better than one it rejects when four legs detail cleanly.
+        """
+        codes = {w.code for w in self.warnings}
+        return not codes & _CAGE_NOT_CLEAN
 
     def _redesign_from(
         self, stirrup: Optional[Tuple[float, Quantity, Quantity]], forces: list[Forces], parity: Optional[int] = None
