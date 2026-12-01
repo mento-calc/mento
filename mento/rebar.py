@@ -1015,13 +1015,12 @@ class Rebar:
             and d <= settings.max_longitudinal_diameter
         ]
 
-    def _face_floor(self) -> Quantity:
-        """The least steel ``BeamSettings.min_bars_per_face`` leaves on a face of a beam: that many of the thinnest bar.
+    def _face_floor(self, n: int) -> Quantity:
+        """The least steel ``n`` bars of ``BeamSettings.min_bars_per_face`` leave on a face of a beam: of the thinnest bar.
 
-        Zero when the setting is 0 (the default), on a slab strip, or when no
+        Zero when ``n`` is 0 (the default), on a slab strip, or when no
         diameter is allowed.
         """
-        n = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0)
         diameters = self._valid_longitudinal_diameters()
         if self.mode == "slab" or n <= 0 or not diameters:
             return 0 * _CM2
@@ -1291,11 +1290,17 @@ class Rebar:
         # compression is held by mounting bars where it has none.
         on_legs = tension and self.mode != "slab"
         self._min_layer_bars = leg_count(self.beam) if on_legs else 0
+        self._leg_seats = leg_seats(self.beam) if on_legs and self._min_layer_bars else None
         # BeamSettings.min_bars_per_face: at least that many bars of at least
         # minimum_longitudinal_diameter on every face of a beam, whatever the
         # moment (issue #228), so a face asked for nothing is laid out with them.
-        if self.mode != "slab":
-            self._min_face_bars = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0)
-            A_s_req = max(A_s_req, self._face_floor().to(A_s_req.units))
-        self._leg_seats = leg_seats(self.beam) if on_legs and self._min_layer_bars else None
-        return design_code(self.beam.concrete).longitudinal_rebar(self, A_s_req, A_s_max, mech_cover)
+        # Where that many do not fit the width, as many as do: a preference
+        # the section cannot hold is no reason to leave the face bare.
+        search = design_code(self.beam.concrete).longitudinal_rebar
+        n = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0) if self.mode != "slab" else 0
+        while True:
+            self._min_face_bars = n
+            result = search(self, max(A_s_req, self._face_floor(n).to(A_s_req.units)), A_s_max, mech_cover)
+            if n == 0 or not self._long_combos_df.empty:
+                return result
+            n -= 1

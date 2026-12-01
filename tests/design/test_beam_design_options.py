@@ -85,6 +85,21 @@ def test_the_default_and_an_explicit_mounting_diameter_are_unchanged() -> None:
     assert explicit.mounting_bar_diameter == 16 * mm
 
 
+def test_the_mounting_bar_follows_a_minimum_changed_later() -> None:
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=40 * cm, c_c=35 * mm)
+    beam.settings.minimum_longitudinal_diameter = 12 * mm  # type: ignore[union-attr]
+    assert beam.settings.mounting_bar_diameter == 12 * mm  # type: ignore[union-attr]
+    beam.design([Forces(label="ULS", M_y=30 * kNm, V_z=30 * kN)])
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+    # One set by hand no longer follows.
+    settings = BeamSettings()
+    settings.mounting_bar_diameter = 10 * mm
+    settings.minimum_longitudinal_diameter = 16 * mm
+    assert settings.mounting_bar_diameter == 10 * mm
+
+
 # --- #224 -----------------------------------------------------------------------------
 
 
@@ -107,6 +122,35 @@ def test_a_section_that_needs_four_legs_keeps_four() -> None:
     from mento.rebar import Rebar
 
     assert Rebar(beam).min_legs_along_width(10 * mm, 20 * cm) == 4
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "forces"),
+    [
+        (40, 30, [Forces(label="C1", M_y=161.28 * kNm, V_z=96 * kN)]),
+        (
+            50,
+            70,
+            [Forces(label="C1", M_y=1433.6 * kNm, V_z=704 * kN), Forces(label="C2", M_y=-860.16 * kNm, V_z=704 * kN)],
+        ),
+    ],
+)
+def test_a_cage_that_details_on_four_legs_is_not_traded_for_three_that_do_not(
+    width: int, height: int, forces: list
+) -> None:
+    """Three legs were the lighter stirrups here, and their cage could not be detailed; four details cleanly.
+
+    The design tries the other parity when its round does not come out clean.
+    """
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B", concrete=concrete, steel_bar=steel, width=width * cm, height=height * cm, c_c=35 * mm
+    )
+    beam.design(forces)
+
+    assert beam.reinforcement.transverse.n_legs == 4
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
 
 
 # --- #225 -----------------------------------------------------------------------------
@@ -173,6 +217,26 @@ def test_symmetric_faces_under_a_one_way_moment() -> None:
     assert beam.verification_status["resistance"] == "passed"
 
 
+def test_symmetric_faces_on_a_section_too_small_stays_tension_controlled() -> None:
+    """A section no layout carries: the closest within §9.3.3.1, not a heavier one past it."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=20 * cm,
+        height=30 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(symmetric_faces=True),
+    )
+    beam.design([Forces(label="M+", M_y=72 * kNm, V_z=24 * kN), Forces(label="M-", M_y=-93.6 * kNm, V_z=24 * kN)])
+
+    codes = {w.code for w in beam.warnings}
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert "not_tension_controlled" not in codes
+    assert "section_too_small_for_moment" in codes
+
+
 def test_without_symmetric_faces_nothing_changes() -> None:
     beam = _symmetric_beam()
     beam.design(_REVERSING)
@@ -213,6 +277,25 @@ def test_min_bars_per_face_zero_changes_nothing() -> None:
     assert beam.reinforcement.top.layers == ()
 
 
+def test_min_bars_per_face_that_do_not_fit_leave_as_many_as_fit() -> None:
+    """Four bars do not fit a 20 cm web beside the vibrator: the design lays as many as do, and passes."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=20 * cm,
+        height=30 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=4),
+    )
+    beam.design([Forces(label="M+", M_y=14.4 * kNm, V_z=96 * kN), Forces(label="M-", M_y=-18.72 * kNm, V_z=96 * kN)])
+
+    assert beam.reinforcement.top.n_bars >= 3
+    assert beam.reinforcement.bottom.n_bars >= 3
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
 @pytest.mark.parametrize("value", [-1, 1.5, True, 13])
 def test_min_bars_per_face_is_validated(value: object) -> None:
     with pytest.raises(ValueError, match="min_bars_per_face"):
@@ -236,11 +319,23 @@ def _one_layer_beam(max_layers: int | None) -> RectangularBeam:
 
 
 def test_max_layers_one_keeps_every_face_in_one_layer() -> None:
+    """Where one layer carries the moments, a design held to one layer passes with it on both faces."""
+    one = _one_layer_beam(1)
+    forces = [Forces(label="M+", M_y=180 * kNm, V_z=80 * kN), Forces(label="M-", M_y=-120 * kNm, V_z=80 * kN)]
+    one.design(forces)
+
+    assert one._n3_b == 0 and one._n4_b == 0
+    assert one._n3_t == 0 and one._n4_t == 0
+    assert one.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_max_layers_one_ends_a_moment_no_layer_carries_as_a_short_design() -> None:
+    """260 kN·m in 25x50: no single layer fits more than 2Ø32, and the design says it is short."""
     beam = _one_layer_beam(1)
     beam.design([Forces(label="M+", M_y=260 * kNm, V_z=80 * kN)])
 
     assert beam._n3_b == 0 and beam._n4_b == 0
-    assert beam._n3_t == 0 and beam._n4_t == 0
+    assert "As_below_required" in {w.code for w in beam.warnings}
 
 
 def test_max_layers_defaults_to_two() -> None:

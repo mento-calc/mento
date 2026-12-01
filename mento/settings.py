@@ -84,7 +84,8 @@ class BeamSettings:
 
     ``min_bars_per_face`` (default 0) asks a beam design for at least that
     many bars of at least ``minimum_longitudinal_diameter`` on every face,
-    whatever the moment, in the first layer: ``min_bars_per_face=2`` with
+    whatever the moment, in the first layer -- as many as fit the width when
+    that many do not: ``min_bars_per_face=2`` with
     ``minimum_longitudinal_diameter=12 * mm`` puts at least 2Ø12 on top and
     bottom. They are reported in ``reinforcement`` and credited in strength,
     as compression steel where the face is compressed. A bottom no moment
@@ -96,6 +97,9 @@ class BeamSettings:
     compression counted as compression steel, laid out under the rules of
     both faces (the vibrator's gap of the top, the spacing caps of a face in
     tension). Its alternatives are not offered: each would change one face.
+    Heavy equal faces are counted as compression steel, and the stirrup
+    design adds no crossties to brace them: where they need some, the cage
+    is reported as not detailable (``cage_detailing_infeasible``).
 
     ``design_options`` is how many alternatives a design keeps per group of
     bars -- each face of longitudinal steel and the stirrups -- for
@@ -177,10 +181,10 @@ class BeamSettings:
             current_value = getattr(self, f.name)
 
             if current_value is _NOT_SET:
-                setattr(self, f.name, defaults[f.name])
+                # Past __setattr__: a default is not a value given.
+                object.__setattr__(self, f.name, defaults[f.name])
 
-        if self._mounting_follows_minimum:
-            self.mounting_bar_diameter = max(defaults["mounting_bar_diameter"], self.minimum_longitudinal_diameter)
+        self._follow_minimum()
 
         if self.max_bars_per_layer < 1:
             raise ValueError("max_bars_per_layer must be at least 1")
@@ -191,6 +195,30 @@ class BeamSettings:
             raise ValueError("min_bars_per_face must be an integer from 0 to max_bars_per_layer")
         if not isinstance(self.symmetric_faces, bool):
             raise ValueError("symmetric_faces must be True or False")
+
+    def _follow_minimum(self) -> None:
+        """Put the mounting bar a design was not given at the larger of its default and the longitudinal minimum."""
+        if getattr(self, "_mounting_follows_minimum", False) and self.minimum_longitudinal_diameter is not _NOT_SET:
+            defaults = self._imperial_defaults if self.unit_system == "imperial" else self._metric_defaults
+            object.__setattr__(
+                self,
+                "mounting_bar_diameter",
+                max(defaults["mounting_bar_diameter"], self.minimum_longitudinal_diameter),
+            )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Keep a mounting bar not given in step with ``minimum_longitudinal_diameter`` changed later.
+
+        Setting ``mounting_bar_diameter`` once the settings exist makes it a
+        given value, which no longer follows.
+        """
+        object.__setattr__(self, name, value)
+        if not hasattr(self, "_mounting_follows_minimum"):
+            return  # still being built: __post_init__ settles it
+        if name == "mounting_bar_diameter":
+            object.__setattr__(self, "_mounting_follows_minimum", False)
+        elif name in ("minimum_longitudinal_diameter", "unit_system"):
+            self._follow_minimum()
 
     def __str__(self) -> str:
         """Returns only the current settings, excluding class defaults."""

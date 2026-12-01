@@ -849,7 +849,8 @@ def _geometric_minimum_ACI_318_19(self: "RectangularBeam") -> float:
 
     The design adopts it where the codes ask for no minimum and a member still
     needs its bottom steel -- no moment, or a 4/3 relief that would leave less.
-    The check holds no face to it: with no moment there is no minimum.
+    The check holds the bottom of a slab strip or a footing with no moment to
+    it; a beam's, none (issue #226).
     """
     sec = section_floats(self)
     return (1.8 / 1000) * sec.width * sec.height
@@ -1293,13 +1294,16 @@ def _check_flexure_ACI_318_19(self: "RectangularBeam", force: Forces) -> Flexure
 
     st.A_s_min_eff_bot = _effective_minimum_ACI_318_19(self, st.A_s_min_bot, st.A_s_calc_bot)
     st.A_s_min_eff_top = _effective_minimum_ACI_318_19(self, st.A_s_min_top, st.A_s_calc_top)
-    # No moment (a shear-only combination, or the zero side of an envelope):
-    # ACI 318-19 §9.6.1.1 / CIRSOC 201-25 §9.6.1.1 ask for A_s,min only where
-    # the analysis requires tension reinforcement, so neither face has one and
-    # both minima above are zero. The 1.8‰ the design lays on such a bottom
-    # (Case 0 of _calculate_flexural_reinforcement) is this studio's detailing
-    # floor, not a minimum the check holds a face to: a face's minimum is the
-    # one asked by the combinations that put it in tension (issue #226).
+    # No moment (a shear-only combination, or the zero side of an envelope).
+    # A beam: ACI 318-19 §9.6.1.1 / CIRSOC 201-25 §9.6.1.1 ask for A_s,min only
+    # where the analysis requires tension reinforcement, so neither face has
+    # one and both minima above are zero; the 1.8‰ the design lays on such a
+    # bottom (Case 0 of _calculate_flexural_reinforcement) is this studio's
+    # detailing floor, not a minimum the check holds a face to (issue #226).
+    # A slab strip or a footing keeps its bottom held to that floor, as before:
+    # always bottom steel there, and a bare bottom is warned.
+    if st.M_u == 0 and getattr(self, "mode", "beam") != "beam":
+        st.A_s_min_bot = st.A_s_min_eff_bot = _geometric_minimum_ACI_318_19(self)
 
     # Determine the maximum detailing cover dimensions for top and bottom.
     length_unit = CANONICAL[sec.is_imperial]["length"]

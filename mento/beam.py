@@ -1974,7 +1974,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         started from), and :meth:`_record_shortfall` makes sure the face
         that fails says so.
         """
-        verdict = self._flexure_verdict(forces, ("bot", "top"))
+        verdict = self._round_verdict(forces)
         if verdict.passes and verdict.seated and verdict.preferred:
             return
         # Each round's verdict, with the stirrup it started from (None: the
@@ -1987,7 +1987,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         for _ in range(self._DESIGN_ROUNDS):
             start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
             self._redesign_from(start, forces)
-            verdict = self._flexure_verdict(forces, ("bot", "top"))
+            verdict = self._round_verdict(forces)
             if verdict.passes and verdict.seated and verdict.preferred:
                 return
             rounds.append((verdict, start, None))
@@ -2011,7 +2011,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             start_legs = n_min if parity == 1 else n_min + 1
             start = (start_legs // 2 if start_legs % 2 == 0 else start_legs / 2, self._stirrup_d_b, self._stirrup_s_l)
             self._redesign_from(start, forces, parity=parity)
-            verdict = self._flexure_verdict(forces, ("bot", "top"))
+            verdict = self._round_verdict(forces)
             if verdict.passes and verdict.seated and verdict.preferred:
                 return
             rounds.append((verdict, start, parity))
@@ -2044,6 +2044,32 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             else:
                 self._redesign_from(rounds[closest][1], forces)
         self._record_shortfall(forces)
+
+    def _round_verdict(self, forces: list[Forces]) -> _Verdict:
+        """:meth:`_flexure_verdict` of a design round, with whether its cage can be detailed folded into ``seated``.
+
+        A round whose bars sit on the legs but whose base cage the detailer
+        rejects is no better placed than one whose bars do not: an ACI 40x30
+        at 161.28 kN·m details on four legs and not on the three a lighter
+        search kept (issue #224), and only a round that sees the difference
+        tries the other.
+        """
+        verdict = self._flexure_verdict(forces, ("bot", "top"))
+        if verdict.seated and not self._cage_detailable():
+            verdict = verdict._replace(seated=False)
+        return verdict
+
+    def _cage_detailable(self) -> bool:
+        """Whether the base cage of the section as it stands can be detailed (``verification_status`` reads the same)."""
+        if self._stirrups_optional or not self._stirrup_n:
+            return True
+        from mento.cage_detailing import CageDetailingError, build_cage_detailing
+
+        try:
+            build_cage_detailing(self, include_skin=False)
+        except CageDetailingError as error:
+            return error.reason in ("unsupported_bend", "compression_support_search")
+        return True
 
     def _redesign_from(
         self, stirrup: Optional[Tuple[float, Quantity, Quantity]], forces: list[Forces], parity: Optional[int] = None

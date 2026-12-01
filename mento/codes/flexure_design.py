@@ -865,7 +865,7 @@ def _run_flexure_design(
         # again on the same three, so ``design()`` keeps what it found.
         memo: Optional[Dict[tuple, Any]] = getattr(self, "_closest_pair_memo", None)
         memo_key = (
-            int(self._stirrup_n),
+            float(self._stirrup_n),
             float(self._stirrup_d_b.m_as(mm)),
             float(self._stirrup_s_l.m_as(mm)),
             float(max_M_y_bot.m_as(kNm)),
@@ -1026,15 +1026,26 @@ def _run_flexure_design(
         rows = [row for _, row in table.iterrows() if _mech_cover(row) is not None]
         best: Optional[tuple] = None
         best_row: Any = None
-        for row in rows[:_MAX_SYMMETRIC_CANDIDATES]:
-            _apply_pair(self, row, row)
-            within, worst, met = _assess()
-            rank = _rank(within, met, worst)
-            key = (rank, 0.0) if rank <= 1 else (rank, worst)
-            if best is None or key < best:
-                best, best_row = key, row
-            if rank == 0:
-                break
+
+        def trial(candidates: list) -> None:
+            nonlocal best, best_row
+            for row in candidates:
+                _apply_pair(self, row, row)
+                within, worst, met = _assess()
+                rank = _rank(within, met, worst)
+                key = (rank, 0.0) if rank <= 1 else (rank, worst)
+                if best is None or key < best:
+                    best, best_row = key, row
+                if rank == 0:
+                    return
+
+        trial(rows[:_MAX_SYMMETRIC_CANDIDATES])
+        if best is not None and best[0] >= 2:
+            # Nothing that close to the request carries the moments within the
+            # limits: a section too small for them. The lighter layouts below
+            # it come closer within the limits (tension-controlled under ACI
+            # 318-19 §9.3.3.1) than heavier ones past them.
+            trial([row for row in _depth_front("top", 0.85 * asked) if _mech_cover(row) is not None])
         if best_row is None:
             return
         _apply_pair(self, best_row, best_row)

@@ -992,9 +992,10 @@ def _check_flexure_EN_1992_2004(self: "RectangularBeam", force: Forces) -> ENFle
             st.A_s_calc_bot,
         ) = _calculate_flexural_reinforcement_EN_1992_2004(self, st.M_Ed_bot, sec.d_bot, sec.c_mec_top)
         st.c_d_top = 0
-        if st.M_Ed == 0:
-            # No moment puts either face in tension, and §9.2.1.1(1) is a
-            # minimum on the tension reinforcement: none is asked (issue #226).
+        if st.M_Ed == 0 and getattr(self, "mode", "beam") == "beam":
+            # No moment puts either face of a beam in tension, and §9.2.1.1(1)
+            # is a minimum on the tension reinforcement: none is asked (issue
+            # #226). A slab strip or a footing keeps its bottom minimum.
             st.A_s_min_bot = 0.0
         # Calculate the design capacity ratio for the bottom side.
         if st.M_Rd_bot == 0:

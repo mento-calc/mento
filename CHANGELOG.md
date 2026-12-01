@@ -21,8 +21,9 @@ from the release history and are summaries rather than complete lists.
   ranks that carries every combination with the compressed face counted as compression
   steel, under the layout rules of both faces. `BeamSettings(min_bars_per_face=n)` puts at
   least `n` bars of at least `minimum_longitudinal_diameter` on every face, whatever the
-  moment, reported in `reinforcement` and credited in strength (a bottom no moment pulls
-  still takes the 1.8‰ of b·h when that is more). `RectangularBeam(..., max_layers=1)`
+  moment (as many as fit the width when `n` do not), reported in `reinforcement` and
+  credited in strength (a bottom no moment pulls still takes the 1.8‰ of b·h when that is
+  more). `RectangularBeam(..., max_layers=1)`
   keeps every face in one layer, as `Footing.max_layers` does. All default to the
   behaviour before.
 
@@ -31,19 +32,20 @@ from the release history and are summaries rather than complete lists.
 - **The shear design of a beam offers odd counts of legs** (#224): a perimeter stirrup and
   crossties where the spacing allowed across the width needs an odd number of gaps. Of the
   odd count and the even one above it, the design keeps the lighter: a 25x30 that needed
-  three legs got four and a cage its own detailer rejected. A design that does not come out
-  clean with one tries the other.
+  three legs got four and a cage its own detailer rejected. A design whose cage does not
+  come out clean with one tries the other.
 
 - **`mounting_bar_diameter` follows `minimum_longitudinal_diameter` when not given** (#223),
   so raising that minimum alone no longer makes every cage fail. `skin_bar_diameter` keeps
   its 8 mm (No. 3) and is no longer held to `minimum_longitudinal_diameter`, a minimum of the
   flexural steel.
 
-- **A flexure combination with M_y = 0 asks no minimum of either face** (#226): ACI 318-19 /
+- **A beam combination with M_y = 0 asks no minimum of either face** (#226): ACI 318-19 /
   CIRSOC 201-25 §9.6.1.1 and EN 1992-1-1 §9.2.1.1(1) are minima on tension reinforcement.
-  The check held the bottom to 1.8‰ of b·h (EN: its §9.2.1.1(1) minimum), and a shear-only
-  combination or the zero side of an envelope flagged `As_below_min`. The 1.8‰ a design
-  lays on such a bottom stays, as detailing, in `A_s_req`.
+  The check held a beam's bottom to 1.8‰ of b·h (EN: its §9.2.1.1(1) minimum), and a
+  shear-only combination or the zero side of an envelope flagged `As_below_min`. The 1.8‰ a
+  design lays on such a bottom stays, as detailing, in `A_s_req`. Slab strips and footings
+  are unchanged.
 
 ### Fixed
 
