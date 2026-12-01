@@ -131,7 +131,7 @@ class Forces:
         """Axial force along x, positive in compression (default 0 kN)."""
         return self._shown("N_x")
 
-    #: |N_x| up to this, in newtons, is round-off of an analysis, not an axial force.
+    #: An N_x of at most this magnitude, in newtons, is round-off of an analysis, not an axial force.
     AXIAL_TOLERANCE_N = 1e-3
 
     @property
