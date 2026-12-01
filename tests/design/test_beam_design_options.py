@@ -673,3 +673,22 @@ def test_target_dcr_is_not_warned_on_a_section_past_dcr_one() -> None:
     codes = [w.code for w in slab.warnings]
     assert max(max(c.top.DCR, c.bottom.DCR) for c in slab.flexure_checks) > 1.0
     assert "target_DCR_not_met" not in codes
+
+
+def test_target_dcr_warning_survives_a_check_of_the_designed_forces() -> None:
+    """design() then check() on the same forces, the usual notebook sequence, keeps the design's verdict."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.9),
+    )
+    forces = [Forces(label="M+", M_y=230 * kNm, V_z=60 * kN)]
+    beam.design(forces)
+    beam.check(forces)
+
+    assert "target_DCR_not_met" in [w.code for w in beam.warnings]

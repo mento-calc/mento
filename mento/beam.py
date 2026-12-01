@@ -377,8 +377,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._manual_skin_rebar: Optional[ManualSkinRebar] = None
         # Depth of design calls in progress: their own bar placements keep the results.
         self._designing = 0
-        # target_DCR_not_met as the last design found it on its own forces.
+        # target_DCR_not_met as the last design found it on its own forces,
+        # and those forces' moments: a check of the same ones keeps it.
         self._target_warnings: list[Any] = []
+        self._target_forces: Tuple[float, ...] = ()
         # The parity of legs the stirrup search is held to (0 even, 1 odd), or
         # None: only for the round of _settle_design that tries the other one.
         self._leg_parity: Optional[int] = None
@@ -1420,6 +1422,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             all_results = self._design_flexure(forces)
             self._verify_longitudinal_options(forces)
             self._target_warnings = target_dcr_warnings(self)
+            self._target_forces = self._moments_key(forces)
         return all_results
 
     def _design_flexure(self, forces: list[Forces]) -> DataFrame:
@@ -1494,7 +1497,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._flexure_checks = []
         self._flexure_warnings = []
         self._compression_faces = set()
-        if not self._designing:
+        if not self._designing and self._moments_key(forces) != self._target_forces:
             self._target_warnings = []
         for position, force in enumerate(forces, 1):
             state = self._run_flexure_check(force, report=False)
@@ -1649,7 +1652,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         validate_supported_forces(self, forces)
         # A check of its own is not the design the target was asked of:
         # target_DCR_not_met is the design's verdict on its own forces.
-        if not self._designing:
+        if not self._designing and self._moments_key(forces) != self._target_forces:
             self._target_warnings = []
         max_dcr_top: float = 0
         max_dcr_bot: float = 0
@@ -1970,6 +1973,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 self.check_flexure(forces)
                 self._verify_longitudinal_options(forces)
                 self._target_warnings = target_dcr_warnings(self)
+                self._target_forces = self._moments_key(forces)
         finally:
             del self._closest_pair_memo
 
@@ -2117,6 +2121,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             if shear_parity is not None:
                 self._design_shear_with_parity(forces, shear_parity)
         self._record_shortfall(forces)
+
+    @staticmethod
+    def _moments_key(forces: list[Forces]) -> Tuple[float, ...]:
+        """The moments of ``forces``, in N·mm, to tell the forces a design ran on from others."""
+        return tuple(round(float(force._M_y.to("N*mm").magnitude), 6) for force in forces)
 
     def _round_done(self, verdict: _Verdict) -> bool:
         """Whether a design round can stop: it passes, sits on the legs, meets the preferred limit, its cage
