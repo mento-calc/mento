@@ -105,6 +105,7 @@ WARNING_CATEGORY: dict[str, str] = {
     "stirrups_required": "resistance",
     "force_component_not_checked": "resistance",
     "axial_force_not_in_flexure": "resistance",
+    "target_DCR_not_met": "informative",
     "Av_below_min": "resistance",
     "stirrup_spacing_exceeds_max_l": "failed",
     "stirrup_spacing_exceeds_max_w": "failed",

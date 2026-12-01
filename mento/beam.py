@@ -59,6 +59,7 @@ from mento.design_warnings import (
     spacing_warnings,
     unread_force_warnings,
     axial_flexure_warnings,
+    target_dcr_warnings,
 )
 from mento.verification import resolve_legs, validate_supported_forces, verification_status
 from mento.forces import Forces
@@ -2106,9 +2107,14 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._record_shortfall(forces)
 
     def _round_done(self, verdict: _Verdict) -> bool:
-        """Whether a design round can stop: it passes, sits on the legs, meets the preferred limit, and its
-        cage details cleanly -- the last asked only where the other count of legs is there to try."""
+        """Whether a design round can stop: it passes, sits on the legs, meets the preferred limit, its cage
+        does not fail, and it details cleanly -- the last asked only where the other count of legs is there to try."""
         if not (verdict.passes and verdict.seated and verdict.preferred):
+            return False
+        # A cage that fails keeps the rounds going whatever the legs: another
+        # depth can detail (a CIRSOC 25x40 does on the next round). One left
+        # pending, only where the other count of legs is there to try.
+        if verdict.cage >= 10:
             return False
         return verdict.cage == 0 or not self._other_parity_possible()
 
@@ -2403,6 +2409,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         raws += transverse_proposal_warnings(self)
         raws += skin_warnings(self)
         raws += shortfall_warnings(self)
+        raws += target_dcr_warnings(self)
         raws += redistribution_warnings(self)
         raws += bar_limit_warnings(self)
         raws += list(self._shear_warning_raws()) if self._shear_checked else []

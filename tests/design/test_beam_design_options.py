@@ -566,3 +566,34 @@ def test_four_legs_with_less_left_pending_are_kept_over_three() -> None:
 
     assert beam.reinforcement.transverse.n_legs == 4
     assert "transverse_legs_added_for_compression_support" not in [w.code for w in beam.warnings]
+
+
+# --- fourth review --------------------------------------------------------------------
+
+
+def test_a_target_dcr_the_section_cannot_reach_is_warned() -> None:
+    """25x40 at 230 kN·m: no layout that fits reaches 0.9; the face says so, and the section still passes."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.9),
+    )
+    beam.design([Forces(label="M+", M_y=230 * kNm, V_z=60 * kN)])
+
+    warning = next(w for w in beam.warnings if w.code == "target_DCR_not_met")
+    assert warning.face == "bottom"
+    assert warning.values["DCR"] > 0.9
+    assert beam.verification_status["resistance"] == "passed"
+
+
+def test_round_off_of_an_axial_force_is_not_warned() -> None:
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
+    beam.design([Forces(label="ULS", N_x=1e-9 * kN, M_y=60 * kNm, V_z=40 * kN)])
+
+    assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]

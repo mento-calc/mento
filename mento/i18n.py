@@ -258,6 +258,13 @@ ES.update(
             "{component} = {value} está dado pero no se verifica: este elemento lee sólo N_x, V_z y M_y."
         ),
         (
+            "Steel on the {face}: the flexural DCR {DCR} is past the target_DCR {target} the design was asked for; "
+            "no layout that fits the section reaches it."
+        ): (
+            "Armadura en la {face}: el DCR a flexión {DCR} supera el target_DCR {target} pedido al diseño; "
+            "ninguna disposición que entra en la sección lo alcanza."
+        ),
+        (
             "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "
             "and only the shear reads N_x."
         ): (

@@ -33,7 +33,8 @@ from the release history and are summaries rather than complete lists.
 - **`BeamSettings(target_DCR=0.95)`: a strength margin for the design** (#230). Every face
   is sized to a flexural DCR of at most the target, while A_s,min and its 4/3 relief
   (ACI 318-19 / CIRSOC 201-25 §9.6.1.3) read the real moments, so the margin adds no
-  minimum steel; scaling the forces by hand did. Default 1.0, as before.
+  minimum steel; scaling the forces by hand did. A face no layout that fits brings to the
+  target says so with the informative warning `target_DCR_not_met`. Default 1.0, as before.
 
 ### Changed
 
@@ -41,7 +42,9 @@ from the release history and are summaries rather than complete lists.
   crossties where the spacing allowed across the width needs an odd number of gaps. Of the
   odd count and the even one above it, the design keeps the lighter: a 25x30 that needed
   three legs got four and a cage its own detailer rejected. A design whose cage does not
-  come out clean with one tries the other.
+  come out clean with one tries the other. Many designs that passed before keep their
+  status with a different count of legs, and often different bars with it: re-run a
+  design before comparing its bars with an earlier one.
 
 - **`mounting_bar_diameter` follows `minimum_longitudinal_diameter` when not given** (#223),
   so raising that minimum alone no longer makes every cage fail. `skin_bar_diameter` keeps
