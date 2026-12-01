@@ -196,9 +196,10 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     ``verification_status`` reads its resistance as pending.
 ``target_DCR_not_met``
     A face ends at a flexural DCR past ``BeamSettings.target_DCR`` (and not
-    past 1, which ``As_below_required`` reports): no layout that fits the
-    section reaches the margin asked for. Informative: the section still
-    carries its moment.
+    past 1, which ``As_below_required`` reports): the design found no layout
+    that reaches the margin asked for -- which need not mean none exists; a
+    looser target can end on a closer one. Only on bars a design laid.
+    Informative: the section still carries its moment.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not
     checked. (Under EN 1992-1-1 a circle reads it to tell whether it is
@@ -344,7 +345,7 @@ _MESSAGES: Dict[str, str] = {
     ),
     "target_DCR_not_met": (
         "Steel on the {face}: the flexural DCR {DCR} is past the target_DCR {target} the design was asked for; "
-        "no layout that fits the section reaches it."
+        "the design found no layout that reaches it."
     ),
     "axial_force_not_in_flexure": (
         "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "
@@ -1021,26 +1022,34 @@ def target_dcr_warnings(beam: "RectangularBeam") -> List[_Raw]:
     """``target_DCR_not_met`` on each face whose worst flexural DCR is past the target and not past 1 (issue #230)."""
     target = float(getattr(beam.settings, "target_DCR", 1.0) or 1.0)
     checks = getattr(beam, "_flexure_checks", ())
-    if target >= 1.0 or not checks or not getattr(beam, "_flexure_checked", False):
+    # Only on bars a design laid: bars set by hand were never asked for it.
+    designed = getattr(beam, "_designed_for_target", False)
+    if target >= 1.0 or not checks or not designed or not getattr(beam, "_flexure_checked", False):
+        return []
+    worst = {name: max(getattr(check, name).DCR for check in checks) for name in ("bottom", "top")}
+    # A section past DCR 1 is a design that failed, which As_below_required says;
+    # the target of its other face is no question then.
+    if max(worst.values()) > 1.0:
         return []
     found: List[_Raw] = []
     for name in ("bottom", "top"):
-        worst = max(getattr(check, name).DCR for check in checks)
-        if target * (1 + 1e-9) < worst <= 1.0:
+        if target * (1 + 1e-9) < worst[name]:
             found.append(
-                _Raw("target_DCR_not_met", {"DCR": round(worst, 3), "target": target}, name, None, severity=worst)
+                _Raw(
+                    "target_DCR_not_met",
+                    {"DCR": round(worst[name], 3), "target": target},
+                    name,
+                    None,
+                    severity=worst[name],
+                )
             )
     return found
-
-
-#: N_x below this, in newtons, is round-off of an analysis, not an axial force.
-_AXIAL_TOLERANCE_N = 1e-3
 
 
 def axial_flexure_warnings(force: "Forces", label: str) -> List[_Raw]:
     """``axial_force_not_in_flexure`` when ``force`` gives an ``N_x``: the flexure of a beam leaves it out (issue #231)."""
     value = force.N_x
-    if abs(float(value.to("N").magnitude)) <= _AXIAL_TOLERANCE_N:
+    if not force.has_axial_force:
         return []
     return [_Raw("axial_force_not_in_flexure", {"value": value}, None, label, severity=abs(float(value.magnitude)))]
 

@@ -597,3 +597,40 @@ def test_round_off_of_an_axial_force_is_not_warned() -> None:
     beam.design([Forces(label="ULS", N_x=1e-9 * kN, M_y=60 * kNm, V_z=40 * kN)])
 
     assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]
+
+
+# --- fifth review ---------------------------------------------------------------------
+
+
+def test_target_dcr_is_not_warned_on_bars_set_by_hand() -> None:
+    """A check of bars set by hand was never asked for the target: 3Ø16 at DCR 0.97 is not 'unreachable'."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=30 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.8),
+    )
+    beam.set_longitudinal_rebar_bot(3, 16 * mm)
+    beam.set_transverse_rebar(1, 8 * mm, 15 * cm)
+    beam.check([Forces(label="C1", M_y=95 * kNm, V_z=40 * kN)])
+
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+
+def test_a_failed_cage_keeps_the_design_rounds_going() -> None:
+    """CIRSOC 25x40: the first round's cage cannot be detailed; one more round details cleanly."""
+    beam = RectangularBeam(
+        label="B",
+        concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa),
+        steel_bar=SteelBar(name="ADN420", f_y=420 * MPa),
+        width=25 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+    )
+    beam.design([Forces(label="M+", M_y=144.5 * kNm, V_z=85 * kN), Forces(label="M-", M_y=-86.7 * kNm, V_z=85 * kN)])
+
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}

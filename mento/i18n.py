@@ -259,10 +259,10 @@ ES.update(
         ),
         (
             "Steel on the {face}: the flexural DCR {DCR} is past the target_DCR {target} the design was asked for; "
-            "no layout that fits the section reaches it."
+            "the design found no layout that reaches it."
         ): (
             "Armadura en la {face}: el DCR a flexión {DCR} supera el target_DCR {target} pedido al diseño; "
-            "ninguna disposición que entra en la sección lo alcanza."
+            "el diseño no encontró una disposición que lo alcance."
         ),
         (
             "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "

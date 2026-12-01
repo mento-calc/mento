@@ -62,7 +62,7 @@ def normalize_leg_column(frame: Any) -> Any:
 def validate_supported_forces(beam: RectangularBeam, forces: Sequence[Forces]) -> None:
     """Rechazo de alcance Mento; no se afirma una prohibición del Eurocódigo."""
     if beam.concrete.design_code == "EN 1992-2004" and getattr(beam, "support", None) == "soil":
-        if any(force.N_x.magnitude != 0 for force in forces):
+        if any(force.has_axial_force for force in forces):
             raise NotImplementedError(
                 translate(
                     "Mento does not yet model axial force in EN footings (a Mento limitation, not a Eurocode prohibition). Omitting it is conservative only for compression; with tension, verify outside Mento."

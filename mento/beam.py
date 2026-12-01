@@ -687,7 +687,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         seated: Dict[str, bool] = {}
         for force in forces:
             state = self._run_flexure_check(force, report=False)
-            check = capture_flexure_check(self, force.label, state, has_axial_force=force.N_x.magnitude != 0)
+            check = capture_flexure_check(self, force.label, state, has_axial_force=force.has_axial_force)
             pulled = "bot" if force._M_y > 0 * kN * m else "top" if force._M_y < 0 * kN * m else None
             if pulled in faces and legs:
                 bars = (self._n1_b + self._n2_b) if pulled == "bot" else (self._n1_t + self._n2_t)
@@ -949,6 +949,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         """
         if getattr(self, "_designing", 0):
             return
+        # Bars changed by hand were not laid for BeamSettings.target_DCR.
+        self._designed_for_target = False
         self._flexure_checked = False
         self._compression_faces = set()
         self._shear_checked = False
@@ -1440,6 +1442,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 max_M_y_bot = force._M_y
                 self._limiting_case_top = force
         # Design flexural reinforcement for the limiting cases
+        self._designed_for_target = True
         self._min_face_bars_limit = None
         design_code(self.concrete).design_flexure(self, max_M_y_bot, max_M_y_top)
         # BeamSettings.min_bars_per_face is a preference, never a reason to
@@ -2196,7 +2199,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 self,
                 force.label,
                 self._run_flexure_check(force, report=False),
-                has_axial_force=force.N_x.magnitude != 0,
+                has_axial_force=force.has_axial_force,
             )
             for face, result in (("bot", check.bottom), ("top", check.top)):
                 if result.DCR > 1.0 and result.A_s_req is not None:
