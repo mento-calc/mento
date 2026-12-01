@@ -895,7 +895,6 @@ ES.update(
         "The service neutral axis must lie above the tension layer toward compression.": "El eje neutro de servicio debe quedar más allá de la capa traccionada, hacia la compresión.",
         "skin_bar_diameter must be a length quantity.": "skin_bar_diameter debe ser una longitud.",
         "skin_bar_diameter must be finite and positive.": "skin_bar_diameter debe ser finito y positivo.",
-        "skin_bar_diameter must be finite, positive and meet minimum_longitudinal_diameter.": "skin_bar_diameter debe ser finito, positivo y no menor que minimum_longitudinal_diameter.",
         # The EN skin hook builds these from a setting's name and from the Table 7.2N lookup.
         "skin_crack_width must be a length quantity.": "skin_crack_width debe ser una longitud.",
         "skin_crack_width must be finite and positive.": "skin_crack_width debe ser finito y positivo.",

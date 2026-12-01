@@ -848,8 +848,8 @@ def _geometric_minimum_ACI_318_19(self: "RectangularBeam") -> float:
     """1.8‰ of the gross section, b*h (mm², or in²): this studio's floor, not a clause.
 
     The design adopts it where the codes ask for no minimum and a member still
-    needs its bottom steel -- no moment, or a 4/3 relief that would leave less
-    -- and the check holds a bottom face with no moment to it.
+    needs its bottom steel -- no moment, or a 4/3 relief that would leave less.
+    The check holds no face to it: with no moment there is no minimum.
     """
     sec = section_floats(self)
     return (1.8 / 1000) * sec.width * sec.height
@@ -1293,14 +1293,13 @@ def _check_flexure_ACI_318_19(self: "RectangularBeam", force: Forces) -> Flexure
 
     st.A_s_min_eff_bot = _effective_minimum_ACI_318_19(self, st.A_s_min_bot, st.A_s_calc_bot)
     st.A_s_min_eff_top = _effective_minimum_ACI_318_19(self, st.A_s_min_top, st.A_s_calc_top)
-    if st.M_u == 0:
-        # No moment: neither code asks for a flexural minimum, but a member
-        # always carries its bottom steel, and the design gives it the 1.8‰
-        # of the gross section (Case 0 of _calculate_flexural_reinforcement).
-        # The check holds the bottom to the same floor, with no 4/3 relief --
-        # there is no A_s_calc to relieve it against -- so a bare bottom is
-        # warned; the top, which nothing pulls, keeps no minimum.
-        st.A_s_min_bot = st.A_s_min_eff_bot = _geometric_minimum_ACI_318_19(self)
+    # No moment (a shear-only combination, or the zero side of an envelope):
+    # ACI 318-19 §9.6.1.1 / CIRSOC 201-25 §9.6.1.1 ask for A_s,min only where
+    # the analysis requires tension reinforcement, so neither face has one and
+    # both minima above are zero. The 1.8‰ the design lays on such a bottom
+    # (Case 0 of _calculate_flexural_reinforcement) is this studio's detailing
+    # floor, not a minimum the check holds a face to: a face's minimum is the
+    # one asked by the combinations that put it in tension (issue #226).
 
     # Determine the maximum detailing cover dimensions for top and bottom.
     length_unit = CANONICAL[sec.is_imperial]["length"]

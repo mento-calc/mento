@@ -1,0 +1,257 @@
+"""The beam design behaviour issues #222 to #229 asked for: their own examples, checked against "done when".
+
+Continuous beams and foundation beams: the minimum a design meets, odd stirrup legs,
+the EN redistribution limit, zero-moment combinations, and the options for symmetric
+faces, a minimum bar count per face and a single layer.
+"""
+
+import pytest
+
+from mento import (
+    BeamSettings,
+    Concrete_ACI_318_19,
+    Concrete_CIRSOC_201_25,
+    Concrete_EN_1992_2004,
+    Forces,
+    RectangularBeam,
+    SteelBar,
+)
+from mento.codes.EN_1992_2004_beam import _redistribution_shortfall_EN_1992_2004
+from mento.units import MPa, cm, kN, kNm, mm
+
+
+def _bars(face: object) -> str:
+    return " + ".join(f"{g.n}Ø{g.d_b.to('mm').magnitude:g}" for g in face.layers) or "-"  # type: ignore[attr-defined]
+
+
+def _aci() -> tuple:
+    return Concrete_ACI_318_19(name="C25", f_c=25 * MPa), SteelBar(name="G420", f_y=420 * MPa)
+
+
+# --- #222 -----------------------------------------------------------------------------
+
+
+def _cirsoc_20x40() -> RectangularBeam:
+    return RectangularBeam(
+        label="B",
+        concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa),
+        steel_bar=SteelBar(name="ADN420", f_y=420 * MPa),
+        width=20 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+    )
+
+
+def test_design_flexure_never_leaves_a_face_below_its_minimum() -> None:
+    """#222: 2Ø10 + 1Ø10 met A_s,min at the depth 2Ø12 + 1Ø10 left, not at its own."""
+    beam = _cirsoc_20x40()
+    beam.set_transverse_rebar(d_b=6 * mm, s_l=15 * cm, legs=2)
+    beam.design_flexure([Forces(label="ULS", M_y=24.5 * kNm)])
+
+    assert "As_below_min" not in [w.code for w in beam.warnings]
+    assert beam.reinforcement.bottom.A_s >= beam.flexure_design.bottom.A_s_min
+
+
+def test_design_never_leaves_a_face_below_its_minimum() -> None:
+    beam = _cirsoc_20x40()
+    beam.design([Forces(label="ULS", M_y=24.5 * kNm, V_z=42 * kN)])
+
+    assert "As_below_min" not in [w.code for w in beam.warnings]
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+# --- #223 -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("height", [40, 70])
+def test_raising_the_minimum_diameter_alone_keeps_the_cage_detailable(height: int) -> None:
+    concrete, steel = _aci()
+    settings = BeamSettings(unit_system="metric", minimum_longitudinal_diameter=12 * mm)
+    assert settings.mounting_bar_diameter == 12 * mm
+    assert settings.skin_bar_diameter == 8 * mm
+    beam = RectangularBeam(
+        label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=height * cm, c_c=35 * mm, settings=settings
+    )
+    beam.design([Forces(label="ULS", M_y=30 * kNm, V_z=30 * kN)])
+
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
+
+
+def test_the_default_and_an_explicit_mounting_diameter_are_unchanged() -> None:
+    assert BeamSettings().mounting_bar_diameter == 8 * mm
+    assert BeamSettings(minimum_longitudinal_diameter=6 * mm).mounting_bar_diameter == 8 * mm
+    explicit = BeamSettings(minimum_longitudinal_diameter=12 * mm, mounting_bar_diameter=16 * mm)
+    assert explicit.mounting_bar_diameter == 16 * mm
+
+
+# --- #224 -----------------------------------------------------------------------------
+
+
+def test_a_narrow_beam_that_needs_two_gaps_gets_three_legs() -> None:
+    """#224: 25x30 ACI, V_s past 0.33·√f'c·b·d: two gaps of at most d/2, a stirrup and a crosstie."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=25 * cm, height=30 * cm, c_c=35 * mm)
+    beam.design([Forces(label="ULS", M_y=62.5 * kNm, V_z=150 * kN)])
+
+    assert beam.reinforcement.transverse.n_legs == 3
+    assert beam.shear_design.n_stirrups == 1.5
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
+
+
+def test_a_section_that_needs_four_legs_keeps_four() -> None:
+    """Three gaps: four legs, as before."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="W", concrete=concrete, steel_bar=steel, width=50 * cm, height=60 * cm, c_c=25 * mm)
+    from mento.rebar import Rebar
+
+    assert Rebar(beam).min_legs_along_width(10 * mm, 20 * cm) == 4
+
+
+# --- #225 -----------------------------------------------------------------------------
+
+
+def test_en_design_within_delta_when_a_pair_exists() -> None:
+    """#225: delta = 0.85, 20x30 under -62.5/+50 kN·m: both faces within x_u/d <= 0.328."""
+    beam = RectangularBeam(
+        label="B",
+        concrete=Concrete_EN_1992_2004(name="C25/30", f_c=25 * MPa),
+        steel_bar=SteelBar(name="B500S", f_y=500 * MPa),
+        width=20 * cm,
+        height=30 * cm,
+        c_c=35 * mm,
+    )
+    beam.design([Forces(label="M-", M_y=-62.5 * kNm, V_z=100 * kN), Forces(label="M+", M_y=50 * kNm, V_z=100 * kN)])
+
+    assert "x_u_above_redistribution_limit" not in [w.code for w in beam.warnings]
+    assert _redistribution_shortfall_EN_1992_2004(beam, ("bot", "top")) == {}
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in beam.flexure_checks) <= 1.0
+
+
+# --- #226 is covered in test_design_warnings.py -------------------------------------------
+
+# --- #227 -----------------------------------------------------------------------------
+
+
+def _symmetric_beam(**settings: object) -> RectangularBeam:
+    concrete, steel = _aci()
+    return RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=30 * cm,
+        height=60 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(unit_system="metric", minimum_longitudinal_diameter=12 * mm, **settings),
+    )
+
+
+_REVERSING = [Forces(label="M+", M_y=40 * kNm, V_z=50 * kN), Forces(label="M-", M_y=-70 * kNm, V_z=50 * kN)]
+
+
+def test_symmetric_faces_lay_one_layout_on_both_faces() -> None:
+    beam = _symmetric_beam(symmetric_faces=True)
+    beam.design(_REVERSING)
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in beam.flexure_checks) <= 1.0
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
+    # No alternative is offered: each would change one face only.
+    assert len(beam.flexure_design.bottom.options) == 1
+    assert len(beam.flexure_design.top.options) == 1
+
+
+def test_symmetric_faces_under_a_one_way_moment() -> None:
+    """A tie beam bent one way: the bars the moment asks for, on both faces."""
+    beam = _symmetric_beam(symmetric_faces=True)
+    beam.design([Forces(label="M+", M_y=150 * kNm, V_z=60 * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert beam.flexure_checks[0].bottom.DCR <= 1.0
+    assert beam.verification_status["resistance"] == "passed"
+
+
+def test_without_symmetric_faces_nothing_changes() -> None:
+    beam = _symmetric_beam()
+    beam.design(_REVERSING)
+
+    assert _bars(beam.reinforcement.top) == "2Ø16 + 1Ø12"
+    assert _bars(beam.reinforcement.bottom) == "2Ø12 + 1Ø12"
+
+
+# --- #228 -----------------------------------------------------------------------------
+
+
+def test_min_bars_per_face_puts_credited_bars_on_a_face_no_moment_pulls() -> None:
+    beam = _symmetric_beam(min_bars_per_face=2)
+    beam.design([Forces(label="M+", M_y=80 * kNm, V_z=50 * kN)])
+
+    top = beam.reinforcement.top
+    assert top.n_bars >= 2
+    assert all(layer.d_b >= 12 * mm for layer in top.layers)
+    # Credited: the check reads them, and the detailer adds no mounting bar in their place.
+    assert beam._A_s_top == top.A_s
+    assert beam.detailing_geometry.mounting_bars == ()
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_min_bars_per_face_keeps_the_bottom_floor_when_it_is_more() -> None:
+    """Shear alone: 2Ø12 = 2.26 cm² on top, and 1.8‰ of 30x60 = 3.24 cm² below."""
+    beam = _symmetric_beam(min_bars_per_face=2)
+    beam.design([Forces(label="V", V_z=50 * kN)])
+
+    assert _bars(beam.reinforcement.top) == "2Ø12"
+    assert beam.reinforcement.bottom.A_s.to("cm**2").magnitude >= 3.24
+
+
+def test_min_bars_per_face_zero_changes_nothing() -> None:
+    beam = _symmetric_beam()
+    beam.design([Forces(label="M+", M_y=80 * kNm, V_z=50 * kN)])
+
+    assert beam.reinforcement.top.layers == ()
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, True, 13])
+def test_min_bars_per_face_is_validated(value: object) -> None:
+    with pytest.raises(ValueError, match="min_bars_per_face"):
+        BeamSettings(min_bars_per_face=value)
+
+
+def test_symmetric_faces_is_validated() -> None:
+    with pytest.raises(ValueError, match="symmetric_faces"):
+        BeamSettings(symmetric_faces="yes")
+
+
+# --- #229 -----------------------------------------------------------------------------
+
+
+def _one_layer_beam(max_layers: int | None) -> RectangularBeam:
+    concrete, steel = _aci()
+    extra = {} if max_layers is None else {"max_layers": max_layers}
+    return RectangularBeam(
+        label="B", concrete=concrete, steel_bar=steel, width=25 * cm, height=50 * cm, c_c=35 * mm, **extra
+    )
+
+
+def test_max_layers_one_keeps_every_face_in_one_layer() -> None:
+    beam = _one_layer_beam(1)
+    beam.design([Forces(label="M+", M_y=260 * kNm, V_z=80 * kN)])
+
+    assert beam._n3_b == 0 and beam._n4_b == 0
+    assert beam._n3_t == 0 and beam._n4_t == 0
+
+
+def test_max_layers_defaults_to_two() -> None:
+    beam = _one_layer_beam(None)
+    assert beam.max_layers == 2
+    beam.design([Forces(label="M+", M_y=260 * kNm, V_z=80 * kN)])
+
+    assert beam._n3_b == 2
+
+
+@pytest.mark.parametrize("value", [0, 3])
+def test_max_layers_is_validated(value: int) -> None:
+    with pytest.raises(ValueError, match="max_layers"):
+        _one_layer_beam(value)

@@ -442,12 +442,14 @@ def test_shear_design_spacing_along_width_wide_beam() -> None:
     node = Node(section=beam, forces=Forces(label="ELU_01", V_z=700 * kN, M_y=100 * kNm))
     results = node.design_shear()
 
-    # Two stirrups, four legs: one stirrup cannot span 50 cm within the limit.
-    assert beam.shear_design.n_stirrups == 2
-    assert beam.shear_design.n_legs == 4
-    # (50 - 2*2.5 - 1.0) / (4 - 1) = 14.67 cm between adjacent legs.
-    assert beam._stirrup_s_w.to("cm").magnitude == pytest.approx(14.67, rel=1e-2)
-    assert beam._stirrup_s_max_w.to("cm").magnitude == pytest.approx(28.05, rel=1e-2)
+    # One stirrup cannot span 50 cm within the limit; two gaps can, so a
+    # stirrup and a crosstie, three legs (issue #224): Ø12 @ 11 cm, lighter
+    # than any four-leg layout. (50 - 2*2.5 - 1.2) / 2 = 21.9 cm between legs.
+    assert beam.shear_design.n_stirrups == 1.5
+    assert beam.shear_design.n_legs == 3
+    assert beam._stirrup_s_w.to("cm").magnitude == pytest.approx(21.9, rel=1e-2)
+    assert beam._stirrup_s_w <= beam._stirrup_s_max_w
+    assert beam._stirrup_s_max_w.to("cm").magnitude == pytest.approx(27.95, rel=1e-2)
     assert beam._stirrup_s_w <= beam._stirrup_s_max_w
 
     # The layout still carries the demand it was sized for.
@@ -540,16 +542,17 @@ def test_minimum_flexural_reinforcement_fy_cap_in_us_units() -> None:
 
 @pytest.mark.parametrize(
     ("concrete_class", "n_stirrups", "n_legs"),
-    [(Concrete_ACI_318_19, 1, 2), (Concrete_CIRSOC_201_25, 2, 4)],
+    [(Concrete_ACI_318_19, 1, 2), (Concrete_CIRSOC_201_25, 1.5, 3)],
 )
 def test_shear_design_legs_across_width_follow_the_code_caps(
-    concrete_class: type, n_stirrups: int, n_legs: int
+    concrete_class: type, n_stirrups: float, n_legs: int
 ) -> None:
     """The same 50 cm beam with Vu = 350 kN: Vs,req = 228 kN is under the threshold
     (463 kN), so the limit across the width is min(d, cap) with d = 56.1 cm.
 
     ACI 318-19 caps it at 600 mm: one stirrup with its legs 44 cm apart is within
-    56.1 cm. CIRSOC 201-25 caps it at 400 mm: 44 cm is too far, two stirrups.
+    56.1 cm. CIRSOC 201-25 caps it at 400 mm: 44 cm is too far, and two gaps of
+    22 cm are enough -- a stirrup and a crosstie, three legs (issue #224).
     """
     beam = RectangularBeam(
         label="W1",
@@ -711,11 +714,17 @@ def test_min_legs_along_width() -> None:
     # Legs sit (50 - 2*2.5 - 1.0) = 44 cm apart at two legs.
     assert rebar.min_legs_along_width(10 * mm, 50 * cm) == 2  # 44 <= 50, one stirrup does
     assert rebar.min_legs_along_width(10 * mm, 44 * cm) == 2  # exactly on the limit
-    # Two gaps would do (22 cm), but legs come in pairs, so it rounds up to four.
-    assert rebar.min_legs_along_width(10 * mm, 30 * cm) == 4
-    # Two gaps no longer fit, and the three that do already need an even four legs.
+    # Two gaps do (22 cm): three legs, a stirrup and a crosstie (issue #224).
+    assert rebar.min_legs_along_width(10 * mm, 30 * cm) == 3
+    # Two gaps no longer fit, three do: four legs.
     assert rebar.min_legs_along_width(10 * mm, 20 * cm) == 4  # 44/3 = 14.7 <= 20
     assert rebar.min_legs_along_width(10 * mm, 10 * cm) == 6  # 44/5 = 8.8 <= 10
+    # A round held to one parity (RectangularBeam._settle_design) rounds up to it.
+    beam._leg_parity = 0
+    assert rebar.min_legs_along_width(10 * mm, 30 * cm) == 4
+    beam._leg_parity = 1
+    assert rebar.min_legs_along_width(10 * mm, 20 * cm) == 5
+    beam._leg_parity = None
 
     # A degenerate limit falls back to a single stirrup rather than looping forever.
     assert rebar.min_legs_along_width(10 * mm, 0 * cm) == 2
@@ -3294,6 +3303,7 @@ def test_plot_narrow_cage_falls_back_to_labelled_calculation_geometry() -> None:
     The valid perimeter remains visible; unnecessary narrow closed pieces
     are no longer invented. beam.warnings rejects this cage; the drawing writes
     no caption, and holds the top of the stirrups with mounting bars in its corners.
+    The cage is set by hand: a design now lays three legs there (issue #224).
     """
     beam = RectangularBeam(
         label="N",
@@ -3303,9 +3313,12 @@ def test_plot_narrow_cage_falls_back_to_labelled_calculation_geometry() -> None:
         height=30 * cm,
         c_c=25 * mm,
     )
-    Node(section=beam, forces=[Forces(label="C1", V_z=100 * kN)]).design()
-    assert beam.shear_design.n_stirrups == 2
-    assert beam.shear_design.s_w.to("cm").magnitude < 5 * beam._stirrup_d_b.to("cm").magnitude
+    beam.set_longitudinal_rebar_bot(2, 10 * mm)
+    beam.set_longitudinal_rebar_top(0, 0 * mm)
+    beam.set_transverse_rebar(legs=4, d_b=10 * mm, s_l=6 * cm)
+    Node(section=beam, forces=[Forces(label="C1", V_z=100 * kN)]).check()
+    assert beam.reinforcement.transverse.n_legs == 4
+    assert beam._leg_spacing_across_width().to("cm").magnitude < 5 * beam._stirrup_d_b.to("cm").magnitude
     infeasible = [w for w in beam.warnings if w.code == "cage_detailing_infeasible"]
     assert infeasible and "cannot be detailed" in infeasible[0].message
     with warnings.catch_warnings():

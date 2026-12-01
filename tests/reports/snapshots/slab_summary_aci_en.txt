@@ -53,9 +53,9 @@
 ### flexure_results capacity
   Label Comb. Position As,min As,req top As,req bot    As   Mu    ØMn Mu≤ØMn  DCR  ØMn,top  ØMn,bot
 0                         cm²        cm²        cm²   cm²  kNm    kNm                  NaN      NaN
-1    L1  None   Bottom    2.7        0.0        2.7  3.14  0.0  14.48   True  0.0      0.0     14.5
-2    L2  None   Bottom   3.24        0.0       3.24  3.93  0.0  21.69   True  0.0     49.8     21.7
-3    L3  None   Bottom    2.7        0.0        2.7  4.52  0.0  20.44   True  0.0      0.0     20.4
+1    L1  None   Bottom    0.0        0.0        2.7  3.14  0.0  14.48   True  0.0      0.0     14.5
+2    L2  None   Bottom    0.0        0.0       3.24  3.93  0.0  21.69   True  0.0     49.8     21.7
+3    L3  None   Bottom    0.0        0.0        2.7  4.52  0.0  20.44   True  0.0      0.0     20.4
 
 ### shear_results capacity
   Label Comb. Av,min Av,req     Av   Vu   Nu    ØVc  ØVs    ØVn   ØVmax Vu≤ØVmax Vu≤ØVn  DCR

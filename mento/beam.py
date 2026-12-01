@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -27,6 +27,7 @@ from pandas import DataFrame
 
 from mento.bar_sizes import bar_designation
 from mento.cage_detailing import first_layer_diameters, leg_seats
+from mento.codes.check_state import to_display
 from mento.codes.registry import design_code, units_row
 from mento.design_results import (
     FlexureCheck,
@@ -110,6 +111,13 @@ class _Verdict(NamedTuple):
     fits: bool = True
     admissible: bool = True
     seated: bool = True
+    #: No face carries less than the minimum its check applies (``As_below_min``).
+    minimum: bool = True
+    #: No face is past a limit the design prefers and gives up before strength:
+    #: the x_u/d of EN 1992-1-1 §5.5(4) for a delta below 1
+    #: (``x_u_above_redistribution_limit``). Like ``seated``, what a design
+    #: prefers, not what it passes by.
+    preferred: bool = True
 
     @property
     def passes(self) -> bool:
@@ -262,8 +270,15 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
     """
 
     settings: Optional[BeamSettings] = None
+    #: How many layers a design may put on each face: 2 (the default), or 1 to
+    #: keep every face in one layer. A moment no single layer carries then
+    #: ends as any design that finds no layout for it. Bars set by hand are
+    #: not limited. Any other value raises ``ValueError``.
+    max_layers: int = field(default=2, kw_only=True)
 
     def __post_init__(self) -> None:
+        if self.max_layers not in (1, 2):
+            raise ValueError(f"max_layers must be 1 or 2, not {self.max_layers!r}.")
         super().__post_init__()  # Call parent attributes
         if not self.settings:
             # create defaults based on concrete's unit system
@@ -343,6 +358,9 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._manual_skin_rebar: Optional[ManualSkinRebar] = None
         # Depth of design calls in progress: their own bar placements keep the results.
         self._designing = 0
+        # The parity of legs the stirrup search is held to (0 even, 1 odd), or
+        # None: only for the round of _settle_design that tries the other one.
+        self._leg_parity: Optional[int] = None
         self._doubly_reinforced = False  # Tracks if doubly reinforced section is used
         # The faces whose bars some combination of the last flexure check
         # relied on as compression steel: what the stirrups have to support
@@ -481,6 +499,31 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 none of which do.
         """
 
+    def _below_minimum(self, face: str, M: Quantity) -> bool:
+        """Whether ``face``, put in tension by a moment of magnitude ``M``, carries less than its minimum.
+
+        The minimum is the one the flexure check holds the face to under that
+        moment -- ``A_s_min_eff``, the relief of ACI 318-19 / CIRSOC 201-25
+        §9.6.1.3 included, or ``A_s_min`` where a code has no relief -- read
+        with the same tolerance ``As_below_min`` is warned with, so a design
+        that passes this leaves no such warning on the face. The minimum moves
+        with the effective depth: a layout chosen at the depth the other one
+        left can miss it at its own (issue #222). A values-only check; the
+        flag a doubly reinforced requirement sets on the section is put back.
+        """
+        probe = Forces(M_y=abs(M) if face == "bot" else -abs(M))
+        doubly = self._doubly_reinforced
+        try:
+            state = design_code(self.concrete).check_flexure(self, probe)
+        finally:
+            self._doubly_reinforced = doubly
+        A_s: Quantity = getattr(self, f"_A_s_{face}")
+        minimum = getattr(state, f"A_s_min_eff_{face}", None)
+        if minimum is None:
+            minimum = getattr(state, f"A_s_min_{face}")
+        A_s_min = to_display(minimum, "area", self.concrete.is_imperial).to(A_s.units)
+        return bool(A_s < A_s_min and not math.isclose(A_s.magnitude, A_s_min.magnitude))
+
     def _search_verdict_stands(self) -> bool:
         """Whether a face the search of each face could not fit is still one that does not fit, once it is settled."""
         return True
@@ -616,6 +659,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         fits = not any(raw.face in names for raw in spacing_warnings(self))
         clean = fits
         within = True
+        minimum = True
         compression: set[str] = set()
         legs = leg_count(self)
         seats = leg_seats(self) if legs else None
@@ -633,14 +677,25 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                     row = first_layer_diameters(self, pulled)
                     seated[pulled] = seats.hold(row, vibrator if pulled == "top" else 0.0)
             worst = max(worst, check.bottom.DCR, check.top.DCR)
-            clean = clean and not flexure_warnings(self, force.label, state)
+            found = flexure_warnings(self, force.label, state)
+            clean = clean and not found
+            minimum = minimum and not any(raw.code == "As_below_min" for raw in found)
             tension = "bot" if force._M_y > 0 * kN * m else "top" if force._M_y < 0 * kN * m else None
             if tension is not None and admissible is not None and not admissible(self, tension):
                 within = False
             braced = self._compression_face_of(force, state)
             if braced is not None:
                 compression.add(braced)
-        return _Verdict(worst, clean and fits and within, frozenset(compression), fits, within, all(seated.values()))
+        return _Verdict(
+            worst,
+            clean and fits and within,
+            frozenset(compression),
+            fits,
+            within,
+            all(seated.values()),
+            minimum,
+            not (self._redistribution_check is not None and self._redistribution_check(self)),
+        )
 
     def _verify_longitudinal_options(self, forces: list[Forces]) -> None:
         """Keep, of each face's pooled alternatives, those the finished section passes with.
@@ -717,7 +772,16 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 clean = clean and not shear_warnings(self, force.label, shear_state)
         finally:
             self._compression_faces = braced
-        return _Verdict(worst, clean, flexure.compression_faces, flexure.fits, flexure.admissible, flexure.seated)
+        return _Verdict(
+            worst,
+            clean,
+            flexure.compression_faces,
+            flexure.fits,
+            flexure.admissible,
+            flexure.seated,
+            flexure.minimum,
+            flexure.preferred,
+        )
 
     def _record_transverse_options(self, table: DataFrame, forces: list[Forces]) -> None:
         """Keep the stirrup layouts the search found, the applied one first.
@@ -746,7 +810,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         def option(row: Any, DCR: float) -> StirrupOption:
             return StirrupOption(
-                n_stirrups=int(row["n_stir"]),
+                n_stirrups=float(row["n_stir"]),
                 d_b=row["d_b"],
                 s_l=row["s_l"],
                 s_w=row["s_w"],
@@ -995,7 +1059,19 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         and a spacing, a slab by a spacing in each direction. Only the section
         knows which of the two the row means.
         """
-        self.set_transverse_rebar(design["n_stir"], design["d_b"], design["s_l"])
+        self._set_stirrups(design["n_stir"], design["d_b"], design["s_l"])
+
+    def _set_stirrups(self, n_stirrups: float, d_b: Quantity, s_l: Quantity) -> None:
+        """Put ``n_stirrups`` two-leg equivalents on the section: by legs when the count is odd.
+
+        An odd count of legs -- a stirrup and crossties, 1.5 for three -- is no
+        whole number of stirrups, which ``n_stirrups`` takes (issue #224).
+        """
+        legs = int(round(2 * float(n_stirrups)))
+        if legs % 2:
+            self.set_transverse_rebar(legs=legs, d_b=d_b, s_l=s_l)
+        else:
+            self.set_transverse_rebar(legs // 2, d_b, s_l)
 
     def _len_unit(self) -> Quantity:
         # Base length unit for this section
@@ -1873,7 +1949,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         way, now that the search knows the legs: the 6Ø25 of a 120x70 with
         four legs become 9Ø20. If no round both passes and sits on the legs,
         the first that passed is kept, and its cage says what is left to
-        detail. Bounded by ``_DESIGN_ROUNDS``; a design that passes at once
+        detail. A section past a limit the design prefers -- the x_u/d of
+        EN 1992-1-1 §5.5(4) for a delta below 1 -- is designed again the same
+        way: the bars that keep both faces of an EN 20x30 within it fit beside
+        the vibrator over the Ø6 the shear design picks, and not over the Ø8
+        the first round assumed (issue #225). Bounded by ``_DESIGN_ROUNDS``; a design that passes at once
         does nothing here, and the sequence is a function of the forces, so
         ``design()`` still gives the same bars every time.
 
@@ -1884,7 +1964,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         vibrator's gap on top, and a tension face within the code's limit
         (tension-controlled under ACI 318-19 / CIRSOC 201-25 §9.3.3.1, the
         4 % of EN 1992-1-1 §9.2.1.1(3)) -- and only then the smallest flexure
-        DCR. A stronger layout that breaks one of those is no solution: bars
+        DCR. A face below the A_s,min its check applies ranks behind one
+        that meets it, before the DCR. A stronger layout that breaks one of those is no solution: bars
         the vibrator cannot pass leave the concrete unconsolidated, and a
         beam that is not tension-controlled is one §9.3.3.1 does not allow
         (issue #169). A stirrup that moves the bars can take a round past
@@ -1894,51 +1975,97 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         that fails says so.
         """
         verdict = self._flexure_verdict(forces, ("bot", "top"))
-        if verdict.passes and verdict.seated:
+        if verdict.passes and verdict.seated and verdict.preferred:
             return
         # Each round's verdict, with the stirrup it started from (None: the
-        # starter stirrup of the first).
-        rounds: list[Tuple[_Verdict, Optional[Tuple[int, Quantity, Quantity]]]] = [(verdict, None)]
+        # starter stirrup of the first) and whether its stirrups were held to
+        # an even count of legs.
+        rounds: list[Tuple[_Verdict, Optional[Tuple[float, Quantity, Quantity]], Optional[int]]] = [
+            (verdict, None, None)
+        ]
         seen = {self._design_state()}
         for _ in range(self._DESIGN_ROUNDS):
             start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
             self._redesign_from(start, forces)
             verdict = self._flexure_verdict(forces, ("bot", "top"))
-            if verdict.passes and verdict.seated:
+            if verdict.passes and verdict.seated and verdict.preferred:
                 return
-            rounds.append((verdict, start))
+            rounds.append((verdict, start, None))
             state = self._design_state()
             if state in seen:
                 break
             seen.add(state)
+        # Where the width allowed an odd count of legs -- a stirrup and a
+        # crosstie -- the search offered it beside the even count above it and
+        # kept the lighter (issue #224). The other one is a different cage:
+        # three legs ask the first layer of a face in tension for a bar at the
+        # middle leg, four leave less room between them. When no round came
+        # out clean, the parity not taken is tried as well: under EN 1992-1-1
+        # a 40x30 at -300 kN·m keeps x_u/d within delta = 0.85 on four legs
+        # and not on three.
+        row = getattr(self, "_best_rebar_design", None)
+        n_min = int(row.get("n_legs_min", 0) or 0) if row is not None else 0
+        legs = leg_count(self)
+        if n_min % 2 == 1 and legs:
+            parity = 1 - legs % 2
+            start_legs = n_min if parity == 1 else n_min + 1
+            start = (start_legs // 2 if start_legs % 2 == 0 else start_legs / 2, self._stirrup_d_b, self._stirrup_s_l)
+            self._redesign_from(start, forces, parity=parity)
+            verdict = self._flexure_verdict(forces, ("bot", "top"))
+            if verdict.passes and verdict.seated and verdict.preferred:
+                return
+            rounds.append((verdict, start, parity))
         last = len(rounds) - 1
 
-        def distance(i: int) -> Tuple[bool, bool, bool, float, int]:
+        def distance(i: int) -> Tuple[bool, bool, bool, bool, float, int]:
             verdict = rounds[i][0]
             if verdict.passes:
                 # It carries the loads and its cage is left to detail: the
                 # first round that did, ahead of any that does not pass.
-                return (False, False, False, 0.0, i)
-            return (True, not verdict.fits, not verdict.admissible, verdict.DCR, int(i != last))
+                # Of those, one within the limit the design prefers -- the
+                # redistribution the analysis assumed is the engineer's to
+                # keep, a cage left to detail is not (issue #225) -- then one
+                # whose bars sit on the legs.
+                return (False, False, False, False, 2.0 * (not verdict.preferred) + (not verdict.seated), i)
+            # A face below its minimum is no design either (issue #222).
+            return (
+                True,
+                not verdict.fits,
+                not verdict.admissible,
+                not verdict.minimum,
+                verdict.DCR,
+                int(i != last),
+            )
 
         closest = min(range(len(rounds)), key=distance)
         if closest != last:
-            self._redesign_from(rounds[closest][1], forces)
+            if rounds[closest][2] is not None:
+                self._redesign_from(rounds[closest][1], forces, parity=rounds[closest][2])
+            else:
+                self._redesign_from(rounds[closest][1], forces)
         self._record_shortfall(forces)
 
-    def _redesign_from(self, stirrup: Optional[Tuple[int, Quantity, Quantity]], forces: list[Forces]) -> None:
+    def _redesign_from(
+        self, stirrup: Optional[Tuple[float, Quantity, Quantity]], forces: list[Forces], parity: Optional[int] = None
+    ) -> None:
         """One design round: the flexure at the depth of ``stirrup``, then the stirrups for its bars.
 
         ``stirrup`` is ``(n_stirrups, d_b, s_l)`` to put on the section first,
         or ``None`` for the starter stirrup a first design assumes.
+        ``parity`` holds the shear design of the round to even (0) or odd (1)
+        counts of legs (see :meth:`_settle_design`).
         """
         if stirrup is None:
             self._reset_for_design()
         else:
-            self.set_transverse_rebar(*stirrup)
+            self._set_stirrups(*stirrup)
             self._reset_longitudinal_for_design()
         self._design_flexure(forces)
-        self.design_shear(forces)
+        self._leg_parity = parity
+        try:
+            self.design_shear(forces)
+        finally:
+            self._leg_parity = None
 
     def _record_shortfall(self, forces: list[Forces]) -> None:
         """Make a design that ends short of a moment say so, on the face that is short.

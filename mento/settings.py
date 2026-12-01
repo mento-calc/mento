@@ -39,13 +39,18 @@ class BeamSettings:
     the engineer's choice.
 
     ``mounting_bar_diameter`` is a cross-section detailing preference: 8 mm
-    in metric units, No. 3 (3/8 in.) in imperial units. It supplies missing
+    in metric units, No. 3 (3/8 in.) in imperial units, or
+    ``minimum_longitudinal_diameter`` when that is larger and the mounting
+    bar is not given -- the cage takes no mounting bar thinner than that
+    minimum. It supplies missing
     supports at stirrup corners; the supplementary bars are recorded in
     ``beam.detailing_geometry.mounting_bars`` and are not credited in strength.
     This preference is not a code minimum.
 
     ``skin_bar_diameter`` is the smallest diameter mento's skin criterion uses
-    (8 mm / No. 3), and ``skin_bar_spacing`` the most its skin bars are apart
+    (8 mm / No. 3), whatever ``minimum_longitudinal_diameter`` is: that
+    minimum is the flexural steel's, and skin bars are not flexural steel.
+    ``skin_bar_spacing`` is the most its skin bars are apart
     under a code that prints no spacing for them, EN 1992-1-1 (280 mm / 11 in.);
     see :mod:`mento.skin_reinforcement`.
 
@@ -63,6 +68,8 @@ class BeamSettings:
       - max_longitudinal_diameter: 32 mm
       - max_bars_per_layer: 12
       - design_options: 3
+      - min_bars_per_face: 0
+      - symmetric_faces: False
 
     Imperial Defaults:
       - clear_spacing: 1 inch
@@ -74,6 +81,21 @@ class BeamSettings:
       - max_longitudinal_diameter: 1.693 inch
       - max_bars_per_layer: 12
       - design_options: 3
+
+    ``min_bars_per_face`` (default 0) asks a beam design for at least that
+    many bars of at least ``minimum_longitudinal_diameter`` on every face,
+    whatever the moment, in the first layer: ``min_bars_per_face=2`` with
+    ``minimum_longitudinal_diameter=12 * mm`` puts at least 2Ø12 on top and
+    bottom. They are reported in ``reinforcement`` and credited in strength,
+    as compression steel where the face is compressed. A bottom no moment
+    pulls still takes the 1.8‰ of the gross section a design gives it when
+    that is more. Practice, not a code minimum; slabs and footings ignore it.
+
+    ``symmetric_faces`` (default False) asks a beam design for one layout on
+    both faces: the lightest that carries every combination with the face in
+    compression counted as compression steel, laid out under the rules of
+    both faces (the vibrator's gap of the top, the spacing caps of a face in
+    tension). Its alternatives are not offered: each would change one face.
 
     ``design_options`` is how many alternatives a design keeps per group of
     bars -- each face of longitudinal steel and the stirrups -- for
@@ -96,6 +118,8 @@ class BeamSettings:
         "max_longitudinal_diameter": 32 * mm,
         "max_bars_per_layer": 12,
         "design_options": 3,
+        "min_bars_per_face": 0,
+        "symmetric_faces": False,
     }
 
     _imperial_defaults: ClassVar[Dict[str, Any]] = {
@@ -112,6 +136,8 @@ class BeamSettings:
         "max_longitudinal_diameter": 1.693 * inch,
         "max_bars_per_layer": 12,
         "design_options": 3,
+        "min_bars_per_face": 0,
+        "symmetric_faces": False,
     }
 
     unit_system: str = "metric"
@@ -130,9 +156,19 @@ class BeamSettings:
     skin_bar_diameter: Any = field(default=_NOT_SET)
     skin_bar_spacing: Any = field(default=_NOT_SET)
     skin_crack_width: Any = field(default=_NOT_SET)
+    # Practice preferences of a design, not code provisions (issues #228, #227).
+    min_bars_per_face: Any = field(default=_NOT_SET)
+    symmetric_faces: Any = field(default=_NOT_SET)
 
     def __post_init__(self) -> None:
         defaults = self._imperial_defaults if self.unit_system == "imperial" else self._metric_defaults
+
+        # A mounting bar not given follows minimum_longitudinal_diameter
+        # (issue #223): it is longitudinal steel at the stirrup corners, and
+        # the cage refuses one thinner than that minimum. Remembered on the
+        # first pass, since a beam runs this again once it knows its units.
+        if not hasattr(self, "_mounting_follows_minimum"):
+            self._mounting_follows_minimum = self.mounting_bar_diameter is _NOT_SET
 
         for f in fields(self):
             if not f.init or f.name == "unit_system":
@@ -143,10 +179,18 @@ class BeamSettings:
             if current_value is _NOT_SET:
                 setattr(self, f.name, defaults[f.name])
 
+        if self._mounting_follows_minimum:
+            self.mounting_bar_diameter = max(defaults["mounting_bar_diameter"], self.minimum_longitudinal_diameter)
+
         if self.max_bars_per_layer < 1:
             raise ValueError("max_bars_per_layer must be at least 1")
         if isinstance(self.design_options, bool) or not isinstance(self.design_options, int) or self.design_options < 1:
             raise ValueError("design_options must be an integer of at least 1")
+        n = self.min_bars_per_face
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0 or n > self.max_bars_per_layer:
+            raise ValueError("min_bars_per_face must be an integer from 0 to max_bars_per_layer")
+        if not isinstance(self.symmetric_faces, bool):
+            raise ValueError("symmetric_faces must be True or False")
 
     def __str__(self) -> str:
         """Returns only the current settings, excluding class defaults."""

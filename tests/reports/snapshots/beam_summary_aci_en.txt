@@ -36,7 +36,7 @@
 ### flexure_results
   Label  Comb. Position As,min As,req top As,req bot    As    Mu    ØMn Mu≤ØMn    DCR
 0                          cm²        cm²        cm²   cm²   kNm    kNm              
-1  V101  ELU 1   Bottom    1.8        0.0        1.8  2.26   0.0  38.29   True    0.0
+1  V101  ELU 1   Bottom    0.0        0.0        1.8  2.26   0.0  38.29   True    0.0
 2  V102  ELU 2      Top   3.06       2.75        0.0  3.05 -35.0  51.17   True  0.684
 3  V103  ELU 3   Bottom   4.64        0.0       3.88  4.02  60.0  82.25   True  0.729
 
@@ -50,9 +50,9 @@
 ### flexure_results capacity
   Label Comb. Position As,min As,req top As,req bot    As   Mu    ØMn Mu≤ØMn  DCR  ØMn,top  ØMn,bot
 0                         cm²        cm²        cm²   cm²  kNm    kNm                  NaN      NaN
-1  V101  None   Bottom    1.8        0.0        1.8  2.26  0.0  38.29   True  0.0      0.0     38.3
-2  V102  None   Bottom    1.8        0.0        1.8  2.26  0.0  38.29   True  0.0     51.2     38.3
-3  V103  None   Bottom    2.7        0.0        2.7  4.02  0.0  82.25   True  0.0      0.0     82.2
+1  V101  None   Bottom    0.0        0.0        1.8  2.26  0.0  38.29   True  0.0      0.0     38.3
+2  V102  None   Bottom    0.0        0.0        1.8  2.26  0.0  38.29   True  0.0     51.2     38.3
+3  V103  None   Bottom    0.0        0.0        2.7  4.02  0.0  82.25   True  0.0      0.0     82.2
 
 ### shear_results capacity
   Label Comb. Av,min Av,req     Av   Vu   Nu    ØVc     ØVs     ØVn   ØVmax Vu≤ØVmax Vu≤ØVn  DCR
@@ -84,7 +84,7 @@ Limit checks
 Check | Unit | Value | Min. | Max. | Ok?
 Min/Max As rebar top | cm² | 0.0 | 0.0 | 16.96 | ✅
 Minimum spacing top | mm | 130.0 |  |  | ✅
-Min/Max As rebar bottom | cm² | 2.26 | 1.8 | 14.62 | ✅
+Min/Max As rebar bottom | cm² | 2.26 | 0.0 | 14.62 | ✅
 Minimum spacing bottom | mm | 97.8 | 25 |  | ✅
 Maximum spacing bottom | mm | 109.8 |  | 292.5 | ✅
 Flexural Capacity Top
@@ -106,7 +106,7 @@ First layer bars | n1+n2 | 2Ø12 |
 Second layer bars | n3+n4 | - | 
 Effective height | d | 45.9 | cm
 Depth of equivalent strength block ratio | c/d | 0.0 | 
-Minimum rebar reinforcing | As,min | 1.8 | cm²
+Minimum rebar reinforcing | As,min | 0.0 | cm²
 Required rebar reinforcing top | As,req top | 0.0 | cm²
 Required rebar reinforcing bottom | As,req bot | 1.8 | cm²
 Defined rebar reinforcing bottom | As | 2.26 | cm²
@@ -184,7 +184,7 @@ Nx > 0 is compression and enters the shear check only; My > 0 puts the bottom fa
 Flexure Results
 Label | Comb. | Position | As,min | As,req top | As,req bot | As | Mu | ØMn | DCR
  |  |  | cm² | cm² | cm² | cm² | kNm | kNm | 
-V101 | ELU 1 | Bottom | 1.8 | 0.0 | 1.8 | 2.26 | 0.0 | 38.3 | 0.0
+V101 | ELU 1 | Bottom | 0.0 | 0.0 | 1.8 | 2.26 | 0.0 | 38.3 | 0.0
 V102 | ELU 2 | Top | 3.06 | 2.75 | 0.0 | 3.05 | -35.0 | 51.2 | 0.68
 V103 | ELU 3 | Bottom | 4.64 | 0.0 | 3.88 | 4.02 | 60.0 | 82.2 | 0.73
 Shear Results

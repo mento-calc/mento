@@ -223,8 +223,6 @@ def _skin_requirement(beam: RectangularBeam) -> SkinReinforcementRequirement:
         raise CageDetailingError("skin_bar_diameter must be a length quantity.")
     if not math.isfinite(float(minimum.to(mm).magnitude)) or minimum <= 0 * mm:
         raise CageDetailingError("skin_bar_diameter must be finite and positive.")
-    if minimum < settings.minimum_longitudinal_diameter:
-        raise CageDetailingError("skin_bar_diameter must be finite, positive and meet minimum_longitudinal_diameter.")
     # Placed just INSIDE the perimeter stirrup.
     cover = beam.c_c + beam._stirrup_d_b
     cap = code.max_skin_bar_spacing(beam, cover) if code.max_skin_bar_spacing is not None else settings.skin_bar_spacing
