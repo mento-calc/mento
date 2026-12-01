@@ -200,7 +200,8 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     that reaches the margin asked for -- which need not mean none exists; a
     looser target can end on a closer one. The design's verdict on its own
     forces: a check of the same moments judges it again on the section as it
-    is; one of other moments, or bars or stirrups set by hand, drop it.
+    is, at the target now set if no stricter than the one designed at; one of
+    other moments, a stricter target, or bars or stirrups set by hand drop it.
     Informative: the section still carries its moment.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not

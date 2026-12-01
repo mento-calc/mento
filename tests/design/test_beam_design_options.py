@@ -721,3 +721,52 @@ def test_target_dcr_warning_is_judged_again_on_the_section_as_it_is() -> None:
     assert "target_DCR_not_met" in [w.code for w in beam.warnings]
     beam.check([Forces(label="C", M_y=100 * kNm, V_z=60 * kN)])
     assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+
+def _target_beam(target: float) -> RectangularBeam:
+    concrete, steel = _aci()
+    return RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=target),
+    )
+
+
+_TARGET_FORCES = [Forces(label="A", M_y=230 * kNm, V_z=60 * kN), Forces(label="B", M_y=-120 * kNm, V_z=60 * kN)]
+
+
+def test_target_dcr_is_dropped_for_bars_set_by_hand_after_a_design() -> None:
+    beam = _target_beam(0.9)
+    beam.design(_TARGET_FORCES)
+    beam.set_longitudinal_rebar_bot(n1=2, d_b1=25 * mm, n2=1, d_b2=25 * mm, n3=2, d_b3=25 * mm)
+    beam.check(_TARGET_FORCES)
+
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+
+def test_a_stricter_target_than_the_design_ran_at_is_not_judged() -> None:
+    beam = _target_beam(1.0)
+    beam.design(_TARGET_FORCES)
+    beam.settings.target_DCR = 0.5  # type: ignore[union-attr]
+    beam.check(_TARGET_FORCES)
+
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+
+def test_target_dcr_is_judged_on_the_stirrup_the_shear_design_moved() -> None:
+    """design_flexure, then a shear design that moves the stirrup: the check judges the DCR as it is now."""
+    beam = _target_beam(0.9)
+    beam.design_flexure(_TARGET_FORCES)
+    beam.design_shear([Forces(label="V", V_z=300 * kN)])
+    beam.check_flexure(_TARGET_FORCES)
+
+    fresh = max(c.bottom.DCR for c in beam.flexure_checks)
+    found = [w for w in beam.warnings if w.code == "target_DCR_not_met"]
+    if fresh > 0.9:
+        assert found and found[0].values["DCR"] == pytest.approx(fresh, abs=1e-3)
+    else:
+        assert not found

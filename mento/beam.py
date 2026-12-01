@@ -381,6 +381,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         # and those forces' moments: a check of the same ones keeps it.
         self._target_warnings: list[Any] = []
         self._target_forces: Tuple[float, ...] = ()
+        self._target_designed: float = 1.0
         # The parity of legs the stirrup search is held to (0 even, 1 odd), or
         # None: only for the round of _settle_design that tries the other one.
         self._leg_parity: Optional[int] = None
@@ -953,8 +954,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         """
         if getattr(self, "_designing", 0):
             return
-        # The design's own verdict on BeamSettings.target_DCR goes with it.
+        # The design's own verdict on BeamSettings.target_DCR goes with it,
+        # and a later check has no design to judge again.
         self._target_warnings = []
+        self._target_forces = ()
         self._flexure_checked = False
         self._compression_faces = set()
         self._shear_checked = False
@@ -1423,6 +1426,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self._verify_longitudinal_options(forces)
             self._target_warnings = target_dcr_warnings(self)
             self._target_forces = self._moments_key(forces)
+            self._target_designed = self._target()
         return all_results
 
     def _design_flexure(self, forces: list[Forces]) -> DataFrame:
@@ -1649,8 +1653,6 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
     def check_flexure(self, forces: list[Forces]) -> DataFrame:
         # Initialize variables to track limiting cases
         validate_supported_forces(self, forces)
-        # A check of its own is not the design the target was asked of:
-        # target_DCR_not_met is the design's verdict on its own forces.
         max_dcr_top: float = 0
         max_dcr_bot: float = 0
         limiting_case_top = None
@@ -1972,6 +1974,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 self._verify_longitudinal_options(forces)
                 self._target_warnings = target_dcr_warnings(self)
                 self._target_forces = self._moments_key(forces)
+                self._target_designed = self._target()
         finally:
             del self._closest_pair_memo
 
@@ -2128,14 +2131,21 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
     def _rejudge_target(self, forces: list[Forces]) -> None:
         """After a check of its own: ``target_DCR_not_met`` judged again on it, if it ran on the moments designed for.
 
-        Judged on the fresh check and the target now set, so a stirrup, a
-        material or a target changed since the design is read as it is; a
-        check of other moments drops the design's verdict.
+        Judged on the fresh check and the target now set, so a stirrup the
+        shear design moved, a material or a looser target is read as it is.
+        A check of other moments, a stricter target than the design ran at,
+        or bars or stirrups set by hand (``_drop_results``) drop the verdict.
         """
         if self._designing:
             return
         same = self._target_forces != () and self._moments_key(forces) == self._target_forces
-        self._target_warnings = target_dcr_warnings(self) if same else []
+        # A stricter target than the one designed at was never searched for.
+        asked = self._target() >= getattr(self, "_target_designed", 1.0) - 1e-12
+        self._target_warnings = target_dcr_warnings(self) if same and asked else []
+
+    def _target(self) -> float:
+        """``BeamSettings.target_DCR`` as it is now."""
+        return float(getattr(self.settings, "target_DCR", 1.0) or 1.0)
 
     def _round_done(self, verdict: _Verdict) -> bool:
         """Whether a design round can stop: it passes, sits on the legs, meets the preferred limit, its cage
