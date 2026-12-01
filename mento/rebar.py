@@ -279,7 +279,7 @@ class Rebar:
 
         return valid_diameters, s_max_l, s_max_w
 
-    def min_legs_along_width(self, d_b: Quantity, s_max_w: Quantity) -> int:
+    def min_legs_along_width(self, d_b: Quantity, s_max_w: Quantity, respect_parity: bool = True) -> int:
         """
         Smallest number of stirrup legs whose transverse spacing fits within ``s_max_w``.
 
@@ -315,7 +315,7 @@ class Rebar:
         n_legs = max(2, n_gaps + 1)
         # A design round held to one parity of legs (RectangularBeam._settle_design).
         parity = getattr(self.beam, "_leg_parity", None)
-        if parity is not None and n_legs % 2 != parity:
+        if parity is not None and n_legs % 2 != parity and respect_parity:
             n_legs += 1
         return n_legs
 
@@ -410,8 +410,9 @@ class Rebar:
             starts = [n_legs] if (n_legs % 2 == 0 or parity is not None) else [n_legs, n_legs + 1]
             rows = [self._first_stirrup_row(d_b, n, s_max_l, s_max_w, A_v_req_d) for n in starts]
             row = min(rows, key=lambda row: (row["A_v"].magnitude, row["n_legs"]))
-            # The fewest legs the width allowed: odd, the other parity was a candidate too.
-            row["n_legs_min"] = int(n_legs)
+            # The fewest legs the width allows, whatever parity this search was
+            # held to: odd, the other parity is a candidate too.
+            row["n_legs_min"] = self.min_legs_along_width(d_b, s_max_w, respect_parity=False)
             valid_combinations.append(row)
 
         df_combinations = self._rank_stirrup_options(valid_combinations, A_v_req)
