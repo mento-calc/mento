@@ -377,6 +377,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._manual_skin_rebar: Optional[ManualSkinRebar] = None
         # Depth of design calls in progress: their own bar placements keep the results.
         self._designing = 0
+        # target_DCR_not_met as the last design found it on its own forces.
+        self._target_warnings: list[Any] = []
         # The parity of legs the stirrup search is held to (0 even, 1 odd), or
         # None: only for the round of _settle_design that tries the other one.
         self._leg_parity: Optional[int] = None
@@ -949,8 +951,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         """
         if getattr(self, "_designing", 0):
             return
-        # Bars changed by hand were not laid for BeamSettings.target_DCR.
-        self._designed_for_target = False
+        # The design's own verdict on BeamSettings.target_DCR goes with it.
+        self._target_warnings = []
         self._flexure_checked = False
         self._compression_faces = set()
         self._shear_checked = False
@@ -1417,6 +1419,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         with self._design_in_progress():
             all_results = self._design_flexure(forces)
             self._verify_longitudinal_options(forces)
+            self._target_warnings = target_dcr_warnings(self)
         return all_results
 
     def _design_flexure(self, forces: list[Forces]) -> DataFrame:
@@ -1442,7 +1445,6 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 max_M_y_bot = force._M_y
                 self._limiting_case_top = force
         # Design flexural reinforcement for the limiting cases
-        self._designed_for_target = True
         self._min_face_bars_limit = None
         design_code(self.concrete).design_flexure(self, max_M_y_bot, max_M_y_top)
         # BeamSettings.min_bars_per_face is a preference, never a reason to
@@ -1492,6 +1494,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._flexure_checks = []
         self._flexure_warnings = []
         self._compression_faces = set()
+        if not self._designing:
+            self._target_warnings = []
         for position, force in enumerate(forces, 1):
             state = self._run_flexure_check(force, report=False)
             self._flexure_checks.append(capture_flexure_check(self, force.label, state, force))
@@ -1643,6 +1647,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
     def check_flexure(self, forces: list[Forces]) -> DataFrame:
         # Initialize variables to track limiting cases
         validate_supported_forces(self, forces)
+        # A check of its own is not the design the target was asked of:
+        # target_DCR_not_met is the design's verdict on its own forces.
+        if not self._designing:
+            self._target_warnings = []
         max_dcr_top: float = 0
         max_dcr_bot: float = 0
         limiting_case_top = None
@@ -1961,6 +1969,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 self._settle_design(forces)
                 self.check_flexure(forces)
                 self._verify_longitudinal_options(forces)
+                self._target_warnings = target_dcr_warnings(self)
         finally:
             del self._closest_pair_memo
 
@@ -2412,7 +2421,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         raws += transverse_proposal_warnings(self)
         raws += skin_warnings(self)
         raws += shortfall_warnings(self)
-        raws += target_dcr_warnings(self)
+        raws += list(getattr(self, "_target_warnings", []))
         raws += redistribution_warnings(self)
         raws += bar_limit_warnings(self)
         raws += list(self._shear_warning_raws()) if self._shear_checked else []

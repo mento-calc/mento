@@ -198,7 +198,8 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     A face ends at a flexural DCR past ``BeamSettings.target_DCR`` (and not
     past 1, which ``As_below_required`` reports): the design found no layout
     that reaches the margin asked for -- which need not mean none exists; a
-    looser target can end on a closer one. Only on bars a design laid.
+    looser target can end on a closer one. The design's verdict on its own
+    forces: a later check, or bars or stirrups set by hand, drop it.
     Informative: the section still carries its moment.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not
@@ -1022,9 +1023,9 @@ def target_dcr_warnings(beam: "RectangularBeam") -> List[_Raw]:
     """``target_DCR_not_met`` on each face whose worst flexural DCR is past the target and not past 1 (issue #230)."""
     target = float(getattr(beam.settings, "target_DCR", 1.0) or 1.0)
     checks = getattr(beam, "_flexure_checks", ())
-    # Only on bars a design laid: bars set by hand were never asked for it.
-    designed = getattr(beam, "_designed_for_target", False)
-    if target >= 1.0 or not checks or not designed or not getattr(beam, "_flexure_checked", False):
+    # Called by the design on its own final check (RectangularBeam.design /
+    # design_flexure): bars set by hand, or other forces, were never asked for it.
+    if target >= 1.0 or not checks or not getattr(beam, "_flexure_checked", False):
         return []
     worst = {name: max(getattr(check, name).DCR for check in checks) for name in ("bottom", "top")}
     # A section past DCR 1 is a design that failed, which As_below_required says;

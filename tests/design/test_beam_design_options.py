@@ -634,3 +634,42 @@ def test_a_failed_cage_keeps_the_design_rounds_going() -> None:
     beam.design([Forces(label="M+", M_y=144.5 * kNm, V_z=85 * kN), Forces(label="M-", M_y=-86.7 * kNm, V_z=85 * kN)])
 
     assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_target_dcr_warning_is_the_designs_verdict_on_its_own_forces() -> None:
+    """Designed at 100 kN·m within 0.8; a later check at 118 kN·m does not say the design missed it."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=30 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.8),
+    )
+    beam.design([Forces(label="C1", M_y=100 * kNm, V_z=40 * kN)])
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+    beam.check([Forces(label="C2", M_y=118 * kNm, V_z=40 * kN)])
+    assert "target_DCR_not_met" not in [w.code for w in beam.warnings]
+
+
+def test_target_dcr_is_not_warned_on_a_section_past_dcr_one() -> None:
+    """A 100x12 slab strip at DCR past 1 says As_below_required, not that it missed a target."""
+    from mento import OneWaySlab
+
+    concrete, steel = _aci()
+    slab = OneWaySlab(
+        label="S",
+        concrete=concrete,
+        steel_bar=steel,
+        width=100 * cm,
+        height=12 * cm,
+        c_c=25 * mm,
+        settings=BeamSettings(target_DCR=0.5),
+    )
+    slab.design([Forces(label="C1", M_y=60 * kNm, V_z=10 * kN)])
+
+    codes = [w.code for w in slab.warnings]
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in slab.flexure_checks) > 1.0
+    assert "target_DCR_not_met" not in codes
