@@ -86,13 +86,12 @@ def _positive_or_none(value: Quantity) -> Optional[Quantity]:
 
 
 #: Detailing warnings that say a design round's cage, or the support of its
-#: compression bars, is not settled (see RectangularBeam._cage_detailable).
-_CAGE_NOT_CLEAN = frozenset(
+#: compression bars, fails or is left pending (see RectangularBeam._cage_state).
+_CAGE_FAILED = frozenset({"cage_detailing_infeasible", "compression_detailing_failed"})
+_CAGE_PENDING = frozenset(
     {
-        "cage_detailing_infeasible",
         "transverse_legs_added_for_compression_support",
         "compression_detailing_pending",
-        "compression_detailing_failed",
         "compression_detailing_en_pending",
     }
 )
@@ -131,6 +130,10 @@ class _Verdict(NamedTuple):
     #: (``x_u_above_redistribution_limit``). Like ``seated``, what a design
     #: prefers, not what it passes by.
     preferred: bool = True
+    #: How the cage of a design round details: 0 cleanly, 1 with something
+    #: left pending, 2 not at all (see RectangularBeam._cage_state). Only a
+    #: design round reads it.
+    cage: int = 0
 
     @property
     def passes(self) -> bool:
@@ -1988,7 +1991,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         that fails says so.
         """
         verdict = self._round_verdict(forces)
-        if verdict.passes and verdict.seated and verdict.preferred:
+        if verdict.passes and verdict.seated and verdict.preferred and not verdict.cage:
             return
         # Each round's verdict, with the stirrup it started from (None: the
         # starter stirrup of the first) and whether its stirrups were held to
@@ -2001,7 +2004,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
             self._redesign_from(start, forces)
             verdict = self._round_verdict(forces)
-            if verdict.passes and verdict.seated and verdict.preferred:
+            if verdict.passes and verdict.seated and verdict.preferred and not verdict.cage:
                 return
             rounds.append((verdict, start, None))
             state = self._design_state()
@@ -2028,7 +2031,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             for _ in range(self._DESIGN_ROUNDS):
                 self._redesign_from(start, forces, parity=parity)
                 verdict = self._round_verdict(forces)
-                if verdict.passes and verdict.seated and verdict.preferred:
+                if verdict.passes and verdict.seated and verdict.preferred and not verdict.cage:
                     return
                 rounds.append((verdict, start, parity))
                 state = self._design_state()
@@ -2047,7 +2050,9 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 # redistribution the analysis assumed is the engineer's to
                 # keep, a cage left to detail is not (issue #225) -- then one
                 # whose bars sit on the legs.
-                return (False, False, False, False, 2.0 * (not verdict.preferred) + (not verdict.seated), i)
+                # Then the cage: clean, then left pending, then failing.
+                score = 6.0 * (not verdict.preferred) + 2.0 * verdict.cage + (not verdict.seated)
+                return (False, False, False, False, score, i)
             # A face below its minimum is no design either (issue #222).
             return (
                 True,
@@ -2067,29 +2072,26 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._record_shortfall(forces)
 
     def _round_verdict(self, forces: list[Forces]) -> _Verdict:
-        """:meth:`_flexure_verdict` of a design round, with whether its cage can be detailed folded into ``seated``.
+        """:meth:`_flexure_verdict` of a design round, with how its cage details (``cage``).
 
-        A round whose bars sit on the legs but whose base cage the detailer
-        rejects is no better placed than one whose bars do not: an ACI 40x30
-        at 161.28 kN·m details on four legs and not on the three a lighter
-        search kept (issue #224), and only a round that sees the difference
-        tries the other.
+        A round whose bars carry the loads but whose cage the detailer rejects,
+        or leaves pending, is behind one that details cleanly: an ACI 40x30 at
+        161.28 kN·m details on four legs and not on the three a lighter search
+        kept (issue #224), and only a round that sees the difference tries the
+        other. A cage that fails is behind one left pending.
         """
-        verdict = self._flexure_verdict(forces, ("bot", "top"))
-        if verdict.seated and not self._cage_detailable():
-            verdict = verdict._replace(seated=False)
-        return verdict
+        return self._flexure_verdict(forces, ("bot", "top"))._replace(cage=self._cage_state())
 
-    def _cage_detailable(self) -> bool:
-        """Whether the cage of the section as it stands details cleanly: nothing failed, and nothing left pending
-        about the cage or the support of its compression bars.
+    def _cage_state(self) -> int:
+        """0 when the cage of the section as it stands details cleanly, 1 when something is left pending, 2 when it fails.
 
-        The detailing warnings ``verification_status`` reads, of the base cage
-        and the compression bars only: a three-leg cage the detailer wants as
-        four is no better than one it rejects when four legs detail cleanly.
+        Read off the detailing warnings ``verification_status`` reads, of the
+        base cage and the support of the compression bars only.
         """
         codes = {w.code for w in self.warnings}
-        return not codes & _CAGE_NOT_CLEAN
+        if codes & _CAGE_FAILED:
+            return 2
+        return 1 if codes & _CAGE_PENDING else 0
 
     def _redesign_from(
         self, stirrup: Optional[Tuple[float, Quantity, Quantity]], forces: list[Forces], parity: Optional[int] = None
