@@ -2010,11 +2010,19 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             parity = 1 - legs % 2
             start_legs = n_min if parity == 1 else n_min + 1
             start = (start_legs // 2 if start_legs % 2 == 0 else start_legs / 2, self._stirrup_d_b, self._stirrup_s_l)
-            self._redesign_from(start, forces, parity=parity)
-            verdict = self._round_verdict(forces)
-            if verdict.passes and verdict.seated and verdict.preferred:
-                return
-            rounds.append((verdict, start, parity))
+            # As many rounds as the first parity had: the stirrup the shear
+            # design picks for the other count moves the bars again.
+            for _ in range(self._DESIGN_ROUNDS):
+                self._redesign_from(start, forces, parity=parity)
+                verdict = self._round_verdict(forces)
+                if verdict.passes and verdict.seated and verdict.preferred:
+                    return
+                rounds.append((verdict, start, parity))
+                state = self._design_state()
+                if state in seen:
+                    break
+                seen.add(state)
+                start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
         last = len(rounds) - 1
 
         def distance(i: int) -> Tuple[bool, bool, bool, bool, float, int]:
