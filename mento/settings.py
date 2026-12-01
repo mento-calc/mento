@@ -70,6 +70,7 @@ class BeamSettings:
       - design_options: 3
       - min_bars_per_face: 0
       - symmetric_faces: False
+      - target_DCR: 1.0
 
     Imperial Defaults:
       - clear_spacing: 1 inch
@@ -103,6 +104,11 @@ class BeamSettings:
     design adds no crossties to brace them: where they need some, the cage
     is reported as not detailable (``cage_detailing_infeasible``).
 
+    ``target_DCR`` (default 1.0) is the flexural DCR a design sizes every
+    face to at most: 0.95 keeps a 5 % strength margin. Only strength reads
+    it; the minimum steel and its relief (ACI 318-19 / CIRSOC 201-25
+    §9.6.1.3) read the real moments, so a margin adds no minimum steel.
+
     ``design_options`` is how many alternatives a design keeps per group of
     bars -- each face of longitudinal steel and the stirrups -- for
     ``flexure_design.bottom.options``, ``.top.options`` and
@@ -126,6 +132,7 @@ class BeamSettings:
         "design_options": 3,
         "min_bars_per_face": 0,
         "symmetric_faces": False,
+        "target_DCR": 1.0,
     }
 
     _imperial_defaults: ClassVar[Dict[str, Any]] = {
@@ -144,6 +151,7 @@ class BeamSettings:
         "design_options": 3,
         "min_bars_per_face": 0,
         "symmetric_faces": False,
+        "target_DCR": 1.0,
     }
 
     unit_system: str = "metric"
@@ -165,6 +173,7 @@ class BeamSettings:
     # Practice preferences of a design, not code provisions (issues #228, #227).
     min_bars_per_face: Any = field(default=_NOT_SET)
     symmetric_faces: Any = field(default=_NOT_SET)
+    target_DCR: Any = field(default=_NOT_SET)
 
     def __post_init__(self) -> None:
         defaults = self._imperial_defaults if self.unit_system == "imperial" else self._metric_defaults
@@ -204,6 +213,9 @@ class BeamSettings:
             raise ValueError("min_bars_per_face must be an integer from 0 to max_bars_per_layer")
         if not isinstance(self.symmetric_faces, bool):
             raise ValueError("symmetric_faces must be True or False")
+        t = self.target_DCR
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 < t <= 1:
+            raise ValueError("target_DCR must be a number in (0, 1]")
 
     def _follow_minimum(self) -> None:
         """Put the mounting bar a design was not given at the larger of its default and the longitudinal minimum."""
@@ -231,7 +243,7 @@ class BeamSettings:
             object.__setattr__(self, "_mounting_follows_minimum", False)
         elif name == "minimum_longitudinal_diameter":
             self._follow_minimum()
-        elif name in ("min_bars_per_face", "symmetric_faces", "max_bars_per_layer", "design_options"):
+        elif name in ("min_bars_per_face", "symmetric_faces", "max_bars_per_layer", "design_options", "target_DCR"):
             try:
                 self._validate()
             except ValueError:

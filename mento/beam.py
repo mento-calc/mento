@@ -702,9 +702,12 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             braced = self._compression_face_of(force, state)
             if braced is not None:
                 compression.add(braced)
+        # BeamSettings.target_DCR: a face past the target is no design either.
+        target = float(getattr(self.settings, "target_DCR", 1.0) or 1.0)
+        on_target = worst <= target * (1 + 1e-9)
         return _Verdict(
             worst,
-            clean and fits and within,
+            clean and fits and within and on_target,
             frozenset(compression),
             fits,
             within,

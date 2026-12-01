@@ -865,7 +865,7 @@ def _required_areas_EN_1992_2004(
 ) -> _FaceDemand:
     """Steel required by EN 1992-2004 on `face` for the moment `M`."""
     # The design sizes bars, so it wants the minimum folded in, not A_s_calc.
-    A_s_min, A_s_max, A_s1, A_s2, _A_s_calc = _calculate_flexural_reinforcement_EN_1992_2004(
+    A_s_min, A_s_max, A_s1, A_s2, A_s_calc = _calculate_flexural_reinforcement_EN_1992_2004(
         self, M.to(_Nmm).magnitude, d.to(mm).magnitude, d_prime.to(mm).magnitude
     )
     # Compression bars at d' >= x_u,lim are not compressed at the ductility
@@ -905,6 +905,7 @@ def _required_areas_EN_1992_2004(
         A_s2,
         A_s_lim=to_display(A_s_lim, "area", False),
         compression_per_lim_excess=f_yd / f_sd_prime if f_sd_prime > 0 else None,
+        A_s_strength=to_display(A_s_calc, "area", False) if math.isfinite(A_s_calc) else None,
     )
 
 

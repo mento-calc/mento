@@ -43,7 +43,7 @@ of the published documentation.
 # ---------------------------------------------------------------------------
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pandas as pd
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
@@ -124,6 +124,10 @@ class _FaceDemand:
     compression_per_excess: Optional[float] = None
     A_s_lim: Optional[Quantity] = None
     compression_per_lim_excess: Optional[float] = None
+    #: The tension steel the moment alone asks for, before any minimum or its
+    #: relief: what a strength margin (``BeamSettings.target_DCR``) scales.
+    #: ``None`` from a hook that does not say, and then ``A_s_tension`` stands.
+    A_s_strength: Optional[Quantity] = None
 
 
 # Ask the design code for the areas required on ``face`` ("bot"/"top") by a
@@ -368,9 +372,30 @@ def _run_flexure_design(
             need = max(need, ((placed - limit) * per_excess).to(demand.A_s_max.units))
         return need
 
-    M_top_demand: Quantity = abs(max_M_y_top.to("kN*m"))
     settings = self.settings
     assert settings is not None
+    # BeamSettings.target_DCR (issue #230): the strength the design sizes for is
+    # that of the moments over the target, M / target, so every face ends at a
+    # flexural DCR of at most the target. The minimum and its relief -- ACI
+    # 318-19 / CIRSOC 201-25 §9.6.1.3, 4/3 of the steel the analysis asks for
+    # -- read the real moment: a margin for strength is no reason for more
+    # minimum steel.
+    target = float(getattr(settings, "target_DCR", 1.0) or 1.0)
+    if target < 1.0:
+        max_M_y_bot = max_M_y_bot / target
+        max_M_y_top = max_M_y_top / target
+        code_areas = required_areas
+
+        def required_areas(face: str, M: Quantity, d: Quantity, d_prime: Quantity) -> _FaceDemand:
+            scaled = code_areas(face, M, d, d_prime)
+            # Last, so what the hook records on the section is the real demand's.
+            real = code_areas(face, M * target, d, d_prime)
+            strength = scaled.A_s_strength
+            if strength is None or not math.isfinite(float(strength.magnitude)):
+                strength = scaled.A_s_tension
+            return replace(scaled, A_s_min=real.A_s_min, A_s_tension=max(real.A_s_tension, strength))
+
+    M_top_demand: Quantity = abs(max_M_y_top.to("kN*m"))
 
     layers_spacing_mm = float(settings.layers_spacing.m_as(mm))
 
@@ -728,7 +753,7 @@ def _run_flexure_design(
             worst = max(worst, ratio)
             if admissible is not None and not admissible(face):
                 within = False
-            if self._below_minimum(face, M):
+            if self._below_minimum(face, M * target):
                 within = False
             if preferred is not None and not preferred(face):
                 met = False
@@ -759,7 +784,7 @@ def _run_flexure_design(
             if admissible is not None and not admissible(face):
                 outside += 1
             # Below its minimum counts as past a limit, as in _assess.
-            if self._below_minimum(face, M):
+            if self._below_minimum(face, M * target):
                 outside += 1
             if preferred is not None and not preferred(face):
                 missed += 1

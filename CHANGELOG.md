@@ -26,6 +26,10 @@ from the release history and are summaries rather than complete lists.
   more). `RectangularBeam(..., max_layers=1)`
   keeps every face in one layer, as `Footing.max_layers` does. All default to the
   behaviour before.
+- **`BeamSettings(target_DCR=0.95)`: a strength margin for the design** (#230). Every face
+  is sized to a flexural DCR of at most the target, while A_s,min and its 4/3 relief
+  (ACI 318-19 / CIRSOC 201-25 §9.6.1.3) read the real moments, so the margin adds no
+  minimum steel; scaling the forces by hand did. Default 1.0, as before.
 
 ### Changed
 

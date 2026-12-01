@@ -125,6 +125,10 @@ A few preferences shape what the design lays out, none of them a code provision:
   Heavy equal faces count as compression steel, and the stirrup design adds no crossties to brace
   them: where they need some, the cage is reported as not detailable.
 
+- ``BeamSettings(target_DCR=0.95)`` sizes every face to a flexural DCR of at most 0.95. The
+  minimum steel and its 4/3 relief still read the real moments, so the margin adds no minimum
+  steel, which scaling the forces by hand would.
+
 .. code-block:: python
 
     settings = BeamSettings(minimum_longitudinal_diameter=12*mm, min_bars_per_face=2, symmetric_faces=True)

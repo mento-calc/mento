@@ -1387,7 +1387,7 @@ def _required_areas_ACI_318_19(
         c_d,
         A_s_bool,
         doubly,
-        _A_s_calc,  # the design sizes bars, so it wants the minimum folded in
+        A_s_calc,  # the moment's own steel, which a strength margin scales
     ) = _calculate_flexural_reinforcement_ACI_318_19(
         self,
         M.to(canonical["moment"]).magnitude,
@@ -1416,7 +1416,9 @@ def _required_areas_ACI_318_19(
         self, d.to(canonical["length"]).magnitude, d_prime.to(canonical["length"]).magnitude
     )
     ratio = sec.f_y / f_s_prime_net if f_s_prime_net > 0 else None
-    return _FaceDemand(A_s_min, A_s_max, A_s_tension, A_s_compression, ratio)
+    return _FaceDemand(
+        A_s_min, A_s_max, A_s_tension, A_s_compression, ratio, A_s_strength=to_display(A_s_calc, "area", imperial)
+    )
 
 
 def _design_flexure_ACI_318_19(self: "RectangularBeam", max_M_y_bot: Quantity, max_M_y_top: Quantity) -> None:

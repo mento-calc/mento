@@ -410,3 +410,77 @@ def test_settings_validate_a_value_set_later_and_keep_their_units() -> None:
         settings=settings,
     )
     assert settings.mounting_bar_diameter == 8 * mm
+
+
+# --- #230 -----------------------------------------------------------------------------
+
+
+def _cirsoc_30x40(target: float) -> RectangularBeam:
+    return RectangularBeam(
+        label="B",
+        concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa),
+        steel_bar=SteelBar(name="ADN420", f_y=420 * MPa),
+        width=30 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(unit_system="metric", minimum_longitudinal_diameter=12 * mm, target_DCR=target),
+    )
+
+
+def test_a_target_dcr_does_not_raise_the_relieved_minimum() -> None:
+    """#230: at 0.95 the top keeps 2Ø12 (DCR 0.72); designing for M/0.95 gave it a third bar."""
+    beam = _cirsoc_30x40(0.95)
+    beam.design([Forces(label="M-", M_y=-21.3 * kNm, V_z=40 * kN), Forces(label="M+", M_y=24.2 * kNm, V_z=40 * kN)])
+
+    assert _bars(beam.reinforcement.top) == "2Ø12"
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in beam.flexure_checks) <= 0.95
+    assert "As_below_min" not in [w.code for w in beam.warnings]
+
+
+@pytest.mark.parametrize(
+    "concrete", [Concrete_ACI_318_19(name="C25", f_c=25 * MPa), Concrete_EN_1992_2004(name="C25", f_c=25 * MPa)]
+)
+@pytest.mark.parametrize("M", [150, 250])
+def test_a_target_dcr_keeps_every_face_at_or_below_it(concrete: object, M: float) -> None:
+    """Moments that a default design carries at a DCR past 0.9 end at 0.9 or below."""
+    steel = SteelBar(name="B500", f_y=500 * MPa)
+    forces = [Forces(label="M+", M_y=M * kNm, V_z=80 * kN), Forces(label="M-", M_y=-0.6 * M * kNm, V_z=80 * kN)]
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,  # type: ignore[arg-type]
+        steel_bar=steel,
+        width=25 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(target_DCR=0.9),
+    )
+    beam.design(forces)
+
+    assert max(max(c.top.DCR, c.bottom.DCR) for c in beam.flexure_checks) <= 0.9
+    assert beam.verification_status["resistance"] == "passed"
+
+
+def test_the_default_target_dcr_changes_nothing() -> None:
+    assert BeamSettings().target_DCR == 1.0
+    default, explicit = (
+        _cirsoc_30x40(1.0),
+        RectangularBeam(
+            label="B",
+            concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa),
+            steel_bar=SteelBar(name="ADN420", f_y=420 * MPa),
+            width=30 * cm,
+            height=40 * cm,
+            c_c=35 * mm,
+            settings=BeamSettings(unit_system="metric", minimum_longitudinal_diameter=12 * mm),
+        ),
+    )
+    forces = [Forces(label="M+", M_y=60 * kNm, V_z=40 * kN)]
+    default.design(forces)
+    explicit.design(forces)
+    assert default.reinforcement == explicit.reinforcement
+
+
+@pytest.mark.parametrize("value", [0, -0.5, 1.2, True, "0.9"])
+def test_target_dcr_is_validated(value: object) -> None:
+    with pytest.raises(ValueError, match="target_DCR"):
+        BeamSettings(target_DCR=value)
