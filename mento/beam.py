@@ -1845,6 +1845,18 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         except CageDetailingError:
             return 0
 
+    def _cage_builds(self) -> bool:
+        """Whether the cage detailer can build a cage for the section as it stands, pending items aside."""
+        if self._stirrups_optional or not self._stirrup_n:
+            return True
+        from mento.cage_detailing import CageDetailingError, build_cage_detailing
+
+        try:
+            build_cage_detailing(self, include_skin=False)
+        except CageDetailingError as error:
+            return error.reason in ("unsupported_bend", "compression_support_search")
+        return True
+
     # Factory method to select the shear design method
     def design_shear(self, forces: list[Forces]) -> DataFrame:
         """Design the stirrups for the worst of ``forces``, then check them all.
@@ -1911,6 +1923,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 search()
             finally:
                 self._min_legs_floor = None
+            # Stirrups of another diameter or spacing can leave the cage those
+            # legs fit unbuildable; the legs the shear asked for stand then,
+            # with the detailer's proposal beside them.
+            if not self._cage_builds():
+                search()
         self._record_transverse_options(self.shear_design_results, forces)
 
         # Update longitudinal rebar attributes
@@ -2157,12 +2174,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         closest = min(range(len(rounds)), key=distance)
         if closest != last:
             _, start, parity, shear_parity = rounds[closest]
-            if parity is not None:
-                self._redesign_from(start, forces, parity=parity)
-            else:
-                self._redesign_from(start, forces)
-            if shear_parity is not None:
-                self._design_shear_with_parity(forces, shear_parity)
+            held = {
+                key: value for key, value in (("parity", parity), ("shear_parity", shear_parity)) if value is not None
+            }
+            self._redesign_from(start, forces, **held)
         self._record_shortfall(forces)
 
     @staticmethod
@@ -2268,14 +2283,20 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         return len(codes & _CAGE_PENDING)
 
     def _redesign_from(
-        self, stirrup: Optional[Tuple[float, Quantity, Quantity]], forces: list[Forces], parity: Optional[int] = None
+        self,
+        stirrup: Optional[Tuple[float, Quantity, Quantity]],
+        forces: list[Forces],
+        parity: Optional[int] = None,
+        shear_parity: Optional[int] = None,
     ) -> None:
         """One design round: the flexure at the depth of ``stirrup``, then the stirrups for its bars.
 
         ``stirrup`` is ``(n_stirrups, d_b, s_l)`` to put on the section first,
         or ``None`` for the starter stirrup a first design assumes.
         ``parity`` holds the shear design of the round to even (0) or odd (1)
-        counts of legs (see :meth:`_settle_design`).
+        counts of legs (see :meth:`_settle_design`); ``shear_parity``, given,
+        then redesigns the stirrups alone on those bars, held to that parity --
+        the round that only tried the other count of legs.
         """
         if stirrup is None:
             self._reset_for_design()
@@ -2288,6 +2309,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self.design_shear(forces)
         finally:
             self._leg_parity = None
+        if shear_parity is not None:
+            self._design_shear_with_parity(forces, shear_parity)
 
     def _record_shortfall(self, forces: list[Forces]) -> None:
         """Make a design that ends short of a moment say so, on the face that is short.

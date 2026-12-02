@@ -849,3 +849,15 @@ def test_min_bars_per_face_no_cage_can_brace_steps_down() -> None:
 
     assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
     assert beam.warnings == ()
+
+
+def test_a_round_that_only_redesigned_the_stirrups_is_put_back_as_it_was() -> None:
+    """_redesign_from with shear_parity redoes the round, then the stirrups alone held to that count of legs."""
+    concrete, steel = _aci()
+    forces = [Forces(label="ULS", M_y=62.5 * kNm, V_z=150 * kN)]
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=25 * cm, height=30 * cm, c_c=35 * mm)
+    beam.design(forces)
+    assert beam.reinforcement.transverse.n_legs == 3
+
+    beam._redesign_from(None, forces, shear_parity=0)
+    assert beam.reinforcement.transverse.n_legs % 2 == 0

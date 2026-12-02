@@ -313,14 +313,16 @@ class Rebar:
         # The tolerance keeps a span that divides exactly from rounding up a whole gap.
         n_gaps = math.ceil((outer_span / s_max_w).to("dimensionless").magnitude - 1e-9)
         n_legs = max(2, n_gaps + 1)
-        # The legs the compression bars need (RectangularBeam._design_shear).
-        floor = getattr(self.beam, "_min_legs_floor", None)
-        if floor is not None and respect_parity:
-            n_legs = max(n_legs, int(floor))
         # A design round held to one parity of legs (RectangularBeam._settle_design).
         parity = getattr(self.beam, "_leg_parity", None)
         if parity is not None and n_legs % 2 != parity and respect_parity:
             n_legs += 1
+        # The legs the compression bars need (RectangularBeam._design_shear),
+        # exactly: they outrank the parity a round tries, which would round
+        # five legs up to six the cage cannot seat.
+        floor = getattr(self.beam, "_min_legs_floor", None)
+        if floor is not None and respect_parity:
+            n_legs = max(n_legs, int(floor))
         return n_legs
 
     def transverse_rebar(
