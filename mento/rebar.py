@@ -1199,8 +1199,6 @@ class Rebar:
                         continue
                     if n1 + n2 < getattr(self, "_min_layer_bars", 0):
                         continue
-                    if n1 + n2 < getattr(self, "_min_face_bars", 0):
-                        continue  # Fewer than BeamSettings.min_bars_per_face, as in two layers
                     clear_mm = self._layer_clear_spacing_mm(n1, n2, d1_mm, d2_mm, width1_mm)
                     if clear_mm is None or not sits_on_legs(i1, i2, n2):
                         continue
