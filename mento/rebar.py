@@ -1010,7 +1010,10 @@ class Rebar:
         # are tried before four. Each further layer follows the rule of the
         # second: two corner bars and at most as many bars as the layer in
         # front, none thicker, behind its thickest bar and layers_spacing.
-        if not valid_combinations and not unseated and self._layers_allowed > 2:
+        # Held to two while min_bars_per_face is being met: one bar fewer a
+        # face comes before a third layer (see :meth:`longitudinal_rebar`).
+        deep_allowed = self._layers_allowed > 2 and not getattr(self, "_hold_two_layers", False)
+        if not valid_combinations and not unseated and deep_allowed:
             for n_layers in range(3, self._layers_allowed + 1):
                 deep = self._deep_layouts(
                     n_layers,
@@ -1575,6 +1578,10 @@ class Rebar:
             n = min(n, limit)
         while True:
             self._min_face_bars = n
+            # While bars of min_bars_per_face are asked for, the search keeps to
+            # two layers: a third of thin bars is no way to lay them, and one
+            # bar fewer a face is. With none asked, it reaches past two as ever.
+            self._hold_two_layers = n > 0
             # A hair under n bars' area, so the n bars that make it exactly are not lost to round-off.
             asked = max(A_s_req, (self._face_floor(n) * (1 - 1e-9)).to(A_s_req.units))
             result = search(self, asked, A_s_max, mech_cover)

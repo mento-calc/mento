@@ -1072,10 +1072,11 @@ def _run_flexure_design(
         # A face no moment pulls asks for no strength, only the floor a
         # design lays on it -- the 1.8‰ of a bare bottom -- which nothing
         # else holds it to: the layout keeps it.
-        floor = max(
-            A_req_bot if not pulled["bot"] else 0 * (cm**2),
-            A_req_top if not pulled["top"] and not pulled["bot"] else 0 * (cm**2),
-        )
+        # The floor alone: what the bottom is asked for with no moment, not the
+        # compression steel a hogging moment asks of it, which the strength of
+        # each candidate already answers for (an ACI 20x40 at -200 kN·m found
+        # no symmetric pair over that and kept unequal faces).
+        floor = A_s_final_bot_Positive_M if not pulled["bot"] else 0 * (cm**2)
         # Less any layout an earlier round of the design could not detail a cage for.
         rejected: set = getattr(self, "_symmetric_rejected", set())
 
