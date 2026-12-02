@@ -16,6 +16,20 @@ from the release history and are summaries rather than complete lists.
 
 ### Added
 
+- **Beams with three and four layers of longitudinal bars.** A transfer beam often needs
+  more steel than two layers hold. `set_longitudinal_rebar_bot` / `_top` take `n5, d_b5 ...
+  n8, d_b8` (the third layer is `n5/n6`, the fourth `n7/n8`), and the effective depth,
+  the clear spacing, `section_geometry`, the cage detailing, the skin anchors, the plot,
+  the reports and `BeamSummary` (optional columns `n5_top ... db8_bot`, written back only
+  when used) all read them. Each layer sits `layers_spacing` behind the thickest bar of the
+  one in front. The design reaches a third layer only when no layout in two carries the
+  area, and a fourth only when three fall short; each further layer follows the rule of
+  the second: two corner bars, no more bars than the layer in front, none thicker. A
+  design that used to end without a layout, or with a fallback short of the area, now
+  gets one. `BeamSettings(max_layers=...)`, 1 to 4 (default 4), bounds it for the project,
+  and `RectangularBeam(..., max_layers=...)` for one beam; slab strips keep their own two,
+  and footings their own `Footing.max_layers` (one by default).
+
 - **Beam design options for continuous and foundation beams** (#227, #228, #229).
   `BeamSettings(symmetric_faces=True)` lays one layout on both faces, the first the search
   ranks that carries every combination with the compressed face counted as compression
@@ -23,9 +37,9 @@ from the release history and are summaries rather than complete lists.
   least `n` bars of at least `minimum_longitudinal_diameter` on every face, whatever the
   moment (as many as fit the width when `n` do not), reported in `reinforcement` and
   credited in strength (a bottom no moment pulls still takes the 1.8‰ of b·h when that is
-  more). `RectangularBeam(..., max_layers=1)`
-  keeps every face in one layer, as `Footing.max_layers` does. All default to the
-  behaviour before.
+  more). `RectangularBeam(..., max_layers=1)` keeps every face of that beam in one layer,
+  as `Footing.max_layers` does; left out (`None`), the beam takes `BeamSettings.max_layers`.
+  All default to the behaviour before.
 - **Warnings `axial_tension_not_in_flexure` / `axial_compression_not_in_flexure`** (#231): a
   beam, slab strip or footing combination with `N_x` ≠ 0 says that its flexure is designed
   and checked for simple flexure on `M_y`, not for combined axial force and bending (only

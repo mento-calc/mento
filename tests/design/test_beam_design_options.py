@@ -338,15 +338,29 @@ def test_max_layers_one_ends_a_moment_no_layer_carries_as_a_short_design() -> No
     assert "As_below_required" in {w.code for w in beam.warnings}
 
 
-def test_max_layers_defaults_to_two() -> None:
+def test_max_layers_defaults_to_the_settings() -> None:
+    """Left out, a beam takes BeamSettings.max_layers (4); given, its own limit outranks it."""
     beam = _one_layer_beam(None)
-    assert beam.max_layers == 2
+    assert beam.max_layers is None
+    assert beam._max_layers() == 4
     beam.design([Forces(label="M+", M_y=260 * kNm, V_z=80 * kN)])
-
     assert beam._n3_b == 2
 
+    concrete, steel = _aci()
+    own = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(max_layers=4),
+        max_layers=2,
+    )
+    assert own._max_layers() == 2
 
-@pytest.mark.parametrize("value", [0, 3])
+
+@pytest.mark.parametrize("value", [0, 5, True, 1.5])
 def test_max_layers_is_validated(value: int) -> None:
     with pytest.raises(ValueError, match="max_layers"):
         _one_layer_beam(value)
@@ -915,3 +929,95 @@ def test_legs_whose_cage_cannot_be_built_give_way_to_the_shears_own() -> None:
 
     assert beam.verification_status["resistance"] == "passed"
     assert beam.verification_status["detailing"] != "failed"
+
+
+# --- four layers (#221) with the options of #227, #228 ----------------------------------
+
+
+def test_min_bars_per_face_does_not_reach_for_deep_layers() -> None:
+    """15x35 at 5 kN·m with three bars a face: three do not fit one layer, so two are laid, not three layers."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=15 * cm,
+        height=35 * cm,
+        c_c=30 * mm,
+        settings=BeamSettings(min_bars_per_face=3),
+    )
+    beam.design([Forces(label="A", M_y=5 * kNm, V_z=5 * kN)])
+
+    assert beam._n5_b == 0 and beam._n5_t == 0
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_symmetric_faces_stay_equal_when_deep_layers_are_allowed() -> None:
+    """EN 15x35 at 115.76 kN·m, short of the moment: the faces stay equal, as with two layers."""
+    beam = RectangularBeam(
+        label="B",
+        concrete=Concrete_EN_1992_2004(name="C25", f_c=25 * MPa),
+        steel_bar=SteelBar(name="B500", f_y=500 * MPa),
+        width=15 * cm,
+        height=35 * cm,
+        c_c=30 * mm,
+        settings=BeamSettings(symmetric_faces=True),
+    )
+    beam.design([Forces(label="A", M_y=115.76 * kNm, V_z=79.4 * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+
+
+def test_a_slab_strip_keeps_its_two_layers_whatever_the_project_sets() -> None:
+    """BeamSettings(max_layers=1) is the project's beams': a slab strip still takes its second layer."""
+    from mento import OneWaySlab
+
+    slab = OneWaySlab(
+        label="S",
+        concrete=Concrete_EN_1992_2004(name="C25", f_c=25 * MPa),
+        steel_bar=SteelBar(name="B500", f_y=500 * MPa),
+        width=100 * cm,
+        height=30 * cm,
+        c_c=30 * mm,
+        settings=BeamSettings(max_layers=1, minimum_longitudinal_diameter=10 * mm, max_longitudinal_diameter=12 * mm),
+    )
+    slab.design([Forces(label="A", M_y=400 * kNm, V_z=50 * kN)])
+
+    assert len(slab.reinforcement.bottom.layers) == 2
+    assert slab.flexure_checks[0].bottom.DCR <= 1.0
+
+
+def test_min_bars_per_face_steps_down_before_a_third_layer() -> None:
+    """ACI 18x50 at 120 kN·m with three bars a face: 2Ø25 in one layer, not three layers of Ø12."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=18 * cm,
+        height=50 * cm,
+        c_c=30 * mm,
+        settings=BeamSettings(min_bars_per_face=3),
+    )
+    beam.design([Forces(label="A", M_y=120 * kNm, V_z=30 * kN)])
+
+    assert beam._n3_b == 0 and beam._n5_b == 0
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+@pytest.mark.parametrize("M", [-200, 200])
+def test_symmetric_faces_are_equal_under_a_moment_of_either_sign(M: float) -> None:
+    """The bottom's floor is its own, not the compression steel a hogging moment asks of it."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=20 * cm,
+        height=40 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(symmetric_faces=True),
+    )
+    beam.design([Forces(label="A", M_y=M * kNm, V_z=50 * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers

@@ -1534,7 +1534,7 @@ def test_a_slab_and_a_beam_are_not_limited_to_one_layer() -> None:
 
     assert len(bottom.layers) == 2
     assert bottom.d_b_above_max is None
-    assert slab.max_layers == 2
+    assert slab.max_layers is None
     assert not {"bar_diameter_above_max", "depth_too_small_for_one_layer"} & {w.code for w in slab.warnings}
 
     beam = RectangularBeam(
