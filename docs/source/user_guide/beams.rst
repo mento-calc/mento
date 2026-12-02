@@ -125,6 +125,36 @@ See the `Node` section for more information on how to create a Node and check th
 If you don't assign transverse or longitudinal rebar, you can ask *Mento* to design for shear and flexure.
 See the `Node` section for more information on how to create a Node and design the section.
 
+A few preferences shape what the design lays out, none of them a code provision:
+
+- ``RectangularBeam(..., max_layers=1)`` keeps every face of that beam in one layer; any limit from 1
+  to 4 given there outranks ``BeamSettings.max_layers`` for that beam. A moment no single layer
+  carries ends as any design that finds no layout for it.
+- ``BeamSettings(min_bars_per_face=2, minimum_longitudinal_diameter=12*mm)`` puts at least 2Ø12
+  on every face, whatever the moment (as many as fit the width, if that many do not, and fewer
+  where no cage can brace them as compression steel). They are credited in strength, as compression steel where
+  the face is compressed; a bottom no moment pulls still takes 1.8‰ of the gross section when
+  that is more.
+- ``BeamSettings(symmetric_faces=True)`` lays one layout on both faces: the first the search ranks
+  that carries every combination with the compressed face counted as compression steel, under the
+  layout rules of both faces. No alternatives are offered, since each would change one face only.
+  The compressed face counts as compression steel, and the stirrup design lays the legs that brace
+  it; a layout that carries the moments but whose cage cannot be built is left for the next one.
+
+- ``BeamSettings(target_DCR=0.95)`` sizes every face to a flexural DCR of at most 0.95. The
+  minimum steel and its 4/3 relief still read the real moments, so the margin adds no minimum
+  steel, which scaling the forces by hand would.
+
+.. code-block:: python
+
+    settings = BeamSettings(minimum_longitudinal_diameter=12*mm, min_bars_per_face=2, symmetric_faces=True)
+    beam = RectangularBeam(label="VF", concrete=concrete, steel_bar=steel, width=30*cm, height=60*cm,
+                           c_c=35*mm, settings=settings, max_layers=1)
+
+The stirrups a design lays may have an odd number of legs, a perimeter stirrup and crossties,
+where the spacing allowed across the width needs an odd number of gaps: three legs in a web where
+two gaps are enough. Of the odd count and the even one above it, the design keeps the lighter.
+
 6. Jupyter Notebook Results
 ***************************
 
@@ -236,7 +266,8 @@ See the `Node` section for more information on how to display and save detailed 
 
 Where the bars of a face do not reach every corner of the cage, mounting bars fill them,
 labelled ``(mounting)``. Their diameter is ``settings.mounting_bar_diameter`` (8 mm / No. 3 by
-default) and they are not credited to the resistance. A 50 x 60 cm beam with seven bottom
+default, or ``minimum_longitudinal_diameter`` when that is larger and no mounting diameter is
+given) and they are not credited to the resistance. A 50 x 60 cm beam with seven bottom
 bars, three top bars and four legs gets one:
 
 .. code-block:: python

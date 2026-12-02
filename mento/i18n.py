@@ -260,6 +260,31 @@ ES.update(
             "{component} = {value} está dado pero no se verifica: este elemento lee sólo N_x, V_z y M_y."
         ),
         (
+            "Steel on the {face}: the flexural DCR {DCR} is past the target_DCR {target} the design was asked for; "
+            "the design found no layout that reaches it."
+        ): (
+            "Armadura en la {face}: el DCR a flexión {DCR} supera el target_DCR {target} pedido al diseño; "
+            "el diseño no encontró una disposición que lo alcance."
+        ),
+        (
+            "N_x = {value} in tension is not taken in flexure: the bars are designed and checked for simple flexure "
+            "on M_y, not for combined axial force and bending. Tension lowers the flexural capacity: verify the "
+            "section for N-M."
+        ): (
+            "N_x = {value} de tracción no se considera en flexión: las barras se diseñan y verifican a flexión "
+            "simple con M_y, no a flexión compuesta. La tracción reduce la capacidad a flexión: verificar la "
+            "sección a N-M."
+        ),
+        (
+            "N_x = {value} in compression is not taken in flexure: the bars are designed and checked for simple "
+            "flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is "
+            "on the safe side."
+        ): (
+            "N_x = {value} de compresión no se considera en flexión: las barras se diseñan y verifican a flexión "
+            "simple con M_y, no a flexión compuesta. Para una sección controlada por tracción queda del lado "
+            "seguro."
+        ),
+        (
             "The section is not tension-controlled (§{clause}): A_s = {A_s} on the {face} exceeds "
             "A_s,max = {A_s_max}. It does not comply, even where its capacity covers the moment."
         ): (
@@ -897,7 +922,6 @@ ES.update(
         "The service neutral axis must lie above the tension layer toward compression.": "El eje neutro de servicio debe quedar más allá de la capa traccionada, hacia la compresión.",
         "skin_bar_diameter must be a length quantity.": "skin_bar_diameter debe ser una longitud.",
         "skin_bar_diameter must be finite and positive.": "skin_bar_diameter debe ser finito y positivo.",
-        "skin_bar_diameter must be finite, positive and meet minimum_longitudinal_diameter.": "skin_bar_diameter debe ser finito, positivo y no menor que minimum_longitudinal_diameter.",
         # The EN skin hook builds these from a setting's name and from the Table 7.2N lookup.
         "skin_crack_width must be a length quantity.": "skin_crack_width debe ser una longitud.",
         "skin_crack_width must be finite and positive.": "skin_crack_width debe ser finito y positivo.",

@@ -1621,12 +1621,12 @@ def test_the_catalogue_floor_stays_readable_from_the_registry() -> None:
     assert design_code(cirsoc).requires("min_stirrup_diameter")(cirsoc) == 6 * mm
 
 
-def test_en_holds_only_the_bottom_to_a_minimum_when_nothing_bends_the_section() -> None:
-    """EN 20x50 C25/30 B500S under shear alone: the bottom keeps its minimum, the top takes none.
+def test_en_holds_no_face_to_a_minimum_when_nothing_bends_the_section() -> None:
+    """EN 20x50 C25/30 B500S under shear alone: neither face takes a minimum (issue #226).
 
-    A beam always carries bottom steel; a top that no combination puts in
-    tension is not held to §9.2.1.1(1). It used to be, and a bare top face
-    under a shear-only combination was warned ``As_below_min``.
+    §9.2.1.1(1) is a minimum on the tension reinforcement, and with no moment
+    no face is in tension. The design still lays bottom steel; the check holds
+    no face to a minimum, and nothing is warned ``As_below_min``.
     """
     beam = RectangularBeam(
         label="V",
@@ -1639,13 +1639,19 @@ def test_en_holds_only_the_bottom_to_a_minimum_when_nothing_bends_the_section() 
     node = Node(section=beam, forces=[Forces(label="V", V_z=20 * kN)])
     node.design()
 
-    assert beam.flexure_design.bottom.A_s_min.magnitude > 0
+    assert beam.reinforcement.bottom.A_s.magnitude > 0
+    assert beam.flexure_design.bottom.A_s_min.magnitude == 0
     assert beam.flexure_design.top.A_s_min.magnitude == 0
     assert "As_below_min" not in _by_code(node.warnings)
 
 
-def test_aci_holds_a_bare_bottom_to_the_geometric_floor_when_nothing_bends_the_section() -> None:
-    """ACI 20x50 under shear alone, with no bottom bars: 1.8‰ of b*h = 1.80 cm² owed below, none above."""
+def test_aci_holds_no_face_to_a_minimum_when_nothing_bends_the_section() -> None:
+    """ACI 20x50 under shear alone, with no bottom bars: no minimum on either face (issue #226).
+
+    ACI 318-19 §9.6.1.1 asks for A_s,min only where the analysis requires
+    tension reinforcement; the 1.8‰ a design lays on such a bottom is the
+    studio's floor, not a minimum the check holds a face to.
+    """
     beam = _beam(width=20 * cm, height=50 * cm)
     beam.set_longitudinal_rebar_bot(0, 0 * mm)
     beam.set_longitudinal_rebar_top(n1=2, d_b1=12 * mm)
@@ -1654,10 +1660,37 @@ def test_aci_holds_a_bare_bottom_to_the_geometric_floor_when_nothing_bends_the_s
     node.check()
 
     check = beam.flexure_checks[0]
-    assert check.bottom.A_s_min.to("cm**2").magnitude == pytest.approx(1.80)
-    assert check.bottom.A_s_min_eff == check.bottom.A_s_min
+    assert check.bottom.A_s_min.magnitude == 0
+    assert check.bottom.A_s_min_eff.magnitude == 0
     assert check.top.A_s_min.magnitude == 0
-    assert [w.face for w in node.warnings if w.code == "As_below_min"] == ["bottom"]
+    assert "As_below_min" not in _by_code(node.warnings)
+
+
+@pytest.mark.parametrize("code", ["ACI 318-19", "CIRSOC 201-25", "EN 1992-2004"])
+def test_a_zero_moment_combination_beside_a_hogging_one_flags_no_face(code: str) -> None:
+    """Issue #226: an envelope checked as M- and a shear-only combination flags nothing.
+
+    The bottom, in compression under the hogging moment and unloaded under
+    the shear-only one, is held to no minimum by either.
+    """
+    from mento import Concrete_CIRSOC_201_25
+
+    concrete, steel = {
+        "ACI 318-19": (Concrete_ACI_318_19(name="C25", f_c=25 * MPa), SteelBar(name="G420", f_y=420 * MPa)),
+        "CIRSOC 201-25": (Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa), SteelBar(name="ADN420", f_y=420 * MPa)),
+        "EN 1992-2004": (Concrete_EN_1992_2004(name="C25/30", f_c=25 * MPa), SteelBar(name="B500S", f_y=500 * MPa)),
+    }[code]
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=60 * cm, c_c=35 * mm)
+    beam.set_longitudinal_rebar_top(3, 16 * mm)
+    beam.set_longitudinal_rebar_bot(2, 10 * mm)
+    beam.set_transverse_rebar(d_b=8 * mm, s_l=20 * cm, legs=2)
+    forces = [Forces(label="M-", M_y=-80 * kNm, V_z=60 * kN), Forces(label="V", V_z=60 * kN)]
+    hogging, shear_only = beam.flexure_check_results(forces)
+
+    assert shear_only.bottom.A_s_min.magnitude == 0
+    assert shear_only.top.A_s_min.magnitude == 0
+    assert hogging.top.A_s_min.magnitude > 0
+    assert "As_below_min" not in _by_code(beam.warnings)
 
 
 def test_components_a_beam_does_not_read_are_reported() -> None:

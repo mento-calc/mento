@@ -62,7 +62,7 @@ def normalize_leg_column(frame: Any) -> Any:
 def validate_supported_forces(beam: RectangularBeam, forces: Sequence[Forces]) -> None:
     """Rechazo de alcance Mento; no se afirma una prohibición del Eurocódigo."""
     if beam.concrete.design_code == "EN 1992-2004" and getattr(beam, "support", None) == "soil":
-        if any(force.N_x.magnitude != 0 for force in forces):
+        if any(force.has_axial_force for force in forces):
             raise NotImplementedError(
                 translate(
                     "Mento does not yet model axial force in EN footings (a Mento limitation, not a Eurocode prohibition). Omitting it is conservative only for compression; with tension, verify outside Mento."
@@ -104,6 +104,9 @@ WARNING_CATEGORY: dict[str, str] = {
     "depth_too_small_for_one_layer": "resistance",
     "stirrups_required": "resistance",
     "force_component_not_checked": "resistance",
+    "axial_tension_not_in_flexure": "informative",
+    "axial_compression_not_in_flexure": "informative",
+    "target_DCR_not_met": "informative",
     "Av_below_min": "resistance",
     "stirrup_spacing_exceeds_max_l": "failed",
     "stirrup_spacing_exceeds_max_w": "failed",
@@ -148,7 +151,11 @@ def verification_status(beam: RectangularBeam) -> dict[str, str]:
     flexure, shear = beam.flexure_checks, beam.shear_checks
     strength_failed = any(not item.complies for item in flexure) or any(item.DCR > 1 for item in shear)
     warnings = beam.warnings
-    outside = {"axial_load_beyond_beam", "force_component_not_checked", "column_force_component_not_checked"}
+    outside = {
+        "axial_load_beyond_beam",
+        "force_component_not_checked",
+        "column_force_component_not_checked",
+    }
     strength_failed = strength_failed or any(
         warning_category(w.code) == "resistance" and w.code not in outside for w in warnings
     )

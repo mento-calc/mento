@@ -188,6 +188,23 @@ with ``values["direction"]``, ``"y"`` or ``"z"``, the shear it was found in:
     adjacent legs across it, past the limit of Table 10.7.6.5.2.
 ``column_shear_exceeds_section_limit``
     The shear passes the most the section can carry, however it is tied.
+``axial_tension_not_in_flexure`` / ``axial_compression_not_in_flexure``
+    A combination of a beam, slab strip or footing gives an axial force
+    ``N_x``, which the flexure design and check leave out: the bars are sized
+    and their DCR computed for simple flexure on ``M_y``, not for combined
+    axial force and bending. Only the shear reads ``N_x``. Informative: the
+    result is not wrong in itself. Under tension it is the alert, since
+    tension lowers the flexural capacity; under compression the simple
+    flexure is on the safe side for a tension-controlled section.
+``target_DCR_not_met``
+    A face ends at a flexural DCR past ``BeamSettings.target_DCR`` (and not
+    past 1, which ``As_below_required`` reports): the design found no layout
+    that reaches the margin asked for -- which need not mean none exists; a
+    looser target can end on a closer one. The design's verdict on its own
+    forces: a check of the same moments judges it again on the section as it
+    is, at the target now set if no stricter than the one designed at; one of
+    other moments, a stricter target, or bars or stirrups set by hand drop it.
+    Informative: the section still carries its moment.
 ``column_force_component_not_checked``
     A moment is given that nothing verifies: the column's flexure is not
     checked. (Under EN 1992-1-1 a circle reads it to tell whether it is
@@ -331,6 +348,20 @@ _MESSAGES: Dict[str, str] = {
     "stirrups_required": "The section has no stirrups and requires shear reinforcement A_v = {A_v_req}.",
     "force_component_not_checked": (
         "{component} = {value} is given but not checked: this element reads only N_x, V_z and M_y."
+    ),
+    "target_DCR_not_met": (
+        "Steel on the {face}: the flexural DCR {DCR} is past the target_DCR {target} the design was asked for; "
+        "the design found no layout that reaches it."
+    ),
+    "axial_tension_not_in_flexure": (
+        "N_x = {value} in tension is not taken in flexure: the bars are designed and checked for simple flexure "
+        "on M_y, not for combined axial force and bending. Tension lowers the flexural capacity: verify the "
+        "section for N-M."
+    ),
+    "axial_compression_not_in_flexure": (
+        "N_x = {value} in compression is not taken in flexure: the bars are designed and checked for simple "
+        "flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is "
+        "on the safe side."
     ),
     "Av_below_min": "The stirrups provide A_v = {A_v}, below the minimum A_v,min = {A_v_min}.",
     "stirrup_spacing_exceeds_max_l": "Stirrup spacing along the member: {s} exceeds the maximum {s_max}.",
@@ -996,6 +1027,47 @@ def unread_force_warnings(force: "Forces", label: str) -> List[_Raw]:
                 )
             )
     return found
+
+
+def target_dcr_warnings(beam: "RectangularBeam") -> List[_Raw]:
+    """``target_DCR_not_met`` on each face whose worst flexural DCR is past the target and not past 1 (issue #230)."""
+    target = float(getattr(beam.settings, "target_DCR", 1.0) or 1.0)
+    checks = getattr(beam, "_flexure_checks", ())
+    # Called by the design on its own final check (RectangularBeam.design /
+    # design_flexure): bars set by hand, or other forces, were never asked for it.
+    if target >= 1.0 or not checks or not getattr(beam, "_flexure_checked", False):
+        return []
+    worst = {name: max(getattr(check, name).DCR for check in checks) for name in ("bottom", "top")}
+    # A section past DCR 1 is a design that failed, which As_below_required says;
+    # the target of its other face is no question then.
+    if max(worst.values()) > 1.0:
+        return []
+    found: List[_Raw] = []
+    for name in ("bottom", "top"):
+        if target * (1 + 1e-9) < worst[name]:
+            found.append(
+                _Raw(
+                    "target_DCR_not_met",
+                    {"DCR": round(worst[name], 3), "target": target},
+                    name,
+                    None,
+                    severity=worst[name],
+                )
+            )
+    return found
+
+
+def axial_flexure_warnings(force: "Forces", label: str) -> List[_Raw]:
+    """``axial_tension_not_in_flexure`` or ``axial_compression_not_in_flexure`` when ``force`` gives an ``N_x``.
+
+    The flexure of a beam leaves it out (issue #231). ``N_x`` is positive in
+    compression (:attr:`mento.forces.Forces.N_x`); the value quoted is its size.
+    """
+    value = force.N_x
+    if not force.has_axial_force:
+        return []
+    code = "axial_compression_not_in_flexure" if value.magnitude > 0 else "axial_tension_not_in_flexure"
+    return [_Raw(code, {"value": abs(value)}, None, label, severity=abs(float(value.magnitude)))]
 
 
 def collect(raws: List[_Raw]) -> Tuple[DesignWarning, ...]:

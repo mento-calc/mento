@@ -13,11 +13,11 @@
 3  V103  ELU 3  10  100   60
 
 ### check
-   Beam    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv Warnings Ok?
-0           cm                                                kNm                       kNm                      kN    kN                    
-1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701        -   ✅
-2  V102  20×50  2Ø12+1Ø16           2Ø8  1sØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5        -   ✅
-3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1sØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489        -   ✅
+   Beam    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv                          Warnings Ok?
+0           cm                                                kNm                       kNm                      kN    kN                                             
+1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701                                 -   ✅
+2  V102  20×50  2Ø12+1Ø16           2Ø8  1sØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5                                 -   ✅
+3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1sØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489  axial_compression_not_in_flexure   ✅
 
 ### check capacity
    Beam    b×h     As,top        As,bot       Av As,top,real As,bot,real Av,real ØMn,top ØMn,bot     ØVn
@@ -36,7 +36,7 @@
 ### flexure_results
   Label  Comb. Position As,min As,req top As,req bot    As    Mu    ØMn Mu≤ØMn    DCR
 0                          cm²        cm²        cm²   cm²   kNm    kNm              
-1  V101  ELU 1   Bottom    1.8        0.0        1.8  2.26   0.0  38.63   True    0.0
+1  V101  ELU 1   Bottom    0.0        0.0        1.8  2.26   0.0  38.63   True    0.0
 2  V102  ELU 2      Top   3.09       2.72        0.0  3.05 -35.0  51.63   True  0.678
 3  V103  ELU 3   Bottom   4.67        0.0       3.85  4.02  60.0  82.86   True  0.724
 
@@ -50,9 +50,9 @@
 ### flexure_results capacity
   Label Comb. Position As,min As,req top As,req bot    As   Mu    ØMn Mu≤ØMn  DCR  ØMn,top  ØMn,bot
 0                         cm²        cm²        cm²   cm²  kNm    kNm                  NaN      NaN
-1  V101  None   Bottom    1.8        0.0        1.8  2.26  0.0  38.63   True  0.0      0.0     38.6
-2  V102  None   Bottom    1.8        0.0        1.8  2.26  0.0  38.63   True  0.0     51.6     38.6
-3  V103  None   Bottom    2.7        0.0        2.7  4.02  0.0  82.86   True  0.0      0.0     82.9
+1  V101  None   Bottom    0.0        0.0        1.8  2.26  0.0  38.63   True  0.0      0.0     38.6
+2  V102  None   Bottom    0.0        0.0        1.8  2.26  0.0  38.63   True  0.0     51.6     38.6
+3  V103  None   Bottom    0.0        0.0        2.7  4.02  0.0  82.86   True  0.0      0.0     82.9
 
 ### shear_results capacity
   Label Comb. Av,min Av,req     Av   Vu   Nu    ØVc    ØVs     ØVn   ØVmax Vu≤ØVmax Vu≤ØVn  DCR
@@ -84,7 +84,7 @@ Limit checks
 Check | Unit | Value | Min. | Max. | Ok?
 Min/Max As rebar top | cm² | 0.0 | 0.0 | 17.09 | ✅
 Minimum spacing top | mm | 138.0 |  |  | ✅
-Min/Max As rebar bottom | cm² | 2.26 | 1.8 | 14.75 | ✅
+Min/Max As rebar bottom | cm² | 2.26 | 0.0 | 14.75 | ✅
 Minimum spacing bottom | mm | 110.49 | 25 |  | ✅
 Maximum spacing bottom | mm | 122.49 |  | 300.0 | ✅
 Flexural Capacity Top
@@ -106,7 +106,7 @@ First layer bars | n1+n2 | 2Ø12 |
 Second layer bars | n3+n4 | - | 
 Effective height | d | 46.3 | cm
 Depth of equivalent strength block ratio | c/d | 0.0 | 
-Minimum rebar reinforcing | As,min | 1.8 | cm²
+Minimum rebar reinforcing | As,min | 0.0 | cm²
 Required rebar reinforcing top | As,req top | 0.0 | cm²
 Required rebar reinforcing bottom | As,req bot | 1.8 | cm²
 Defined rebar reinforcing bottom | As | 2.26 | cm²
@@ -184,7 +184,7 @@ Nx > 0 is compression and enters the shear check only; My > 0 puts the bottom fa
 Flexure Results
 Label | Comb. | Position | As,min | As,req top | As,req bot | As | Mu | ØMn | DCR
  |  |  | cm² | cm² | cm² | cm² | kNm | kNm | 
-V101 | ELU 1 | Bottom | 1.8 | 0.0 | 1.8 | 2.26 | 0.0 | 38.6 | 0.0
+V101 | ELU 1 | Bottom | 0.0 | 0.0 | 1.8 | 2.26 | 0.0 | 38.6 | 0.0
 V102 | ELU 2 | Top | 3.09 | 2.72 | 0.0 | 3.05 | -35.0 | 51.6 | 0.68
 V103 | ELU 3 | Bottom | 4.67 | 0.0 | 3.85 | 4.02 | 60.0 | 82.9 | 0.72
 Shear Results
@@ -198,6 +198,7 @@ Beam | b×h | As,top | As,bot | Av | Comb.,top | Mu,top | DCRb,top | Comb.,bot |
  | cm |  |  |  |  | kNm |  |  | kNm |  |  | kN | kN |  |  | 
 V101 | 20×50 | - | 2Ø12 | 1sØ6/23 | - | - | 0.0 | - | - | 0.0 | ELU 1 | 20.0 | 0.0 | 0.21 | - | ✅
 V102 | 20×50 | 2Ø12+1Ø10 | 2Ø12 | 1sØ6/23 | ELU 2 | -35.0 | 0.68 | - | - | 0.0 | ELU 2 | 50.0 | 0.0 | 0.53 | - | ✅
-V103 | 25×60 | - | 2Ø16 | 1sØ6/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.72 | ELU 3 | 100.0 | 10.0 | 0.78 | - | ✅
+V103 | 25×60 | - | 2Ø16 | 1sØ6/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.72 | ELU 3 | 100.0 | 10.0 | 0.78 | axial_compression_not_in_flexure | ✅
 Warnings
-No section misses a detailing limit.
+Label | Face | Comb. | Message
+V103 | - | ELU 3 | N_x = 10 kN in compression is not taken in flexure: the bars are designed and checked for simple flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is on the safe side.

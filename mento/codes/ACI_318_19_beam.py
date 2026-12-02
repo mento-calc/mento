@@ -848,8 +848,9 @@ def _geometric_minimum_ACI_318_19(self: "RectangularBeam") -> float:
     """1.8‰ of the gross section, b*h (mm², or in²): this studio's floor, not a clause.
 
     The design adopts it where the codes ask for no minimum and a member still
-    needs its bottom steel -- no moment, or a 4/3 relief that would leave less
-    -- and the check holds a bottom face with no moment to it.
+    needs its bottom steel -- no moment, or a 4/3 relief that would leave less.
+    The check holds the bottom of a slab strip or a footing with no moment to
+    it; a beam's, none (issue #226).
     """
     sec = section_floats(self)
     return (1.8 / 1000) * sec.width * sec.height
@@ -1293,13 +1294,15 @@ def _check_flexure_ACI_318_19(self: "RectangularBeam", force: Forces) -> Flexure
 
     st.A_s_min_eff_bot = _effective_minimum_ACI_318_19(self, st.A_s_min_bot, st.A_s_calc_bot)
     st.A_s_min_eff_top = _effective_minimum_ACI_318_19(self, st.A_s_min_top, st.A_s_calc_top)
-    if st.M_u == 0:
-        # No moment: neither code asks for a flexural minimum, but a member
-        # always carries its bottom steel, and the design gives it the 1.8‰
-        # of the gross section (Case 0 of _calculate_flexural_reinforcement).
-        # The check holds the bottom to the same floor, with no 4/3 relief --
-        # there is no A_s_calc to relieve it against -- so a bare bottom is
-        # warned; the top, which nothing pulls, keeps no minimum.
+    # No moment (a shear-only combination, or the zero side of an envelope).
+    # A beam: ACI 318-19 §9.6.1.1 / CIRSOC 201-25 §9.6.1.1 ask for A_s,min only
+    # where the analysis requires tension reinforcement, so neither face has
+    # one and both minima above are zero; the 1.8‰ the design lays on such a
+    # bottom (Case 0 of _calculate_flexural_reinforcement) is this studio's
+    # detailing floor, not a minimum the check holds a face to (issue #226).
+    # A slab strip or a footing keeps its bottom held to that floor, as before:
+    # always bottom steel there, and a bare bottom is warned.
+    if st.M_u == 0 and getattr(self, "mode", "beam") != "beam":
         st.A_s_min_bot = st.A_s_min_eff_bot = _geometric_minimum_ACI_318_19(self)
 
     # Determine the maximum detailing cover dimensions for top and bottom.
@@ -1384,7 +1387,7 @@ def _required_areas_ACI_318_19(
         c_d,
         A_s_bool,
         doubly,
-        _A_s_calc,  # the design sizes bars, so it wants the minimum folded in
+        A_s_calc,  # the moment's own steel, which a strength margin scales
     ) = _calculate_flexural_reinforcement_ACI_318_19(
         self,
         M.to(canonical["moment"]).magnitude,
@@ -1413,7 +1416,9 @@ def _required_areas_ACI_318_19(
         self, d.to(canonical["length"]).magnitude, d_prime.to(canonical["length"]).magnitude
     )
     ratio = sec.f_y / f_s_prime_net if f_s_prime_net > 0 else None
-    return _FaceDemand(A_s_min, A_s_max, A_s_tension, A_s_compression, ratio)
+    return _FaceDemand(
+        A_s_min, A_s_max, A_s_tension, A_s_compression, ratio, A_s_strength=to_display(A_s_calc, "area", imperial)
+    )
 
 
 def _design_flexure_ACI_318_19(self: "RectangularBeam", max_M_y_bot: Quantity, max_M_y_top: Quantity) -> None:
