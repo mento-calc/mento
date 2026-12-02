@@ -861,3 +861,44 @@ def test_a_round_that_only_redesigned_the_stirrups_is_put_back_as_it_was() -> No
 
     beam._redesign_from(None, forces, shear_parity=0)
     assert beam.reinforcement.transverse.n_legs % 2 == 0
+
+
+@pytest.mark.parametrize(("height", "M", "V"), [(30, 100.8, 120), (30, 79.2, 120), (40, 238.43, 170)])
+def test_symmetric_faces_never_trade_strength_for_a_cage(height: int, M: float, V: float) -> None:
+    """A round whose bars carry the moment but whose cage cannot be built is put back as it was, not lighter.
+
+    The rounds after it leave that layout out and fall short; the design keeps the round that carried the
+    moment, with the cage it could not detail said, rather than bars no round judged.
+    """
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=25 * cm,
+        height=height * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(symmetric_faces=True),
+    )
+    beam.design([Forces(label="A", M_y=M * kNm, V_z=V * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert beam.verification_status["resistance"] == "passed"
+    assert "section_too_small_for_moment" not in [w.code for w in beam.warnings]
+
+
+def test_min_bars_per_face_steps_down_until_a_cage_can_be_built() -> None:
+    """ACI 40x50 at 484 kN·m with five bars a face: the rounds step the count down until the cage details."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=40 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=5),
+    )
+    beam.design([Forces(label="A", M_y=484 * kNm, V_z=88 * kN)])
+
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}

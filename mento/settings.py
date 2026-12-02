@@ -102,8 +102,8 @@ class BeamSettings:
     tension). Its alternatives are not offered: each would change one face.
     The face in compression is counted as compression steel, and the
     stirrup design lays the legs that brace it (ACI 318-19 / CIRSOC 201-25
-    §9.7.6.4.3); a layout no cage can brace is left for the next the search
-    ranks.
+    §9.7.6.4.3); a layout that carries the moments but whose cage cannot be
+    built is left, in the next design round, for the next the search ranks.
 
     ``target_DCR`` (default 1.0) is the flexural DCR a design sizes every
     face to at most: 0.95 keeps a 5 % strength margin. Only strength reads

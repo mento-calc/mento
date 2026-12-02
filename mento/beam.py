@@ -1840,10 +1840,17 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             return 0
         from mento.cage_detailing import CageDetailingError, build_cage_detailing
 
+        from mento.compression_detailing import check_compression_detailing
+
         try:
-            return len(build_cage_detailing(self, include_skin=False).leg_x)
+            detail = build_cage_detailing(self, include_skin=False)
         except CageDetailingError:
             return 0
+        # Only legs that brace the bars: where no count does, the detailer
+        # still returns its first cage, and crossties for nothing are no gain.
+        if check_compression_detailing(self, detail).status not in ("passed", "pending"):
+            return 0
+        return len(detail.leg_x)
 
     def _cage_builds(self) -> bool:
         """Whether the cage detailer can build a cage for the section as it stands, pending items aside."""
@@ -2094,18 +2101,23 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         # from (None: the starter stirrup of the first), the parity of legs its
         # shear design was held to, and, for a round that only redesigned the
         # stirrups of the one before, the parity they were held to.
-        rounds: list[Tuple[_Verdict, Optional[Tuple[float, Quantity, Quantity]], Optional[int], Optional[int]]] = [
-            (verdict, None, None, None)
+        # Each also carries what earlier rounds had learned when it began
+        # (_learned), so putting it back lays the bars it laid.
+        rounds: list[Tuple[_Verdict, Optional[Tuple[float, Quantity, Quantity]], Optional[int], Optional[int], Any]] = [
+            (verdict, None, None, None, (frozenset(), None))
         ]
-        seen = {self._design_state()}
+        # A state is the bars and stirrups with what the rounds have learned:
+        # the same bars under a new cap on min_bars_per_face are a new start.
+        seen = {(self._design_state(), self._learned())}
         for _ in range(self._DESIGN_ROUNDS):
             start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
+            learned = self._learned()
             self._redesign_from(start, forces)
             verdict = self._round_verdict(forces)
             if self._round_done(verdict):
                 return
-            rounds.append((verdict, start, None, None))
-            state = self._design_state()
+            rounds.append((verdict, start, None, None, learned))
+            state = (self._design_state(), self._learned())
             if state in seen:
                 break
             seen.add(state)
@@ -2132,17 +2144,18 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             verdict = self._round_verdict(forces)
             if self._round_done(verdict):
                 return
-            rounds.append((verdict, base[1], base[2], parity))
+            rounds.append((verdict, base[1], base[2], parity, base[4]))
             # Then as many rounds as the first parity had: the stirrup the
             # shear design picks for the other count moves the bars again. Each
             # redesigns the flexure, so the section ends on a round recorded.
             for _ in range(self._DESIGN_ROUNDS):
+                learned = self._learned()
                 self._redesign_from(start, forces, parity=parity)
                 verdict = self._round_verdict(forces)
                 if self._round_done(verdict):
                     return
-                rounds.append((verdict, start, parity, None))
-                state = self._design_state()
+                rounds.append((verdict, start, parity, None, learned))
+                state = (self._design_state(), self._learned())
                 if state in seen:
                     break
                 seen.add(state)
@@ -2173,7 +2186,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         closest = min(range(len(rounds)), key=distance)
         if closest != last:
-            _, start, parity, shear_parity = rounds[closest]
+            _, start, parity, shear_parity, learned = rounds[closest]
+            self._restore_learned(learned)
             held = {
                 key: value for key, value in (("parity", parity), ("shear_parity", shear_parity)) if value is not None
             }
@@ -2240,9 +2254,21 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         other. A cage that fails is behind one left pending.
         """
         verdict = self._flexure_verdict(forces, ("bot", "top"))._replace(cage=self._cage_state())
-        if verdict.cage >= 10:
+        # Only a round whose bars carry the loads says something about them:
+        # one that falls short is no reason to leave its layout out.
+        if verdict.cage >= 10 and verdict.passes:
             self._learn_from_failed_cage()
         return verdict
+
+    def _learned(self) -> Tuple[frozenset, Optional[int]]:
+        """What earlier rounds of this design have learned from failed cages, to put a round back with."""
+        return frozenset(getattr(self, "_symmetric_rejected", set())), getattr(self, "_min_face_bars_cap", None)
+
+    def _restore_learned(self, learned: Tuple[frozenset, Optional[int]]) -> None:
+        """Put back what a round began with (see :meth:`_learned`), inside a ``design()`` only."""
+        if hasattr(self, "_symmetric_rejected"):
+            self._symmetric_rejected = set(learned[0])
+            self._min_face_bars_cap = learned[1]
 
     def _learn_from_failed_cage(self) -> None:
         """What a round whose cage cannot be detailed tells the rounds after it, within one ``design()``.

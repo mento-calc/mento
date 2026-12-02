@@ -124,7 +124,7 @@ A few preferences shape what the design lays out, none of them a code provision:
   that carries every combination with the compressed face counted as compression steel, under the
   layout rules of both faces. No alternatives are offered, since each would change one face only.
   The compressed face counts as compression steel, and the stirrup design lays the legs that brace
-  it; a layout no cage can brace is left for the next one.
+  it; a layout that carries the moments but whose cage cannot be built is left for the next one.
 
 - ``BeamSettings(target_DCR=0.95)`` sizes every face to a flexural DCR of at most 0.95. The
   minimum steel and its 4/3 relief still read the real moments, so the margin adds no minimum

@@ -1054,14 +1054,19 @@ def _run_flexure_design(
         # Less any layout an earlier round of the design could not detail a cage for.
         rejected: set = getattr(self, "_symmetric_rejected", set())
 
-        def usable(row: Any) -> bool:
-            return (
-                _mech_cover(row) is not None
-                and row["total_as"] >= floor * (1 - 1e-9)
-                and _rebar_design_fingerprint(row) not in rejected
-            )
+        def fits(row: Any) -> bool:
+            return _mech_cover(row) is not None and row["total_as"] >= floor * (1 - 1e-9)
 
-        rows = [row for _, row in table.iterrows() if usable(row)]
+        rows = [row for _, row in table.iterrows() if fits(row)]
+        # Every one left out would leave the faces as the design above laid
+        # them, unequal: the rejected ones come back first.
+        kept = [row for row in rows if _rebar_design_fingerprint(row) not in rejected]
+        if kept:
+            rows = kept
+
+        def usable(row: Any) -> bool:
+            return fits(row) and _rebar_design_fingerprint(row) not in rejected
+
         best: Optional[tuple] = None
         best_row: Any = None
 
