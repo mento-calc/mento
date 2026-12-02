@@ -1848,14 +1848,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             return 0
         # Only legs that brace the bars: where no count does, the detailer
         # still returns its first cage, and crossties for nothing are no gain.
-        if check_compression_detailing(self, detail).status not in ("passed", "pending"):
-            return 0
-        return len(detail.leg_x)
+        braced = check_compression_detailing(self, detail).status in ("passed", "pending")
+        return len(detail.leg_x) if braced else 0
 
     def _cage_builds(self) -> bool:
-        """Whether the cage detailer can build a cage for the section as it stands, pending items aside."""
-        if self._stirrups_optional or not self._stirrup_n:
-            return True
+        """Whether the cage detailer can build a cage for the stirrups the shear design just laid, pending items aside."""
         from mento.cage_detailing import CageDetailingError, build_cage_detailing
 
         try:

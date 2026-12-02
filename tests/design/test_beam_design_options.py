@@ -902,3 +902,16 @@ def test_min_bars_per_face_steps_down_until_a_cage_can_be_built() -> None:
     beam.design([Forces(label="A", M_y=484 * kNm, V_z=88 * kN)])
 
     assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_legs_whose_cage_cannot_be_built_give_way_to_the_shears_own() -> None:
+    """ACI 80x70 under ±2294/1376 kN·m: in a round the stirrups the compression legs call for leave no cage
+    the detailer can build; the shear's own legs stand there, and the design ends buildable."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=80 * cm, height=70 * cm, c_c=35 * mm)
+    beam.design(
+        [Forces(label="A", M_y=2293.76 * kNm, V_z=1126.4 * kN), Forces(label="B", M_y=-1376.26 * kNm, V_z=1126.4 * kN)]
+    )
+
+    assert beam.verification_status["resistance"] == "passed"
+    assert beam.verification_status["detailing"] != "failed"
