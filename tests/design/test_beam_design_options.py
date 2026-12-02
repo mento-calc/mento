@@ -831,3 +831,21 @@ def test_a_symmetric_layout_no_cage_can_brace_is_left_for_the_next() -> None:
     assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
     assert beam.verification_status["detailing"] != "failed"
     assert "cage_detailing_infeasible" not in [w.code for w in beam.warnings]
+
+
+def test_min_bars_per_face_no_cage_can_brace_steps_down() -> None:
+    """ACI 30x30 at 108 kN·m with four bars a face: no cage braces them as compression steel; fewer do."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=30 * cm,
+        height=30 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(min_bars_per_face=4),
+    )
+    beam.design([Forces(label="A", M_y=108 * kNm, V_z=144 * kN)])
+
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+    assert beam.warnings == ()
