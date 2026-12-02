@@ -770,3 +770,24 @@ def test_target_dcr_is_judged_on_the_stirrup_the_shear_design_moved() -> None:
         assert found and found[0].values["DCR"] == pytest.approx(fresh, abs=1e-3)
     else:
         assert not found
+
+
+def test_symmetric_faces_on_a_section_no_layout_fits_keeps_the_design_as_is() -> None:
+    """A 12 cm web held to Ø25 and over: nothing fits beside the vibrator, and the design says so as without the option."""
+    concrete, steel = _aci()
+    forces = [Forces(label="M+", M_y=30 * kNm, V_z=20 * kN), Forces(label="M-", M_y=-20 * kNm, V_z=20 * kN)]
+    codes = []
+    for symmetric in (False, True):
+        beam = RectangularBeam(
+            label="B",
+            concrete=concrete,
+            steel_bar=steel,
+            width=12 * cm,
+            height=40 * cm,
+            c_c=25 * mm,
+            settings=BeamSettings(symmetric_faces=symmetric, minimum_longitudinal_diameter=25 * mm),
+        )
+        beam.design(forces)
+        codes.append({w.code for w in beam.warnings})
+    assert "bars_do_not_fit" in codes[1]
+    assert codes[0] == codes[1]

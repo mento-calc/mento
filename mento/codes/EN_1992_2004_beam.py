@@ -905,7 +905,8 @@ def _required_areas_EN_1992_2004(
         A_s2,
         A_s_lim=to_display(A_s_lim, "area", False),
         compression_per_lim_excess=f_yd / f_sd_prime if f_sd_prime > 0 else None,
-        A_s_strength=to_display(A_s_calc, "area", False) if math.isfinite(A_s_calc) else None,
+        # No couple closes past d' >= x_u,lim: the tension to detail stands in.
+        A_s_strength=to_display(A_s_calc, "area", False) if math.isfinite(A_s_calc) else A_s1,
     )
 
 

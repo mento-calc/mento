@@ -390,9 +390,7 @@ def _run_flexure_design(
             scaled = code_areas(face, M, d, d_prime)
             # Last, so what the hook records on the section is the real demand's.
             real = code_areas(face, M * target, d, d_prime)
-            strength = scaled.A_s_strength
-            if strength is None or not math.isfinite(float(strength.magnitude)):
-                strength = scaled.A_s_tension
+            strength = scaled.A_s_tension if scaled.A_s_strength is None else scaled.A_s_strength
             return replace(scaled, A_s_min=real.A_s_min, A_s_tension=max(real.A_s_tension, strength))
 
     M_top_demand: Quantity = abs(max_M_y_top.to("kN*m"))
@@ -1039,14 +1037,12 @@ def _run_flexure_design(
         one face only. A section the search fits no layout on keeps what the
         design above left.
         """
+        # Never zero: a bottom no moment pulls is asked for its floor. An empty
+        # table, or one of no bars, leaves no candidate, and the design as is.
         asked = max(A_req_bot, A_req_top)
-        if asked.magnitude <= 0:
-            return
         rebar = self._create_rebar_designer()
         rebar.longitudinal_rebar(0.85 * asked, None, None, "top", tension=pulled["bot"] or pulled["top"])
         table = rebar._long_combos_df
-        if table.empty:
-            return
         # In the search's own order, which weighs steel, bar count and layers.
         # A face no moment pulls asks for no strength, only the floor a
         # design lays on it -- the 1.8‰ of a bare bottom -- which nothing
