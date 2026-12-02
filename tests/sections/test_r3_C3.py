@@ -34,7 +34,12 @@ def test_every_published_warning_has_explicit_category(code):
     if category == "resistance":
         assert state["resistance"] == (
             "pending"
-            if code in {"force_component_not_checked", "column_force_component_not_checked", "axial_load_beyond_beam"}
+            if code
+            in {
+                "force_component_not_checked",
+                "column_force_component_not_checked",
+                "axial_load_beyond_beam",
+            }
             else "failed"
         )
 

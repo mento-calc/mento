@@ -43,7 +43,7 @@ of the published documentation.
 # ---------------------------------------------------------------------------
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pandas as pd
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
@@ -74,6 +74,8 @@ _MAX_CLOSEST_CANDIDATES = 16
 _PAIRED_TENSION_CANDIDATES = 8
 _PAIRED_COMPRESSION_CANDIDATES = 12
 _PAIRED_SHORT_CANDIDATES = 4
+# Layouts tried, in the search's order, for one put on both faces (BeamSettings.symmetric_faces).
+_MAX_SYMMETRIC_CANDIDATES = 60
 
 
 @dataclass
@@ -122,6 +124,10 @@ class _FaceDemand:
     compression_per_excess: Optional[float] = None
     A_s_lim: Optional[Quantity] = None
     compression_per_lim_excess: Optional[float] = None
+    #: The tension steel the moment alone asks for, before any minimum or its
+    #: relief: what a strength margin (``BeamSettings.target_DCR``) scales.
+    #: ``None`` from a hook that does not say, and then ``A_s_tension`` stands.
+    A_s_strength: Optional[Quantity] = None
 
 
 # Ask the design code for the areas required on ``face`` ("bot"/"top") by a
@@ -366,9 +372,28 @@ def _run_flexure_design(
             need = max(need, ((placed - limit) * per_excess).to(demand.A_s_max.units))
         return need
 
-    M_top_demand: Quantity = abs(max_M_y_top.to("kN*m"))
     settings = self.settings
     assert settings is not None
+    # BeamSettings.target_DCR (issue #230): the strength the design sizes for is
+    # that of the moments over the target, M / target, so every face ends at a
+    # flexural DCR of at most the target. The minimum and its relief -- ACI
+    # 318-19 / CIRSOC 201-25 §9.6.1.3, 4/3 of the steel the analysis asks for
+    # -- read the real moment: a margin for strength is no reason for more
+    # minimum steel.
+    target = float(getattr(settings, "target_DCR", 1.0) or 1.0)
+    if target < 1.0:
+        max_M_y_bot = max_M_y_bot / target
+        max_M_y_top = max_M_y_top / target
+        code_areas = required_areas
+
+        def required_areas(face: str, M: Quantity, d: Quantity, d_prime: Quantity) -> _FaceDemand:
+            scaled = code_areas(face, M, d, d_prime)
+            # Last, so what the hook records on the section is the real demand's.
+            real = code_areas(face, M * target, d, d_prime)
+            strength = scaled.A_s_tension if scaled.A_s_strength is None else scaled.A_s_strength
+            return replace(scaled, A_s_min=real.A_s_min, A_s_tension=max(real.A_s_tension, strength))
+
+    M_top_demand: Quantity = abs(max_M_y_top.to("kN*m"))
 
     layers_spacing_mm = float(settings.layers_spacing.m_as(mm))
 
@@ -709,7 +734,14 @@ def _run_flexure_design(
         demands.append(("top", M_top_demand))
 
     def _assess() -> tuple[bool, float, bool]:
-        """(admissible, worst demand/capacity, preferred) of the layout on the section."""
+        """(admissible, worst demand/capacity, preferred) of the layout on the section.
+
+        Admissible includes the minimum: a face its moment pulls that carries
+        less than the A_s,min its own check applies at the depth it sits at
+        is no more a design than one past the maximum. The covers this loop
+        settles can leave a face chosen at the depth the other layout gave it
+        a hair under its minimum at its own (issue #222).
+        """
         worst = 0.0
         within = True
         met = True
@@ -718,6 +750,8 @@ def _run_flexure_design(
             ratio = float((M / M_R).to("dimensionless").magnitude) if M_R.magnitude > 0 else float("inf")
             worst = max(worst, ratio)
             if admissible is not None and not admissible(face):
+                within = False
+            if self._below_minimum(face, M * target):
                 within = False
             if preferred is not None and not preferred(face):
                 met = False
@@ -746,6 +780,9 @@ def _run_flexure_design(
             M_R = capacity(face, M)
             ratios.append(float((M / M_R).to("dimensionless").magnitude) if M_R.magnitude > 0 else float("inf"))
             if admissible is not None and not admissible(face):
+                outside += 1
+            # Below its minimum counts as past a limit, as in _assess.
+            if self._below_minimum(face, M * target):
                 outside += 1
             if preferred is not None and not preferred(face):
                 missed += 1
@@ -851,7 +888,7 @@ def _run_flexure_design(
         # again on the same three, so ``design()`` keeps what it found.
         memo: Optional[Dict[tuple, Any]] = getattr(self, "_closest_pair_memo", None)
         memo_key = (
-            int(self._stirrup_n),
+            float(self._stirrup_n),
             float(self._stirrup_d_b.m_as(mm)),
             float(self._stirrup_s_l.m_as(mm)),
             float(max_M_y_bot.m_as(kNm)),
@@ -987,11 +1024,88 @@ def _run_flexure_design(
                 tables[face][_rebar_design_fingerprint(row)] = pd.DataFrame([row] + [r for r in rows if r is not row])
         self.flexure_design_results_bot, self.flexure_design_results_top = current["bot"], current["top"]
 
+    def _symmetric_layout() -> None:
+        """One layout on both faces, ``BeamSettings.symmetric_faces`` (issue #227).
+
+        The layouts the search lets the top carry -- beside the vibrator's
+        gap, and held to the crack-control cap and the stirrup legs if some
+        load pulls either face -- from 85 % of the most either face asked for
+        up, in the order the search ranks them. The first that carries every moment on the
+        section, the face in compression counted as compression steel and
+        every limit met, is put on both faces; if none does, the one that
+        comes closest. Its alternatives are not offered: each would change
+        one face only. A section the search fits no layout on keeps what the
+        design above left.
+        """
+        # Never zero: a bottom no moment pulls is asked for its floor. An empty
+        # table, or one of no bars, leaves no candidate, and the design as is.
+        asked = max(A_req_bot, A_req_top)
+        rebar = self._create_rebar_designer()
+        rebar.longitudinal_rebar(0.85 * asked, None, None, "top", tension=pulled["bot"] or pulled["top"])
+        table = rebar._long_combos_df
+        # In the search's own order, which weighs steel, bar count and layers.
+        # A face no moment pulls asks for no strength, only the floor a
+        # design lays on it -- the 1.8‰ of a bare bottom -- which nothing
+        # else holds it to: the layout keeps it.
+        floor = max(
+            A_req_bot if not pulled["bot"] else 0 * (cm**2),
+            A_req_top if not pulled["top"] and not pulled["bot"] else 0 * (cm**2),
+        )
+        # Less any layout an earlier round of the design could not detail a cage for.
+        rejected: set = getattr(self, "_symmetric_rejected", set())
+
+        def fits(row: Any) -> bool:
+            return _mech_cover(row) is not None and row["total_as"] >= floor * (1 - 1e-9)
+
+        rows = [row for _, row in table.iterrows() if fits(row)]
+        # Every one left out would leave the faces as the design above laid
+        # them, unequal: the rejected ones come back first.
+        kept = [row for row in rows if _rebar_design_fingerprint(row) not in rejected]
+        if kept:
+            rows = kept
+
+        def usable(row: Any) -> bool:
+            return fits(row) and _rebar_design_fingerprint(row) not in rejected
+
+        best: Optional[tuple] = None
+        best_row: Any = None
+
+        def trial(candidates: list) -> None:
+            nonlocal best, best_row
+            for row in candidates:
+                _apply_pair(self, row, row)
+                within, worst, met = _assess()
+                rank = _rank(within, met, worst)
+                key = (rank, 0.0) if rank <= 1 else (rank, worst)
+                if best is None or key < best:
+                    best, best_row = key, row
+                if rank == 0:
+                    return
+
+        trial(rows[:_MAX_SYMMETRIC_CANDIDATES])
+        if best is not None and best[0] >= 2:
+            # Nothing that close to the request carries the moments within the
+            # limits: a section too small for them. The lighter layouts below
+            # it come closer within the limits (tension-controlled under ACI
+            # 318-19 §9.3.3.1) than heavier ones past them.
+            trial([row for row in _depth_front("top", 0.85 * asked) if usable(row)])
+        if best_row is None:
+            return
+        _apply_pair(self, best_row, best_row)
+        self.flexure_design_results_bot = self.flexure_design_results_top = best_row
+        fingerprint = _rebar_design_fingerprint(best_row)
+        for face in ("bot", "top"):
+            tables[face][fingerprint] = pd.DataFrame([best_row])
+            infeasible[face] = False
+
     if not _layout_resists() and (bot_visited or top_visited):
         chosen = _best_visited_pair(self, bot_visited, top_visited, _assess)
         self.flexure_design_results_bot, self.flexure_design_results_top = chosen
         if not _layout_resists():
             _closest_admissible_pair()
+
+    if getattr(settings, "symmetric_faces", False) and getattr(self, "mode", "beam") == "beam":
+        _symmetric_layout()
 
     # Both faces are settled. An element whose faces are detailed as one -- a
     # footing mat -- gets the last word here, after the verification above and

@@ -260,7 +260,7 @@ Shear reinforcing 1 stirrup Ø8 mm @ 15 cm · 14.2 cm between legs (max 40 cm), 
 1 stirrup Ø8 mm @ 15 cm
 
 ### warnings
-
+axial_compression_not_in_flexure: N_x = 20 kN de compresión no se considera en flexión: las barras se diseñan y verifican a flexión simple con M_y, no a flexión compuesta. Para una sección controlada por tracción queda del lado seguro.
 
 ### plot
 20 cm

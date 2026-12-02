@@ -13,11 +13,11 @@
 3  V103  ELU 3  10  100   60
 
 ### check
-   Viga    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv Advertencias ¿Ok?
-0           cm                                                kNm                       kNm                      kN    kN                         
-1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701            -    ✅
-2  V102  20×50  2Ø12+1Ø16           2Ø8  1eØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5            -    ✅
-3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1eØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489            -    ✅
+   Viga    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv                      Advertencias ¿Ok?
+0           cm                                                kNm                       kNm                      kN    kN                                              
+1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701                                 -    ✅
+2  V102  20×50  2Ø12+1Ø16           2Ø8  1eØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5                                 -    ✅
+3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1eØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489  axial_compression_not_in_flexure    ✅
 
 ### check capacity
    Viga    b×h     As,top        As,bot       Av As,top,real As,bot,real Av,real ØMn,top ØMn,bot     ØVn
@@ -36,7 +36,7 @@
 ### flexure_results
   Etiqueta  Comb.  Posición As,min As,req top As,req bot    As    Mu    ØMn Mu≤ØMn    DCR
 0                              cm²        cm²        cm²   cm²   kNm    kNm              
-1     V101  ELU 1  Inferior    1.8        0.0        1.8  2.26   0.0  38.63   True    0.0
+1     V101  ELU 1  Inferior    0.0        0.0        1.8  2.26   0.0  38.63   True    0.0
 2     V102  ELU 2  Superior   3.09       2.72        0.0  3.05 -35.0  51.63   True  0.678
 3     V103  ELU 3  Inferior   4.67        0.0       3.85  4.02  60.0  82.86   True  0.724
 
@@ -50,9 +50,9 @@
 ### flexure_results capacity
   Etiqueta Comb.  Posición As,min As,req top As,req bot    As   Mu    ØMn Mu≤ØMn  DCR  ØMn,top  ØMn,bot
 0                             cm²        cm²        cm²   cm²  kNm    kNm                  NaN      NaN
-1     V101  None  Inferior    1.8        0.0        1.8  2.26  0.0  38.63   True  0.0      0.0     38.6
-2     V102  None  Inferior    1.8        0.0        1.8  2.26  0.0  38.63   True  0.0     51.6     38.6
-3     V103  None  Inferior    2.7        0.0        2.7  4.02  0.0  82.86   True  0.0      0.0     82.9
+1     V101  None  Inferior    0.0        0.0        1.8  2.26  0.0  38.63   True  0.0      0.0     38.6
+2     V102  None  Inferior    0.0        0.0        1.8  2.26  0.0  38.63   True  0.0     51.6     38.6
+3     V103  None  Inferior    0.0        0.0        2.7  4.02  0.0  82.86   True  0.0      0.0     82.9
 
 ### shear_results capacity
   Etiqueta Comb. Av,min Av,req     Av   Vu   Nu    ØVc    ØVs     ØVn   ØVmax Vu≤ØVmax Vu≤ØVn  DCR
@@ -84,7 +84,7 @@ Verificaciones de límites
 Verificación | Unidad | Valor | Mín. | Máx. | ¿Ok?
 As mín/máx de la armadura superior | cm² | 0.0 | 0.0 | 17.09 | ✅
 Separación mínima superior | mm | 138.0 |  |  | ✅
-As mín/máx de la armadura inferior | cm² | 2.26 | 1.8 | 14.75 | ✅
+As mín/máx de la armadura inferior | cm² | 2.26 | 0.0 | 14.75 | ✅
 Separación mínima inferior | mm | 110.49 | 25 |  | ✅
 Separación máxima inferior | mm | 122.49 |  | 300.0 | ✅
 Capacidad a flexión superior
@@ -106,7 +106,7 @@ Barras de la primera capa | n1+n2 | 2Ø12 |
 Barras de la segunda capa | n3+n4 | - | 
 Altura útil | d | 46.3 | cm
 Relación de profundidad del bloque equivalente | c/d | 0.0 | 
-Armadura mínima | As,min | 1.8 | cm²
+Armadura mínima | As,min | 0.0 | cm²
 Armadura superior requerida | As,req top | 0.0 | cm²
 Armadura inferior requerida | As,req bot | 1.8 | cm²
 Armadura inferior adoptada | As | 2.26 | cm²
@@ -184,7 +184,7 @@ Nx > 0 es compresión y entra solo en la verificación al corte; My > 0 traccion
 Resultados de flexión
 Etiqueta | Comb. | Posición | As,min | As,req top | As,req bot | As | Mu | ØMn | DCR
  |  |  | cm² | cm² | cm² | cm² | kNm | kNm | 
-V101 | ELU 1 | Inferior | 1.8 | 0.0 | 1.8 | 2.26 | 0.0 | 38.6 | 0.0
+V101 | ELU 1 | Inferior | 0.0 | 0.0 | 1.8 | 2.26 | 0.0 | 38.6 | 0.0
 V102 | ELU 2 | Superior | 3.09 | 2.72 | 0.0 | 3.05 | -35.0 | 51.6 | 0.68
 V103 | ELU 3 | Inferior | 4.67 | 0.0 | 3.85 | 4.02 | 60.0 | 82.9 | 0.72
 Resultados de corte
@@ -198,6 +198,7 @@ Viga | b×h | As,top | As,bot | Av | Comb.,top | Mu,top | DCRb,top | Comb.,bot |
  | cm |  |  |  |  | kNm |  |  | kNm |  |  | kN | kN |  |  | 
 V101 | 20×50 | - | 2Ø12 | 1eØ6/23 | - | - | 0.0 | - | - | 0.0 | ELU 1 | 20.0 | 0.0 | 0.21 | - | ✅
 V102 | 20×50 | 2Ø12+1Ø10 | 2Ø12 | 1eØ6/23 | ELU 2 | -35.0 | 0.68 | - | - | 0.0 | ELU 2 | 50.0 | 0.0 | 0.53 | - | ✅
-V103 | 25×60 | - | 2Ø16 | 1eØ6/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.72 | ELU 3 | 100.0 | 10.0 | 0.78 | - | ✅
+V103 | 25×60 | - | 2Ø16 | 1eØ6/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.72 | ELU 3 | 100.0 | 10.0 | 0.78 | axial_compression_not_in_flexure | ✅
 Advertencias
-Ninguna sección incumple un límite de detalle.
+Etiqueta | Cara | Comb. | Mensaje
+V103 | - | ELU 3 | N_x = 10 kN de compresión no se considera en flexión: las barras se diseñan y verifican a flexión simple con M_y, no a flexión compuesta. Para una sección controlada por tracción queda del lado seguro.

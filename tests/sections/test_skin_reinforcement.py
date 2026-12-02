@@ -170,7 +170,7 @@ def test_diameter_is_configurable_and_not_a_code_minimum():
     assert BeamSettings(unit_system="imperial").skin_bar_diameter == 0.375 * inch
 
 
-@pytest.mark.parametrize("diameter", [0 * mm, math.nan * mm, 7 * mm, 10])
+@pytest.mark.parametrize("diameter", [0 * mm, math.nan * mm, 10])
 def test_invalid_skin_preference_is_rejected_with_labelled_plot_fallback(diameter):
     """The plot falls back to the base cage with no skin; the invalid input is reported in beam.warnings."""
     b = beam()
@@ -818,3 +818,14 @@ def test_criterion_skin_bar_diameter_raises_the_smallest_diameter(height, defaul
     assert [bar.d_b.to("mm").magnitude for bar in b.detailing_geometry.skin_bars] == pytest.approx(
         [12] * 2 * b.skin_reinforcement.n_per_side
     )
+
+
+def test_a_skin_bar_thinner_than_the_flexural_minimum_is_accepted():
+    """Issue #223: minimum_longitudinal_diameter is the flexural steel's; the skin keeps its own 8 mm."""
+    settings = BeamSettings(minimum_longitudinal_diameter=12 * mm)
+    assert settings.skin_bar_diameter == 8 * mm
+    b = beam()
+    b.settings.skin_bar_diameter = 7 * mm
+    b.check_flexure([Forces(M_y=100 * kNm)])
+    _ = b.detailing_geometry
+    assert "skin_detailing_invalid" not in [w.code for w in b.warnings]

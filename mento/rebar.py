@@ -108,7 +108,8 @@ class Rebar:
         """
 
         self.mode = getattr(beam, "mode", "beam")  # "beam" or "slab"
-        # Only a footing asks for fewer than the search's two layers; see Footing.max_layers.
+        # A beam may ask for one layer per face (RectangularBeam.max_layers),
+        # and a footing does by default (Footing.max_layers).
         self._layers_allowed: int = getattr(beam, "max_layers", 2)
 
         self.beam = beam
@@ -278,9 +279,9 @@ class Rebar:
 
         return valid_diameters, s_max_l, s_max_w
 
-    def min_legs_along_width(self, d_b: Quantity, s_max_w: Quantity) -> int:
+    def min_legs_along_width(self, d_b: Quantity, s_max_w: Quantity, respect_parity: bool = True) -> int:
         """
-        Smallest even number of stirrup legs whose transverse spacing fits within ``s_max_w``.
+        Smallest number of stirrup legs whose transverse spacing fits within ``s_max_w``.
 
         The legs are spread evenly across the section, so the ``n_legs - 1`` gaps between
         them have to cover the distance separating the centres of the outermost pair,
@@ -288,6 +289,11 @@ class Rebar:
         CIRSOC 201-25 Tabla 9.7.6.2.2 ("A través del ancho") and EN 1992-1-1 9.2.2(8)
         all cap that gap, which is what forces a wide section to carry more than the two legs
         of a single stirrup regardless of how much area the shear demand asks for.
+
+        The count is not rounded up to an even one: an odd count is a perimeter stirrup
+        and crossties, which ``set_transverse_rebar(legs=3)`` and the cage detailer both
+        build. Rounding three legs up to four left a 25 cm web no room for its bars
+        between the legs, and the design on a cage its own detailer rejects (issue #224).
 
         Parameters
         ----------
@@ -299,7 +305,7 @@ class Rebar:
         Returns
         -------
         int
-            Number of legs, always even and never below 2.
+            Number of legs, never below 2.
         """
         outer_span = self.beam.width - 2 * self.beam.c_c - d_b
         if outer_span <= 0 * cm or s_max_w <= 0 * cm:
@@ -307,8 +313,17 @@ class Rebar:
         # The tolerance keeps a span that divides exactly from rounding up a whole gap.
         n_gaps = math.ceil((outer_span / s_max_w).to("dimensionless").magnitude - 1e-9)
         n_legs = max(2, n_gaps + 1)
-        # Legs come in pairs, one closed stirrup each.
-        return n_legs + (n_legs % 2)
+        # A design round held to one parity of legs (RectangularBeam._settle_design).
+        parity = getattr(self.beam, "_leg_parity", None)
+        if parity is not None and n_legs % 2 != parity and respect_parity:
+            n_legs += 1
+        # The legs the compression bars need (RectangularBeam._design_shear),
+        # exactly: they outrank the parity a round tries, which would round
+        # five legs up to six the cage cannot seat.
+        floor = getattr(self.beam, "_min_legs_floor", None)
+        if floor is not None and respect_parity:
+            n_legs = max(n_legs, int(floor))
+        return n_legs
 
     def transverse_rebar(
         self,
@@ -392,80 +407,63 @@ class Rebar:
             # Start from the fewest legs that keep the transverse spacing within s_max_w,
             # rather than from a single stirrup: on a wide section two legs never comply.
             n_legs = self.min_legs_along_width(d_b, s_max_w)
-
-            # Start with maximum allowed spacing s_max_l
-            if self.beam.concrete.unit_system == "metric":
-                s_l: Quantity = math.floor(s_max_l.to("cm").magnitude) * cm
-            else:
-                s_l = math.floor(s_max_l.to("inch").magnitude) * inch
-
-            while True:
-                # Calculate spacing based on current legs
-                n_stirrups = math.ceil(n_legs / 2)  # Number of stirrups based on number of legs
-                n_legs_actual = n_stirrups * 2  # Ensure legs are even
-                # n_legs - 1 gaps span the distance between the outermost leg centres,
-                # with the candidate diameter rather than the one on the section.
-                s_w = (self.beam.width - 2 * self.beam.c_c - d_b) / (n_legs_actual - 1)
-
-                A_db = self.rebar_areas[d_b]  # Area of a stirrup bar
-                A_vs = n_legs_actual * A_db  # Area of vertical stirrups
-                A_v: Quantity = A_vs / s_l  # Area of vertical stirrups per unit length
-
-                # Store the valid combination if spacing is also valid
-                if self.beam.concrete.unit_system == "metric":
-                    # Check if the calculated A_v meets or exceeds the required A_v, and
-                    # that the legs are close enough together across the width.
-                    if A_v >= A_v_req_d and s_w <= s_max_w:
-                        valid_combinations.append(
-                            {
-                                "n_stir": int(n_stirrups),
-                                "d_b": d_b,
-                                "s_l": s_l.to("cm"),  # spacing along length
-                                "s_w": s_w.to("cm"),  # spacing along width
-                                "A_v": A_v.to("cm**2/m"),
-                                "A_v_req": A_v_req_d.to("cm**2/m"),
-                                "s_max_l": s_max_l.to("cm"),
-                                "s_max_w": s_max_w.to("cm"),
-                            }
-                        )
-                        # Stop checking larger diameters
-                        break
-
-                    # If A_v is insufficient, reduce s_l by 1 cm
-                    s_l -= 1 * cm
-                    # If s_l becomes less than 5 cm, increase the number of legs by 2 and reset s_l to s_max_l
-                    if s_l < 5 * cm:  # If spacing is less than 5 cm, increase 1 stirrup
-                        n_legs += 2
-                        s_l = math.floor(s_max_l.to("cm").magnitude) * cm  # Reset s_l to the max allowed spacing
-                else:
-                    # Check if the calculated A_v meets or exceeds the required A_v, and
-                    # that the legs are close enough together across the width.
-                    if A_v >= A_v_req_d and s_w <= s_max_w:
-                        valid_combinations.append(
-                            {
-                                "n_stir": int(n_stirrups),
-                                "d_b": d_b,
-                                "s_l": s_l.to("inch"),  # spacing along length
-                                "s_w": s_w.to("inch"),  # spacing along width
-                                "A_v": A_v.to("inch**2/ft"),
-                                "A_v_req": A_v_req_d.to("inch**2/ft"),
-                                "s_max_l": s_max_l.to("inch"),
-                                "s_max_w": s_max_w.to("inch"),
-                            }
-                        )
-                        # Stop checking larger diameters
-                        break
-
-                    # If A_v is insufficient, reduce s_l by 1 inch
-                    s_l -= 1 * inch
-                    # If s_l becomes less than 2 inch, increase the number of legs by 2 and reset s_l to s_max_l
-                    if s_l < 2 * inch:  # If spacing is less than 2 inch, increase 1 stirrup
-                        n_legs += 2
-                        s_l = math.floor(s_max_l.to("inch").magnitude) * inch  # Reset s_l to the max allowed spacing
+            # An odd count -- a stirrup and crossties -- is offered beside the
+            # even one above it, and the lighter of the two kept, fewer legs on
+            # a tie: three legs where two gaps are enough leave a narrow web
+            # room for its bars (issue #224), and nine legs that need a
+            # tighter spacing than ten are no gain.
+            parity = getattr(self.beam, "_leg_parity", None)
+            starts = [n_legs] if (n_legs % 2 == 0 or parity is not None) else [n_legs, n_legs + 1]
+            rows = [self._first_stirrup_row(d_b, n, s_max_l, s_max_w, A_v_req_d) for n in starts]
+            row = min(rows, key=lambda row: (row["A_v"].magnitude, row["n_legs"]))
+            # The fewest legs the width allows, whatever parity this search was
+            # held to: odd, the other parity is a candidate too.
+            row["n_legs_min"] = self.min_legs_along_width(d_b, s_max_w, respect_parity=False)
+            valid_combinations.append(row)
 
         df_combinations = self._rank_stirrup_options(valid_combinations, A_v_req)
         self._trans_combos_df = df_combinations
         return df_combinations
+
+    def _first_stirrup_row(
+        self, d_b: Quantity, n_legs: int, s_max_l: Quantity, s_max_w: Quantity, A_v_req: Quantity
+    ) -> Dict[str, Any]:
+        """The widest spacing along the length, from ``n_legs`` legs up, at which ``d_b`` covers ``A_v_req``.
+
+        The spacing comes down 1 cm (1 in.) at a time from ``s_max_l``; below
+        5 cm (2 in.) a stirrup is added -- two more legs, so the count keeps
+        its parity -- and the spacing starts again from ``s_max_l``.
+        """
+        metric = self.beam.concrete.unit_system == "metric"
+        step, floor, length, area = (
+            (1 * cm, 5 * cm, "cm", "cm**2/m") if metric else (1 * inch, 2 * inch, "inch", "inch**2/ft")
+        )
+        s_l: Quantity = math.floor(s_max_l.to(length).magnitude) * (cm if metric else inch)
+        while True:
+            # Stirrups as two-leg equivalents: an odd count of legs is a
+            # perimeter stirrup and crossties, 3 legs = 1.5 (issue #224).
+            n_stirrups: float = n_legs // 2 if n_legs % 2 == 0 else n_legs / 2
+            # n_legs - 1 gaps span the distance between the outermost leg centres,
+            # with the candidate diameter rather than the one on the section.
+            s_w = (self.beam.width - 2 * self.beam.c_c - d_b) / (n_legs - 1)
+            A_v: Quantity = n_legs * self.rebar_areas[d_b] / s_l
+            # The legs have to cover A_v and sit close enough together across the width.
+            if A_v >= A_v_req and s_w <= s_max_w:
+                return {
+                    "n_stir": n_stirrups,
+                    "n_legs": int(n_legs),
+                    "d_b": d_b,
+                    "s_l": s_l.to(length),  # spacing along length
+                    "s_w": s_w.to(length),  # spacing along width
+                    "A_v": A_v.to(area),
+                    "A_v_req": A_v_req.to(area),
+                    "s_max_l": s_max_l.to(length),
+                    "s_max_w": s_max_w.to(length),
+                }
+            s_l -= step
+            if s_l < floor:
+                n_legs += 2
+                s_l = math.floor(s_max_l.to(length).magnitude) * (cm if metric else inch)
 
     @staticmethod
     def _stirrup_excess(A_v: List[Quantity], A_v_req: List[Quantity]) -> List[float]:
@@ -775,22 +773,8 @@ class Rebar:
         valid_combinations = []
         best_fallback_combination = None  # To store the best fallback design
         max_fallback_cm2 = 0.0  # To track the maximum area in fallback cases
-        # Create a list of rebar diameters that are equal to or greater than the minimum diameter.
-        # Practice, not a clause: neither ACI 318-19 nor CIRSOC 201-25 states a
-        # minimum diameter for the longitudinal reinforcement of a beam.
-        if self.beam.concrete.unit_system == "metric":
-            self.min_long_rebar = 10 * mm
-        else:
-            self.min_long_rebar = 3 * inch / 8
-
         # Filter valid rebar diameters based on the minimum longitudinal diameter per design code and beam settings
-        valid_rebar_diameters = [
-            d
-            for d in self.rebar_diameters
-            if d >= self.min_long_rebar
-            and d >= self.beam.settings.minimum_longitudinal_diameter
-            and d <= self.beam.settings.max_longitudinal_diameter
-        ]
+        valid_rebar_diameters = self._valid_longitudinal_diameters()
 
         # --- Float view of the search space ------------------------------------
         # The loops below evaluate tens of thousands of candidate layouts. Running
@@ -907,6 +891,8 @@ class Rebar:
                                 continue  # Skip if the total bars in layer 1 exceed the limit
                             if n1 + n2 < getattr(self, "_min_layer_bars", 0):
                                 continue  # A leg of the stirrups would hold no bar
+                            if n1 + n2 < getattr(self, "_min_face_bars", 0):
+                                continue  # Fewer than BeamSettings.min_bars_per_face
 
                             clear_mm = self._layer_clear_spacing_mm(n1, n2, d1_mm, d2_mm, width1_mm)
                             if clear_mm is None:
@@ -969,7 +955,7 @@ class Rebar:
                                 # ---------------------------------------------------------
                                 # Normal beam logic (original)
                                 # ---------------------------------------------------------
-                                for n3 in [0, 2]:
+                                for n3 in [0, 2][: self._layers_allowed]:
                                     for n4 in range(0, self.beam.settings.max_bars_per_layer + 1):
                                         # Ensure layer 2 bars are not more than layer 1 bars
                                         if n3 + n4 > n1 + n2:
@@ -1019,6 +1005,33 @@ class Rebar:
             # Return empty DataFrame with expected structure if no combinations found
             self._long_combos_df = df
             return df
+
+    def _valid_longitudinal_diameters(self) -> List[Quantity]:
+        """The catalogue diameters a longitudinal layout may use: within the settings' bounds, never below 10 mm (No. 3).
+
+        Practice, not a clause: neither ACI 318-19 nor CIRSOC 201-25 states a
+        minimum diameter for the longitudinal reinforcement of a beam.
+        """
+        self.min_long_rebar = 10 * mm if self.beam.concrete.unit_system == "metric" else 3 * inch / 8
+        settings = self.beam.settings
+        return [
+            d
+            for d in self.rebar_diameters
+            if d >= self.min_long_rebar
+            and d >= settings.minimum_longitudinal_diameter
+            and d <= settings.max_longitudinal_diameter
+        ]
+
+    def _face_floor(self, n: int) -> Quantity:
+        """The least steel ``n`` bars of ``BeamSettings.min_bars_per_face`` leave on a face of a beam: of the thinnest bar.
+
+        Zero when ``n`` is 0 (the default), on a slab strip, or when no
+        diameter is allowed.
+        """
+        diameters = self._valid_longitudinal_diameters()
+        if self.mode == "slab" or n <= 0 or not diameters:
+            return 0 * _CM2
+        return (n * self.rebar_areas[diameters[0]]).to(_CM2)
 
     def longitudinal_rebar_EN_1992_2004(
         self,
@@ -1285,4 +1298,27 @@ class Rebar:
         on_legs = tension and self.mode != "slab"
         self._min_layer_bars = leg_count(self.beam) if on_legs else 0
         self._leg_seats = leg_seats(self.beam) if on_legs and self._min_layer_bars else None
-        return design_code(self.beam.concrete).longitudinal_rebar(self, A_s_req, A_s_max, mech_cover)
+        # BeamSettings.min_bars_per_face: at least that many bars of at least
+        # minimum_longitudinal_diameter on every face of a beam, whatever the
+        # moment (issue #228), so a face asked for nothing is laid out with them.
+        # Where that many do not fit the width, as many as do: a preference
+        # the section cannot hold is no reason to leave the face bare.
+        search = design_code(self.beam.concrete).longitudinal_rebar
+        n = int(getattr(self.beam.settings, "min_bars_per_face", 0) or 0) if self.mode != "slab" else 0
+        # A design that does not close with that many bars asks for fewer
+        # (RectangularBeam._design_flexure).
+        limit = getattr(self.beam, "_min_face_bars_limit", None)
+        if limit is not None:
+            n = min(n, limit)
+        while True:
+            self._min_face_bars = n
+            # A hair under n bars' area, so the n bars that make it exactly are not lost to round-off.
+            asked = max(A_s_req, (self._face_floor(n) * (1 - 1e-9)).to(A_s_req.units))
+            result = search(self, asked, A_s_max, mech_cover)
+            table = self._long_combos_df
+            # Done when a layout carries what was asked; a table holding only
+            # the search's fallback -- the most steel it fit, short of it --
+            # means that many bars fit only in bars too thin to carry it.
+            if n == 0 or (not table.empty and table["total_as"].iloc[0] >= asked * (1 - 1e-9)):
+                return result
+            n -= 1

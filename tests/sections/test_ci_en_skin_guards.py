@@ -48,7 +48,7 @@ def test_zero_demand_is_pending_without_a_tension_case():
 @pytest.mark.parametrize(
     "fault,message",
     [
-        ("diameter", "minimum_longitudinal_diameter"),
+        ("diameter", "finite and positive"),
         ("table", "skin_crack_width"),
         # A zone that no row reaches: no count gives the area of Eq. (7.1).
         ("distribution", "cannot reach the minimum area"),
@@ -58,7 +58,8 @@ def test_service_adapter_rejects_invalid_or_unbuildable_proposals(fault, message
     b = en_beam()
     b.check_flexure([Forces(M_y=100 * kNm)])
     if fault == "diameter":
-        b.settings.skin_bar_diameter = 6 * mm
+        # A skin bar thinner than the flexural minimum is fine (issue #223); none at all is not.
+        b.settings.skin_bar_diameter = 0 * mm
     elif fault == "table":
         b.settings.skin_crack_width = 0.1 * mm
     else:

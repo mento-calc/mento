@@ -12,6 +12,71 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-01
+
+### Added
+
+- **Beam design options for continuous and foundation beams** (#227, #228, #229).
+  `BeamSettings(symmetric_faces=True)` lays one layout on both faces, the first the search
+  ranks that carries every combination with the compressed face counted as compression
+  steel, under the layout rules of both faces. `BeamSettings(min_bars_per_face=n)` puts at
+  least `n` bars of at least `minimum_longitudinal_diameter` on every face, whatever the
+  moment (as many as fit the width when `n` do not), reported in `reinforcement` and
+  credited in strength (a bottom no moment pulls still takes the 1.8‰ of b·h when that is
+  more). `RectangularBeam(..., max_layers=1)`
+  keeps every face in one layer, as `Footing.max_layers` does. All default to the
+  behaviour before.
+- **Warnings `axial_tension_not_in_flexure` / `axial_compression_not_in_flexure`** (#231): a
+  beam, slab strip or footing combination with `N_x` ≠ 0 says that its flexure is designed
+  and checked for simple flexure on `M_y`, not for combined axial force and bending (only
+  the shear reads `N_x`). Informative, so no status changes: under tension it is the alert,
+  since tension lowers the flexural capacity; under compression it is on the safe side for
+  a tension-controlled section. N–M flexure for beams is not implemented.
+- **`BeamSettings(target_DCR=0.95)`: a strength margin for the design** (#230). Every face
+  is sized to a flexural DCR of at most the target, while A_s,min and its 4/3 relief
+  (ACI 318-19 / CIRSOC 201-25 §9.6.1.3) read the real moments, so the margin adds no
+  minimum steel; scaling the forces by hand did. A face no layout that fits brings to the
+  target says so with the informative warning `target_DCR_not_met`. Default 1.0, as before.
+
+### Changed
+
+- **The shear design of a beam offers odd counts of legs** (#224): a perimeter stirrup and
+  crossties where the spacing allowed across the width needs an odd number of gaps. Of the
+  odd count and the even one above it, the design keeps the lighter: a 25x30 that needed
+  three legs got four and a cage its own detailer rejected. Where the compression bars the
+  flexure relies on need crossties (ACI 318-19 / CIRSOC 201-25 §9.7.6.4.3), the shear design
+  lays the legs the cage detailer places for them, so A_v counts them. A design whose cage
+  does not
+  come out clean with one tries the other. Many designs that passed before keep their
+  status with a different count of legs, and often different bars with it: re-run a
+  design before comparing its bars with an earlier one.
+
+- **`mounting_bar_diameter` follows `minimum_longitudinal_diameter` when not given** (#223),
+  so raising that minimum alone no longer makes every cage fail. `skin_bar_diameter` keeps
+  its 8 mm (No. 3) and is no longer held to `minimum_longitudinal_diameter`, a minimum of the
+  flexural steel.
+
+- **A beam combination with M_y = 0 asks no minimum of either face** (#226): ACI 318-19 /
+  CIRSOC 201-25 §9.6.1.1 and EN 1992-1-1 §9.2.1.1(1) are minima on tension reinforcement.
+  The check held a beam's bottom to 1.8‰ of b·h (EN: its §9.2.1.1(1) minimum), and a
+  shear-only combination or the zero side of an envelope flagged `As_below_min`. The 1.8‰ a
+  design lays on such a bottom stays, as detailing, in `A_s_req`. Slab strips and footings
+  are unchanged.
+
+### Fixed
+
+- **A beam design no longer leaves a face below the A_s,min its own check applies** (#222).
+  The cover iteration could exit on a cycle with a layout chosen at the depth the other one
+  left, a hair under its minimum at its own; the final verification and the ranking of the
+  design rounds now weigh the minimum.
+
+- **EN 1992-1-1 with δ < 1: the design finds pairs within x_u/d when the stirrup allows
+  them** (#225). The first round sizes the bars at the starter stirrup; a section left past
+  the §5.5(4) limit is now designed again at the stirrup the shear design picks, where the
+  bars that keep both faces within it can fit beside the vibrator.
+
+## [1.7.0] - 2026-11-22
+
 ### Added
 
 - **What the limits on moment redistribution read, on every flexure result.**
@@ -24,69 +89,41 @@ from the release history and are summaries rather than complete lists.
   bar at the stress its strain gives it, the opposite face's included. Each is `None`
   under the codes that do not use it and on a face without steel; the design result
   gives the governing combination's.
+
 - **`Concrete_EN_1992_2004(..., delta=0.85)`: the redistribution ratio δ the EN beams
   are designed for.** It was fixed at 0.85. The flexure design and check take the
   concrete to x_u/d = (δ − k₁)/k₂ (eq. (5.10a); (5.10b) above C50/60, still capped at
   0.45) and add compression steel past it; δ must lie between k₅ = 0.7 (Class B and C
   reinforcement) and 1.0.
 
-- **`RectangularColumn` and `CircularColumn`: the shear of a column section in both
-  directions, under ACI 318-19 and CIRSOC 201-25.** The column carries its bars (corners
-  and the bars between them on each face, or `n` round a circle) and its ties: a
-  perimeter tie and crossties that may be thinner and still count as legs, each in the
-  shear it crosses. `shear_check_results(forces)`, `check()` and `Node` return one
-  `ColumnShearCheck` per combination and direction (`V_y`, `V_z`), with the axial load in
-  V_c (Table 22.5.5.1). It has the column's own clauses: shear reinforcement where
-  Vu > 0.5·ØVc (§10.6.2.1), A_v,min of §10.6.2.2 there, the spacings of Table 10.7.6.5.2,
-  and the √f'c cap of §22.5.3.1 kept (§22.5.3.2 lifts it for beams only). A circle is
-  checked with b_w = D and d = 0.8·D (§22.5.2.2), in compression or in tension. On the
-  same rectangle and where the clauses agree, one direction gives the numbers of
-  `RectangularBeam`. Its warnings (`column_ties_below_required`,
-  `column_tie_spacing_exceeds_max`, `column_leg_spacing_exceeds_max`,
-  `column_shear_exceeds_section_limit`, `column_force_component_not_checked`) are worded
-  when read. The column checks shear only: flexure with axial load, tie design and EN
-  1992-1-1 come later (`docs/architecture/column-shear-roadmap.md`, phase B). A new
-  user-guide page, *Columns*.
-- **The shear report of a column.** `shear_results_detailed()` prints, and
-  `shear_results_detailed_doc()` saves as Word, the shear of the governing combination (or
-  the one passed) in both directions: materials, geometry with the ties and crossties,
-  forces, and per direction the limit checks of the ties and the resistances in the
-  code's symbols (`DesignCode.column_shear_symbols`), ending on the DCR. `column.data` and
-  `column.results` give one line each in a notebook. In English and Spanish. Built from
-  the `ColumnShearCheck` results in `mento/reports/columns.py`, which checking a column
-  does not import. Roadmap phase D.
-- **Column shear under EN 1992-1-1, rectangles and circles.** A rectangle is checked as
-  the EN beam of the same section (V_Rd,c with σ_cp, the truss at the angle the demand
-  fixes, V_Rd,max), giving its numbers where the clauses agree. A column needs shear
-  reinforcement only past V_Rd,c (§6.2.1(3)) and is not held to the beam minimum of
-  §9.2.2(5): its ties are §9.5.3. α_cw follows Expression (6.11aN) with the axial
-  compression of each combination (#210): up to 1.25 under moderate compression, below 1
-  past 0.6·f_cd. `alpha_cw_from_axial_load=False` keeps α_cw = 1. A circle, which EN 1992-1-1 does
-  not cover, is checked by Orr et al. (*The Structural Engineer* 88(23-24), 2010): the
-  truss on the lever arm between the chords times the share of a circular link (λ1, no
-  more than 0.85) or a spiral (λ2; `set_hoops(..., spiral=True)`), and V_Rd,max on the
-  web of their equivalent rectangle. Its V_Rd,c follows §6.2.2(2): Expression (6.4)
-  (Orr's Eq. (17)) only where the combination's moments leave it uncracked in bending,
-  Expressions (6.2.a)/(6.2.b) on the equivalent rectangle elsewhere. d and z default to a
-  neutral axis at the centre and z = 0.77·d; `CircularColumn.set_lever_arm(d, z)` takes
-  those of a sectional analysis. Roadmap phase C.
-- **`ShearCheck.V_concrete`: the share of the concrete under the combination's axial
-  load.** ØVc of ACI 318-19 / CIRSOC 201-25 Table 22.5.5.1 (the row the stirrups
-  provided select) and VRd,c of EN 1992-1-1 §6.2.2(1), with N_u/(6·A_g) and σ_cp. It is
-  what a column compares the demand with to decide whether it needs shear reinforcement
-  (ACI §10.6.2.1, 0.5·ØVc; EN §6.2.1(3)), which mako read off a second check with no
-  stirrups. `None` on an envelope. First step of the column shear roadmap
-  (`docs/architecture/column-shear-roadmap.md`, phase A).
-- **`Concrete_EN_1992_2004(gamma_c=...)`: a partial factor for concrete other than 1.5
-  (#214).** Table 2.1N's 1.5 stays the default. Give 1.2 for an accidental situation, a
-  National Annex's value, or `1.1 * 1.5` for a pile cast without a permanent casing (k_f of
-  §2.4.2.5(2)). Every EN check reads it: `f_cd`, `f_ctd` and C_Rd,c = 0.18/γ_c, so the shear
-  of an uncased pile is no longer about 10 % on the unsafe side.
+### Fixed
+
+- **An EN design no longer leaves the bars it places past the neutral axis its δ allows.**
+  The design sized the steel for the moment with x_u/d at (δ − k₁)/k₂, then rounded the
+  tension bars up past what the compression steel balanced: M_Rd gained nothing from the
+  excess, but the neutral axis went past the limit, so the section did not allow the
+  redistribution it was designed for (C25 25×50 under 180 kN·m: 0.368 against 0.328). The
+  design now asks the opposite face for the compression steel the bars it places need, and
+  prefers a layout within x_u/d ≤ (δ − k₁)/k₂ to one past it. Over 672 EN beams the share
+  that ends past the limit went from 243 to 79. Those 79 cannot be brought within it by
+  bars that fit -- a shallow section whose stirrup legs each want a bar is past it with the
+  fewest it can take, and bars opposite below x_u,lim pull -- or are too small for the
+  moment. They keep the design they had and say so with the new warning
+  `x_u_above_redistribution_limit`, which names the face, its x_u/d and the least δ its
+  bars allow (k₁ + k₂·x_u/d). δ = 1.0 redistributes nothing and is designed as before,
+  with no such warning. A check reports `x_u_d` without holding a section to it. ACI
+  318-19 and CIRSOC 201-25 designs are unchanged.
+
+## [1.6.3] - 2026-11-04
+
+### Added
+
 - **`Footing(edge_cover=..., bend_clearance=...)`: the two lengths its bars are counted
   in.** `edge_cover` is the real cover at the sides of the footing, `c_c` by default; give
   it apart when `c_c` is there to reach a depth, as `cover + Ø` is with the top layer
   resting on the bottom one. `bend_clearance` is what the first bar keeps from that cover,
   per side, to stay clear of the bend of the bars crossing it: 4 cm, or 1.5 in.
+
 - **`Footing(max_layers=1)` and `FlexureFaceDesign.d_b_above_max`.** How many layers a
   design may put on a face, 1 by default; 2 keeps the second layer, any other value raises
   `ValueError`. `d_b_above_max` is the bar a design adopted past
@@ -110,6 +147,7 @@ from the release history and are summaries rather than complete lists.
   the `max_longitudinal_diameter` you set: read `d_b_above_max` or the warning, or pass
   `max_layers=2` to keep the previous behaviour. A section that cannot close takes 1 to 2 s
   longer to design, from about 0.5 s; one that closes does not.
+
 - **A `Footing` works in whole bars; `OneWaySlab` does not change.** A strip goes on past
   its edges and counts `width / s` bars. A footing ends at its edges and is built with
   whole bars, and mento was crediting it with steel that does not exist or not crediting
@@ -130,6 +168,67 @@ from the release history and are summaries rather than complete lists.
   5 cm, the steel of a design moves between −5 % and +12 % (mean +2.0 % EN, −0.2 % ACI);
   it is the narrow ones that go up, about +5 % at 1 m.
 
+## [1.6.2] - 2026-11-02
+
+### Added
+
+- **`RectangularColumn` and `CircularColumn`: the shear of a column section in both
+  directions, under ACI 318-19 and CIRSOC 201-25.** The column carries its bars (corners
+  and the bars between them on each face, or `n` round a circle) and its ties: a
+  perimeter tie and crossties that may be thinner and still count as legs, each in the
+  shear it crosses. `shear_check_results(forces)`, `check()` and `Node` return one
+  `ColumnShearCheck` per combination and direction (`V_y`, `V_z`), with the axial load in
+  V_c (Table 22.5.5.1). It has the column's own clauses: shear reinforcement where
+  Vu > 0.5·ØVc (§10.6.2.1), A_v,min of §10.6.2.2 there, the spacings of Table 10.7.6.5.2,
+  and the √f'c cap of §22.5.3.1 kept (§22.5.3.2 lifts it for beams only). A circle is
+  checked with b_w = D and d = 0.8·D (§22.5.2.2), in compression or in tension. On the
+  same rectangle and where the clauses agree, one direction gives the numbers of
+  `RectangularBeam`. Its warnings (`column_ties_below_required`,
+  `column_tie_spacing_exceeds_max`, `column_leg_spacing_exceeds_max`,
+  `column_shear_exceeds_section_limit`, `column_force_component_not_checked`) are worded
+  when read. The column checks shear only: flexure with axial load, tie design and EN
+  1992-1-1 come later (`docs/architecture/column-shear-roadmap.md`, phase B). A new
+  user-guide page, *Columns*.
+
+- **The shear report of a column.** `shear_results_detailed()` prints, and
+  `shear_results_detailed_doc()` saves as Word, the shear of the governing combination (or
+  the one passed) in both directions: materials, geometry with the ties and crossties,
+  forces, and per direction the limit checks of the ties and the resistances in the
+  code's symbols (`DesignCode.column_shear_symbols`), ending on the DCR. `column.data` and
+  `column.results` give one line each in a notebook. In English and Spanish. Built from
+  the `ColumnShearCheck` results in `mento/reports/columns.py`, which checking a column
+  does not import. Roadmap phase D.
+
+- **Column shear under EN 1992-1-1, rectangles and circles.** A rectangle is checked as
+  the EN beam of the same section (V_Rd,c with σ_cp, the truss at the angle the demand
+  fixes, V_Rd,max), giving its numbers where the clauses agree. A column needs shear
+  reinforcement only past V_Rd,c (§6.2.1(3)) and is not held to the beam minimum of
+  §9.2.2(5): its ties are §9.5.3. α_cw follows Expression (6.11aN) with the axial
+  compression of each combination (#210): up to 1.25 under moderate compression, below 1
+  past 0.6·f_cd. `alpha_cw_from_axial_load=False` keeps α_cw = 1. A circle, which EN 1992-1-1 does
+  not cover, is checked by Orr et al. (*The Structural Engineer* 88(23-24), 2010): the
+  truss on the lever arm between the chords times the share of a circular link (λ1, no
+  more than 0.85) or a spiral (λ2; `set_hoops(..., spiral=True)`), and V_Rd,max on the
+  web of their equivalent rectangle. Its V_Rd,c follows §6.2.2(2): Expression (6.4)
+  (Orr's Eq. (17)) only where the combination's moments leave it uncracked in bending,
+  Expressions (6.2.a)/(6.2.b) on the equivalent rectangle elsewhere. d and z default to a
+  neutral axis at the centre and z = 0.77·d; `CircularColumn.set_lever_arm(d, z)` takes
+  those of a sectional analysis. Roadmap phase C.
+
+- **`ShearCheck.V_concrete`: the share of the concrete under the combination's axial
+  load.** ØVc of ACI 318-19 / CIRSOC 201-25 Table 22.5.5.1 (the row the stirrups
+  provided select) and VRd,c of EN 1992-1-1 §6.2.2(1), with N_u/(6·A_g) and σ_cp. It is
+  what a column compares the demand with to decide whether it needs shear reinforcement
+  (ACI §10.6.2.1, 0.5·ØVc; EN §6.2.1(3)), which mako read off a second check with no
+  stirrups. `None` on an envelope. First step of the column shear roadmap
+  (`docs/architecture/column-shear-roadmap.md`, phase A).
+
+- **`Concrete_EN_1992_2004(gamma_c=...)`: a partial factor for concrete other than 1.5
+  (#214).** Table 2.1N's 1.5 stays the default. Give 1.2 for an accidental situation, a
+  National Annex's value, or `1.1 * 1.5` for a pile cast without a permanent casing (k_f of
+  §2.4.2.5(2)). Every EN check reads it: `f_cd`, `f_ctd` and C_Rd,c = 0.18/γ_c, so the shear
+  of an uncased pile is no longer about 10 % on the unsafe side.
+
 ### Performance
 
 - **`shear_check_results` words its warnings on the first read of `warnings`, not
@@ -140,6 +239,7 @@ from the release history and are summaries rather than complete lists.
   and so are the compression faces they read: those of the check, kept with it, even
   when a later flexure check replaces them. `check_shear` and the designs word their
   warnings as before.
+
 - **`import mento.beam` no longer loads seaborn and `scipy.stats`, about a second it spent
   on nothing** (#213): from ~2.7 to ~1.75 s warm on Windows. seaborn was only used for the
   three lines of theming in `configure_plot_settings()`, which now sets the same
@@ -149,22 +249,6 @@ from the release history and are summaries rather than complete lists.
   for it; `from mento.results import CUSTOM_COLORS` still works.
 
 ### Fixed
-
-- **An EN design no longer leaves the bars it places past the neutral axis its δ allows.**
-  The design sized the steel for the moment with x_u/d at (δ − k₁)/k₂, then rounded the
-  tension bars up past what the compression steel balanced: M_Rd gained nothing from the
-  excess, but the neutral axis went past the limit, so the section did not allow the
-  redistribution it was designed for (C25 25×50 under 180 kN·m: 0.368 against 0.328). The
-  design now asks the opposite face for the compression steel the bars it places need, and
-  prefers a layout within x_u/d ≤ (δ − k₁)/k₂ to one past it. Over 672 EN beams the share
-  that ends past the limit went from 243 to 79. Those 79 cannot be brought within it by
-  bars that fit -- a shallow section whose stirrup legs each want a bar is past it with the
-  fewest it can take, and bars opposite below x_u,lim pull -- or are too small for the
-  moment. They keep the design they had and say so with the new warning
-  `x_u_above_redistribution_limit`, which names the face, its x_u/d and the least δ its
-  bars allow (k₁ + k₂·x_u/d). δ = 1.0 redistributes nothing and is designed as before,
-  with no such warning. A check reports `x_u_d` without holding a section to it. ACI
-  318-19 and CIRSOC 201-25 designs are unchanged.
 
 - **No warnings from pandas 3.1 in the bar searches.** pandas 3.1 deprecates the
   `inplace` keyword of `sort_values` and `reset_index` (PDEP-8), and the stirrup and
@@ -206,6 +290,7 @@ from the release history and are summaries rather than complete lists.
   M_Rd, 80 a higher one (d' ≥ d) and 763 a lower one (median −19 %). 124 of the
   lowered values were above what strain compatibility gives the layout, by up to
   33 %.
+
 - **A design that fails because of its compression face says so.**
   `As_below_required` and `section_too_small_for_moment` were held back for a face
   whose own DCR is at most 1, and the compression face's is 0. A section whose
@@ -218,21 +303,6 @@ from the release history and are summaries rather than complete lists.
   too: 4 of the same 480 cases for each code, DCR 1.33–1.59, among them an ACI 100x25
   slab at 300 kN·m that had no warning at all. Their layouts and DCRs do not change.
 
-- **A design no longer picks a bar count its own cage cannot hold.** Every stirrup leg
-  holds a bar of a face in tension, and the design asked only that the first layer
-  carry as many bars as the section has legs. Held at the legs, the bars can still
-  pass the cap of ACI 318-19 / CIRSOC 201-25 §24.3.2 that they keep when spread
-  evenly: a 120x70 CIRSOC beam with 4 legs 38 cm apart was given 6Ø25, which leave two
-  legs with no bar between them, past the 29.75 cm of Table 24.3.2, and warned
-  `cage_detailing_infeasible` on its own bars. The search and the alternatives it
-  offers now put a layer to the test the cage is detailed with (`LegSeats` in
-  `mento/cage_detailing.py`): that beam gets 9Ø20 and no warning. Where no layout
-  that carries the moment sits on the legs, the design keeps one that carries it and
-  the warning stays.
-- **`cage_detailing_infeasible` tells bars too far apart from bars that do not fit.**
-  Both read "the resistant bars cannot fit between the stirrup corners with the
-  required spacing". Bars that fit, and are left further apart than their maximum
-  centre spacing by sitting at the legs, now say that.
 - **EN 1992-1-1: the doubly reinforced branch no longer reports negative areas (#203).**
   Past `M_lim` the tension steel of the steel couple was sized at the compression
   steel's stress `f_sd`. Once the compression bars sat past the limit neutral axis
@@ -260,6 +330,27 @@ from the release history and are summaries rather than complete lists.
   for compression bars that `d' >= x_u,lim` leaves uncompressed. It also stops
   dividing by zero on thin strips with deep cover (a 15 cm `OneWaySlab` or `Footing`
   with 70 mm cover).
+
+## [1.6.1] - 2026-10-13
+
+### Fixed
+
+- **A design no longer picks a bar count its own cage cannot hold.** Every stirrup leg
+  holds a bar of a face in tension, and the design asked only that the first layer
+  carry as many bars as the section has legs. Held at the legs, the bars can still
+  pass the cap of ACI 318-19 / CIRSOC 201-25 §24.3.2 that they keep when spread
+  evenly: a 120x70 CIRSOC beam with 4 legs 38 cm apart was given 6Ø25, which leave two
+  legs with no bar between them, past the 29.75 cm of Table 24.3.2, and warned
+  `cage_detailing_infeasible` on its own bars. The search and the alternatives it
+  offers now put a layer to the test the cage is detailed with (`LegSeats` in
+  `mento/cage_detailing.py`): that beam gets 9Ø20 and no warning. Where no layout
+  that carries the moment sits on the legs, the design keeps one that carries it and
+  the warning stays.
+
+- **`cage_detailing_infeasible` tells bars too far apart from bars that do not fit.**
+  Both read "the resistant bars cannot fit between the stirrup corners with the
+  required spacing". Bars that fit, and are left further apart than their maximum
+  centre spacing by sitting at the legs, now say that.
 
 ## [1.6.0] - 2026-10-10
 
@@ -2042,7 +2133,15 @@ First public release on PyPI: rectangular concrete beam check and design for fle
 shear under ACI 318-19 and CIRSOC 201-25, unit aware calculations, results as pandas
 DataFrames, and Word calculation reports.
 
-[Unreleased]: https://github.com/mento-calc/mento/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/mento-calc/mento/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/mento-calc/mento/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/mento-calc/mento/compare/v1.6.3...v1.7.0
+[1.6.3]: https://github.com/mento-calc/mento/compare/v1.6.2...v1.6.3
+[1.6.2]: https://github.com/mento-calc/mento/compare/v1.6.1...v1.6.2
+[1.6.1]: https://github.com/mento-calc/mento/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/mento-calc/mento/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/mento-calc/mento/compare/v1.4.1...v1.5.0
+[1.4.0]: https://github.com/mento-calc/mento/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/mento-calc/mento/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/mento-calc/mento/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mento-calc/mento/compare/v1.1.0...v1.2.0

@@ -520,7 +520,7 @@ def capture_flexure_check(
         top=face("top"),
         M_demand=state.moment_demand_quantity(imperial),
         N_demand=_axial(force, imperial),
-        has_axial_force=has_axial_force or (force is not None and force.N_x.magnitude != 0),
+        has_axial_force=has_axial_force or (force is not None and force.has_axial_force),
     )
 
 
