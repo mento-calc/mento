@@ -382,6 +382,9 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._target_warnings: list[Any] = []
         self._target_forces: Tuple[float, ...] = ()
         self._target_designed: float = 1.0
+        # The fewest legs the stirrup search may lay: the ones the compression
+        # bars need (see _design_shear), or None.
+        self._min_legs_floor: Optional[int] = None
         # The parity of legs the stirrup search is held to (0 even, 1 odd), or
         # None: only for the round of _settle_design that tries the other one.
         self._leg_parity: Optional[int] = None
@@ -1451,8 +1454,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             if force._M_y > max_M_y_bot:
                 max_M_y_bot = force._M_y
                 self._limiting_case_top = force
-        # Design flexural reinforcement for the limiting cases
-        self._min_face_bars_limit = None
+        # Design flexural reinforcement for the limiting cases. A design round
+        # whose cage could not be detailed with the bars min_bars_per_face asked
+        # for leaves a cap on them for the rounds after it (see _round_verdict).
+        cap = getattr(self, "_min_face_bars_cap", None)
+        self._min_face_bars_limit = cap
         design_code(self.concrete).design_flexure(self, max_M_y_bot, max_M_y_top)
         # BeamSettings.min_bars_per_face is a preference, never a reason to
         # carry less: that many bars of the diameters that fit can be too thin,
@@ -1460,11 +1466,14 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         # does not close with them is redone with one bar fewer per face, down
         # to the two corner bars every face has anyway.
         n = int(getattr(self.settings, "min_bars_per_face", 0) or 0)
+        if cap is not None:
+            n = min(n, cap)
         while self._short_faces and n > 2 and self.mode == "beam":
             n -= 1
             self._min_face_bars_limit = n
             self._reset_longitudinal_for_design()
             design_code(self.concrete).design_flexure(self, max_M_y_bot, max_M_y_top)
+        self._min_face_bars_used = n
         self._min_face_bars_limit = None
 
         # Check flexural capacity for all forces with the assigned reinforcement
@@ -1824,6 +1833,18 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         self._compression_faces = braced | self._compression_faces_under(forces)
         return self._shear_demand(forces)
 
+    def _legs_for_compression_support(self) -> int:
+        """The legs the cage detailer places for the stirrups on the section: more than the shear asked for where
+        compression bars need lateral support, 0 where it cannot detail the cage."""
+        if self._stirrups_optional or not self._stirrup_n or not self._compression_faces:
+            return 0
+        from mento.cage_detailing import CageDetailingError, build_cage_detailing
+
+        try:
+            return len(build_cage_detailing(self, include_skin=False).leg_x)
+        except CageDetailingError:
+            return 0
+
     # Factory method to select the shear design method
     def design_shear(self, forces: list[Forces]) -> DataFrame:
         """Design the stirrups for the worst of ``forces``, then check them all.
@@ -1861,20 +1882,35 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             self._update_longitudinal_rebar_attributes()
             return self.check_shear(forces)
 
-        section_rebar = Rebar(self)
-        self.shear_design_results = section_rebar.transverse_rebar(
-            max_A_v_req, max_V_s_req, self._alpha, demand=lambda: self._stirrup_demand(forces, braced)
-        )
-        self._best_rebar_design = section_rebar.transverse_rebar_design
+        def search() -> None:
+            section_rebar = Rebar(self)
+            self.shear_design_results = section_rebar.transverse_rebar(
+                max_A_v_req, max_V_s_req, self._alpha, demand=lambda: self._stirrup_demand(forces, braced)
+            )
+            self._best_rebar_design = section_rebar.transverse_rebar_design
+            self._stirrup_s_l = self._best_rebar_design["s_l"]
+            self._stirrup_s_w = self._best_rebar_design["s_w"]
+            self._stirrup_s_max_l = self._best_rebar_design["s_max_l"]
+            self._stirrup_s_max_w = self._best_rebar_design["s_max_w"]
+            self._apply_transverse_design(self._best_rebar_design)
+            # The search left the faces of the last diameter it tried; the check
+            # reads the ones of the stirrup applied.
+            self._compression_faces = braced | self._compression_faces_under(forces)
 
-        self._stirrup_s_l = self._best_rebar_design["s_l"]
-        self._stirrup_s_w = self._best_rebar_design["s_w"]
-        self._stirrup_s_max_l = self._best_rebar_design["s_max_l"]
-        self._stirrup_s_max_w = self._best_rebar_design["s_max_w"]
-        self._apply_transverse_design(self._best_rebar_design)
-        # The search left the faces of the last diameter it tried; the check
-        # reads the ones of the stirrup applied.
-        self._compression_faces = braced | self._compression_faces_under(forces)
+        search()
+        # The compression bars the flexure relies on need lateral support
+        # (ACI 318-19 / CIRSOC 201-25 §9.7.6.4.3): the cage detailer adds
+        # crossties for them where the legs the shear asks for are too few,
+        # and A_v counted only those. The shear design runs after the
+        # flexure precisely to see that: it is searched again from the legs
+        # the detailer places, so the stirrups designed are the ones built.
+        support = self._legs_for_compression_support()
+        if support > leg_count(self):
+            self._min_legs_floor = support
+            try:
+                search()
+            finally:
+                self._min_legs_floor = None
         self._record_transverse_options(self.shear_design_results, forces)
 
         # Update longitudinal rebar attributes
@@ -1964,6 +2000,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         # the length of this design, so a change to the section between two
         # designs is never answered from it.
         self._closest_pair_memo: Dict[tuple, Any] = {}
+        # What design rounds whose cage could not be detailed leave the rounds
+        # after them, for this design only (see _round_verdict).
+        self._symmetric_rejected: set = set()
+        self._min_face_bars_cap: Optional[int] = None
         try:
             with self._design_in_progress():
                 self._reset_for_design()
@@ -1977,6 +2017,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
                 self._target_designed = self._target()
         finally:
             del self._closest_pair_memo
+            del self._symmetric_rejected
+            del self._min_face_bars_cap
 
     def _settle_design(self, forces: list[Forces]) -> None:
         """Redo the flexure with the stirrup the shear design chose, until the pair holds.
@@ -2182,7 +2224,35 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         kept (issue #224), and only a round that sees the difference tries the
         other. A cage that fails is behind one left pending.
         """
-        return self._flexure_verdict(forces, ("bot", "top"))._replace(cage=self._cage_state())
+        verdict = self._flexure_verdict(forces, ("bot", "top"))._replace(cage=self._cage_state())
+        if verdict.cage >= 10:
+            self._learn_from_failed_cage()
+        return verdict
+
+    def _learn_from_failed_cage(self) -> None:
+        """What a round whose cage cannot be detailed tells the rounds after it, within one ``design()``.
+
+        No count of legs braces some layouts: five Ø32 a face in a 40 cm web
+        held to ``symmetric_faces``, whose compressed face the check relies
+        on. The next round leaves that symmetric layout out, and lays one bar
+        fewer per face of ``min_bars_per_face`` than this one did, so a cage
+        the detailer can build is reached where one exists.
+        """
+        settings = self.settings
+        if hasattr(self, "_symmetric_rejected") and getattr(settings, "symmetric_faces", False):
+            self._symmetric_rejected.add(self._face_fingerprint("t"))
+        used = getattr(self, "_min_face_bars_used", 0)
+        if hasattr(self, "_min_face_bars_cap") and used > 2:
+            self._min_face_bars_cap = used - 1
+
+    def _face_fingerprint(self, face: str) -> tuple:
+        """The bars of ``face`` (``"b"``/``"t"``) as the flexure search fingerprints a row of its table."""
+        values: list = []
+        for index in (1, 2, 3, 4):
+            n = int(getattr(self, f"_n{index}_{face}"))
+            d_b = getattr(self, f"_d_b{index}_{face}")
+            values += [n, float(d_b.to("mm").magnitude) if n else 0.0]
+        return tuple(values)
 
     def _cage_state(self) -> int:
         """How the cage of the section as it stands details: 0 cleanly, the count of items left pending, 10 failing.

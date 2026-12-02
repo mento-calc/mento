@@ -89,9 +89,9 @@ class BeamSettings:
     that many do not: ``min_bars_per_face=2`` with
     ``minimum_longitudinal_diameter=12 * mm`` puts at least 2Ø12 on top and
     bottom. They are reported in ``reinforcement`` and credited in strength,
-    as compression steel where the face is compressed -- and, like the
-    faces of ``symmetric_faces``, the stirrup design adds no crossties to
-    brace them where they need some (``cage_detailing_infeasible``). A bottom no moment
+    as compression steel where the face is compressed, and the stirrup
+    design lays the legs that brace them. Where no cage can brace that many,
+    the design lays one bar fewer per face. A bottom no moment
     pulls still takes the 1.8‰ of the gross section a design gives it when
     that is more. Practice, not a code minimum; slabs and footings ignore it.
 
@@ -100,9 +100,10 @@ class BeamSettings:
     compression counted as compression steel, laid out under the rules of
     both faces (the vibrator's gap of the top, the spacing caps of a face in
     tension). Its alternatives are not offered: each would change one face.
-    Heavy equal faces are counted as compression steel, and the stirrup
-    design adds no crossties to brace them: where they need some, the cage
-    is reported as not detailable (``cage_detailing_infeasible``).
+    The face in compression is counted as compression steel, and the
+    stirrup design lays the legs that brace it (ACI 318-19 / CIRSOC 201-25
+    §9.7.6.4.3); a layout no cage can brace is left for the next the search
+    ranks.
 
     ``target_DCR`` (default 1.0) is the flexural DCR a design sizes every
     face to at most: 0.95 keeps a 5 % strength margin. Only strength reads

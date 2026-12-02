@@ -489,23 +489,29 @@ def test_target_dcr_is_validated(value: object) -> None:
 # --- #231 -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("N", [300, -300])
-def test_an_axial_force_left_out_of_flexure_is_warned(N: float) -> None:
-    """#231: N_x reaches only the shear; the flexure says it did not take it, and resistance is pending."""
+@pytest.mark.parametrize(
+    ("N", "code", "spanish"),
+    [
+        (300, "axial_compression_not_in_flexure", "de compresión"),
+        (-300, "axial_tension_not_in_flexure", "de tracción"),
+    ],
+)
+def test_an_axial_force_left_out_of_flexure_is_an_alert(N: float, code: str, spanish: str) -> None:
+    """#231: N_x reaches only the shear; the flexure says it designed for simple flexure, an alert that changes no status."""
     import mento
 
     concrete, steel = _aci()
     beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
     beam.design([Forces(label="ULS", N_x=N * kN, M_y=60 * kNm, V_z=40 * kN)])
 
-    warning = next(w for w in beam.warnings if w.code == "axial_force_not_in_flexure")
-    assert warning.values["value"] == N * kN
+    warning = next(w for w in beam.warnings if w.code == code)
+    assert warning.values["value"] == abs(N) * kN
     assert warning.combinations == ("ULS",)
-    assert beam.verification_status["resistance"] == "pending"
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
     mento.set_language("es")
     try:
-        spanish = next(w for w in beam.warnings if w.code == "axial_force_not_in_flexure")
-        assert "no se considera en flexión" in spanish.message
+        message = next(w for w in beam.warnings if w.code == code).message
+        assert spanish in message and "flexión simple" in message
     finally:
         mento.set_language("en")
 
@@ -515,7 +521,7 @@ def test_no_axial_force_no_warning() -> None:
     beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
     beam.design([Forces(label="ULS", M_y=60 * kNm, V_z=40 * kN)])
 
-    assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]
+    assert not {"axial_tension_not_in_flexure", "axial_compression_not_in_flexure"} & {w.code for w in beam.warnings}
 
 
 # --- third review ---------------------------------------------------------------------
@@ -596,7 +602,7 @@ def test_round_off_of_an_axial_force_is_not_warned() -> None:
     beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=30 * cm, height=50 * cm, c_c=35 * mm)
     beam.design([Forces(label="ULS", N_x=1e-9 * kN, M_y=60 * kNm, V_z=40 * kN)])
 
-    assert "axial_force_not_in_flexure" not in [w.code for w in beam.warnings]
+    assert not {"axial_tension_not_in_flexure", "axial_compression_not_in_flexure"} & {w.code for w in beam.warnings}
 
 
 # --- fifth review ---------------------------------------------------------------------
@@ -791,3 +797,37 @@ def test_symmetric_faces_on_a_section_no_layout_fits_keeps_the_design_as_is() ->
         codes.append({w.code for w in beam.warnings})
     assert "bars_do_not_fit" in codes[1]
     assert codes[0] == codes[1]
+
+
+def test_the_shear_design_lays_the_legs_the_compression_bars_need() -> None:
+    """ACI 40x40 at 231.2 kN·m: the shear asks for two legs, the compression bars a crosstie; three are designed.
+
+    The shear design runs after the flexure to see this: the stirrups are searched again from the legs the
+    cage detailer places for the compression bars (§9.7.6.4.3), so A_v counts them and nothing is proposed.
+    """
+    concrete, steel = _aci()
+    beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=40 * cm, height=40 * cm, c_c=35 * mm)
+    beam.design([Forces(label="A", M_y=231.2 * kNm, V_z=136 * kN)])
+
+    assert beam.reinforcement.transverse.n_legs == 3
+    assert "transverse_legs_added_for_compression_support" not in [w.code for w in beam.warnings]
+    assert beam.verification_status == {"resistance": "passed", "detailing": "passed"}
+
+
+def test_a_symmetric_layout_no_cage_can_brace_is_left_for_the_next() -> None:
+    """ACI 40x50 at 484 kN·m: 5Ø32 a face cannot be braced at any count of legs; the design moves on."""
+    concrete, steel = _aci()
+    beam = RectangularBeam(
+        label="B",
+        concrete=concrete,
+        steel_bar=steel,
+        width=40 * cm,
+        height=50 * cm,
+        c_c=35 * mm,
+        settings=BeamSettings(symmetric_faces=True),
+    )
+    beam.design([Forces(label="A", M_y=484 * kNm, V_z=88 * kN)])
+
+    assert beam.reinforcement.top.layers == beam.reinforcement.bottom.layers
+    assert beam.verification_status["detailing"] != "failed"
+    assert "cage_detailing_infeasible" not in [w.code for w in beam.warnings]

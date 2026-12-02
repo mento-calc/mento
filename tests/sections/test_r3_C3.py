@@ -39,7 +39,6 @@ def test_every_published_warning_has_explicit_category(code):
                 "force_component_not_checked",
                 "column_force_component_not_checked",
                 "axial_load_beyond_beam",
-                "axial_force_not_in_flexure",
             }
             else "failed"
         )

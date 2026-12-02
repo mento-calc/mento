@@ -116,14 +116,15 @@ A few preferences shape what the design lays out, none of them a code provision:
 - ``RectangularBeam(..., max_layers=1)`` keeps every face in one layer (the default, 2, allows a
   second). A moment no single layer carries ends as any design that finds no layout for it.
 - ``BeamSettings(min_bars_per_face=2, minimum_longitudinal_diameter=12*mm)`` puts at least 2Ø12
-  on every face, whatever the moment (as many as fit the width, if that many do not). They are credited in strength, as compression steel where
+  on every face, whatever the moment (as many as fit the width, if that many do not, and fewer
+  where no cage can brace them as compression steel). They are credited in strength, as compression steel where
   the face is compressed; a bottom no moment pulls still takes 1.8‰ of the gross section when
   that is more.
 - ``BeamSettings(symmetric_faces=True)`` lays one layout on both faces: the first the search ranks
   that carries every combination with the compressed face counted as compression steel, under the
   layout rules of both faces. No alternatives are offered, since each would change one face only.
-  Heavy equal faces count as compression steel, and the stirrup design adds no crossties to brace
-  them: where they need some, the cage is reported as not detailable.
+  The compressed face counts as compression steel, and the stirrup design lays the legs that brace
+  it; a layout no cage can brace is left for the next one.
 
 - ``BeamSettings(target_DCR=0.95)`` sizes every face to a flexural DCR of at most 0.95. The
   minimum steel and its 4/3 relief still read the real moments, so the margin adds no minimum

@@ -129,7 +129,7 @@ Factor de Utilización                      DCR         0.97  ✅
 
 Verificación                              Estado               Notas de detallado
 ------------------------------  ---------------------------  --------------------
-Resistencia                              Pendiente
+Resistencia                     Cumple (chequeos modelados)
 Detallado (chequeos modelados)  Cumple (chequeos modelados) 
 
 
@@ -237,7 +237,7 @@ Verificación de corte máximo |  | ✅ |
 Factor de Utilización | DCR | 0.97 | ✅
 Resistencia y detallado
 Verificación | Estado | Notas de detallado
-Resistencia | Pendiente | 
+Resistencia | Cumple (chequeos modelados) | 
 Detallado (chequeos modelados) | Cumple (chequeos modelados) | 
 
 ### results
@@ -260,7 +260,7 @@ Shear reinforcing 1 stirrup Ø8 mm @ 15 cm · 14.2 cm between legs (max 40 cm), 
 1 stirrup Ø8 mm @ 15 cm
 
 ### warnings
-axial_force_not_in_flexure: N_x = 20 kN no se considera en flexión: las barras se diseñan y verifican sólo para M_y, y únicamente el corte lee N_x.
+axial_compression_not_in_flexure: N_x = 20 kN de compresión no se considera en flexión: las barras se diseñan y verifican a flexión simple con M_y, no a flexión compuesta. Para una sección controlada por tracción queda del lado seguro.
 
 ### plot
 20 cm

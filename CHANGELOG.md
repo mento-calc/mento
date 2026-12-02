@@ -26,10 +26,12 @@ from the release history and are summaries rather than complete lists.
   more). `RectangularBeam(..., max_layers=1)`
   keeps every face in one layer, as `Footing.max_layers` does. All default to the
   behaviour before.
-- **Warning `axial_force_not_in_flexure`** (#231): a beam, slab strip or footing combination
-  with `N_x` ≠ 0 says that its flexure design and check leave `N_x` out (only the shear
-  reads it), and `verification_status` reads its resistance as pending. N–M flexure for
-  beams is not implemented.
+- **Warnings `axial_tension_not_in_flexure` / `axial_compression_not_in_flexure`** (#231): a
+  beam, slab strip or footing combination with `N_x` ≠ 0 says that its flexure is designed
+  and checked for simple flexure on `M_y`, not for combined axial force and bending (only
+  the shear reads `N_x`). Informative, so no status changes: under tension it is the alert,
+  since tension lowers the flexural capacity; under compression it is on the safe side for
+  a tension-controlled section. N–M flexure for beams is not implemented.
 - **`BeamSettings(target_DCR=0.95)`: a strength margin for the design** (#230). Every face
   is sized to a flexural DCR of at most the target, while A_s,min and its 4/3 relief
   (ACI 318-19 / CIRSOC 201-25 §9.6.1.3) read the real moments, so the margin adds no
@@ -41,7 +43,10 @@ from the release history and are summaries rather than complete lists.
 - **The shear design of a beam offers odd counts of legs** (#224): a perimeter stirrup and
   crossties where the spacing allowed across the width needs an odd number of gaps. Of the
   odd count and the even one above it, the design keeps the lighter: a 25x30 that needed
-  three legs got four and a cage its own detailer rejected. A design whose cage does not
+  three legs got four and a cage its own detailer rejected. Where the compression bars the
+  flexure relies on need crossties (ACI 318-19 / CIRSOC 201-25 §9.7.6.4.3), the shear design
+  lays the legs the cage detailer places for them, so A_v counts them. A design whose cage
+  does not
   come out clean with one tries the other. Many designs that passed before keep their
   status with a different count of legs, and often different bars with it: re-run a
   design before comparing its bars with an earlier one.

@@ -265,11 +265,22 @@ ES.update(
             "el diseño no encontró una disposición que lo alcance."
         ),
         (
-            "N_x = {value} is not taken in flexure: the bars are designed and checked for M_y alone, "
-            "and only the shear reads N_x."
+            "N_x = {value} in tension is not taken in flexure: the bars are designed and checked for simple flexure "
+            "on M_y, not for combined axial force and bending. Tension lowers the flexural capacity: verify the "
+            "section for N-M."
         ): (
-            "N_x = {value} no se considera en flexión: las barras se diseñan y verifican sólo para M_y, "
-            "y únicamente el corte lee N_x."
+            "N_x = {value} de tracción no se considera en flexión: las barras se diseñan y verifican a flexión "
+            "simple con M_y, no a flexión compuesta. La tracción reduce la capacidad a flexión: verificar la "
+            "sección a N-M."
+        ),
+        (
+            "N_x = {value} in compression is not taken in flexure: the bars are designed and checked for simple "
+            "flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is "
+            "on the safe side."
+        ): (
+            "N_x = {value} de compresión no se considera en flexión: las barras se diseñan y verifican a flexión "
+            "simple con M_y, no a flexión compuesta. Para una sección controlada por tracción queda del lado "
+            "seguro."
         ),
         (
             "The section is not tension-controlled (§{clause}): A_s = {A_s} on the {face} exceeds "

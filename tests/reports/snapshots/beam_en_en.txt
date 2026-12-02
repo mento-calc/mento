@@ -123,10 +123,10 @@ Total shear strength                 VRd       155.15  kN
 Max shear check                                    ✅
 Demand Capacity Ratio                DCR        0.967  ✅ 
 
-Verification                  Status     Detailing notes
----------------------------  --------  -----------------
-Resistance                   Pending
-Detailing (modelled checks)  Pending 
+Verification                         Status            Detailing notes
+---------------------------  ----------------------  -----------------
+Resistance                   Pass (modelled checks)
+Detailing (modelled checks)         Pending 
 
 
 
@@ -229,7 +229,7 @@ Max shear check |  | ✅ |
 Demand Capacity Ratio | DCR | 0.97 | ✅
 Resistance and detailing
 Verification | Status | Detailing notes
-Resistance | Pending | 
+Resistance | Pass (modelled checks) | 
 Detailing (modelled checks) | Pending | 
 
 ### results
@@ -252,7 +252,7 @@ Shear reinforcing 1 stirrup Ø8 mm @ 29 cm · 14.2 cm between legs (max 34.31 cm
 1 stirrup Ø8 mm @ 29 cm
 
 ### warnings
-axial_force_not_in_flexure: N_x = 20 kN is not taken in flexure: the bars are designed and checked for M_y alone, and only the shear reads N_x.
+axial_compression_not_in_flexure: N_x = 20 kN in compression is not taken in flexure: the bars are designed and checked for simple flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is on the safe side.
 compression_detailing_en_pending: EN compression-bar support (§9.2.1.2(3), 15φ) is not verified by Mento.
 
 ### plot

@@ -13,11 +13,11 @@
 3  V103  ELU 3  10  100   60
 
 ### check
-   Beam    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv                    Warnings Ok?
-0           cm                                                kNm                       kNm                      kN    kN                                       
-1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701                           -   ✅
-2  V102  20×50  2Ø12+1Ø16           2Ø8  1sØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5                           -   ✅
-3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1sØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489  axial_force_not_in_flexure   ❌
+   Beam    b×h     As,top        As,bot       Av Comb.,top Mu,top DCRb,top Comb.,bot Mu,bot DCRb,bot Comb.,v     Vu    Nu   DCRv                          Warnings Ok?
+0           cm                                                kNm                       kNm                      kN    kN                                             
+1  V101  20×50        2Ø8     2Ø12+1Ø10        -         -    NaN      0.0         -    NaN      0.0   ELU 1   20.0   0.0  0.701                                 -   ✅
+2  V102  20×50  2Ø12+1Ø16           2Ø8  1sØ6/20     ELU 2  -35.0    0.491         -    NaN      0.0   ELU 2   50.0   0.0    0.5                                 -   ✅
+3  V103  25×60        2Ø8  3Ø16 ++ 2Ø12  1sØ8/15         -    NaN      0.0     ELU 3   60.0    0.371   ELU 3  100.0  10.0  0.489  axial_compression_not_in_flexure   ✅
 
 ### check capacity
    Beam    b×h     As,top        As,bot       Av As,top,real As,bot,real Av,real ØMn,top ØMn,bot     ØVn
@@ -166,7 +166,7 @@ Resistance and detailing
 Label | Resistance | Detailing (modelled checks)
 V101 | Pass (modelled checks) | Pass (modelled checks)
 V102 | Pass (modelled checks) | Pass (modelled checks)
-V103 | Pending | Pass (modelled checks)
+V103 | Pass (modelled checks) | Pass (modelled checks)
 Summary - All Beams
 Beam Sections
 Label | b×h | cc | As,top | As,bot | Av
@@ -198,7 +198,7 @@ Beam | b×h | As,top | As,bot | Av | Comb.,top | Mu,top | DCRb,top | Comb.,bot |
  | cm |  |  |  |  | kNm |  |  | kNm |  |  | kN | kN |  |  | 
 V101 | 20×50 | - | 2Ø12 | 1sØ10/22 | - | - | 0.0 | - | - | 0.0 | ELU 1 | 20.0 | 0.0 | 0.12 | - | ✅
 V102 | 20×50 | 2Ø12+1Ø10 | 2Ø12 | 1sØ10/22 | ELU 2 | -35.0 | 0.68 | - | - | 0.0 | ELU 2 | 50.0 | 0.0 | 0.31 | - | ✅
-V103 | 25×60 | - | 2Ø16 | 1sØ10/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.73 | ELU 3 | 100.0 | 10.0 | 0.52 | axial_force_not_in_flexure | ❌
+V103 | 25×60 | - | 2Ø16 | 1sØ10/27 | - | - | 0.0 | ELU 3 | 60.0 | 0.73 | ELU 3 | 100.0 | 10.0 | 0.52 | axial_compression_not_in_flexure | ✅
 Warnings
 Label | Face | Comb. | Message
-V103 | - | ELU 3 | N_x = 10 kN is not taken in flexure: the bars are designed and checked for M_y alone, and only the shear reads N_x.
+V103 | - | ELU 3 | N_x = 10 kN in compression is not taken in flexure: the bars are designed and checked for simple flexure on M_y, not for combined axial force and bending. For a tension-controlled section that is on the safe side.

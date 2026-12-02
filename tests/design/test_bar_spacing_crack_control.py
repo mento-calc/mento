@@ -403,7 +403,7 @@ def test_a_designed_wide_beam_seats_its_bars_on_the_legs_within_table_24_3_2() -
     assert str(beam.reinforcement.bottom) == "2Ø20 mm + 7Ø20 mm"
     assert str(beam.reinforcement.top) == "2Ø16 mm + 7Ø16 mm"
     # The forces carry an N_x the flexure leaves out, and only that is warned (issue #231).
-    assert [w.code for w in node.warnings] == ["axial_force_not_in_flexure"]
+    assert [w.code for w in node.warnings] == ["axial_compression_not_in_flexure"]
     cage = beam.detailing_geometry
     assert cage.mounting_bars == ()
     for face in ("bottom", "top"):

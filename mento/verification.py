@@ -104,7 +104,8 @@ WARNING_CATEGORY: dict[str, str] = {
     "depth_too_small_for_one_layer": "resistance",
     "stirrups_required": "resistance",
     "force_component_not_checked": "resistance",
-    "axial_force_not_in_flexure": "resistance",
+    "axial_tension_not_in_flexure": "informative",
+    "axial_compression_not_in_flexure": "informative",
     "target_DCR_not_met": "informative",
     "Av_below_min": "resistance",
     "stirrup_spacing_exceeds_max_l": "failed",
@@ -154,7 +155,6 @@ def verification_status(beam: RectangularBeam) -> dict[str, str]:
         "axial_load_beyond_beam",
         "force_component_not_checked",
         "column_force_component_not_checked",
-        "axial_force_not_in_flexure",
     }
     strength_failed = strength_failed or any(
         warning_category(w.code) == "resistance" and w.code not in outside for w in warnings
