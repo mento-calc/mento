@@ -96,7 +96,8 @@ class BeamSettings:
     1 to 4 (:data:`MAX_LAYERS`). The search only reaches past two layers when
     no layout in two carries the area -- a transfer beam, say -- so the
     default changes nothing in a section two layers can reinforce. A slab
-    strip keeps to its own limit (at most two, mirrored). A beam's own
+    strip keeps to its own limit (two, mirrored) whatever this says, and a
+    footing to ``Footing.max_layers``. A beam's own
     ``RectangularBeam(max_layers=...)`` outranks it for that beam.
 
     ``min_bars_per_face`` (default 0) asks a beam design for at least that

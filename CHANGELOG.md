@@ -27,8 +27,8 @@ from the release history and are summaries rather than complete lists.
   the second: two corner bars, no more bars than the layer in front, none thicker. A
   design that used to end without a layout, or with a fallback short of the area, now
   gets one. `BeamSettings(max_layers=...)`, 1 to 4 (default 4), bounds it for the project,
-  and `RectangularBeam(..., max_layers=...)` for one beam; slabs and footings keep their
-  own limit of two.
+  and `RectangularBeam(..., max_layers=...)` for one beam; slab strips keep their own two,
+  and footings their own `Footing.max_layers` (one by default).
 
 - **Beam design options for continuous and foundation beams** (#227, #228, #229).
   `BeamSettings(symmetric_faces=True)` lays one layout on both faces, the first the search

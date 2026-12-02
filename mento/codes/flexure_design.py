@@ -1055,9 +1055,16 @@ def _run_flexure_design(
         one face only. A section the search fits no layout on keeps what the
         design above left.
         """
-        # Never zero: a bottom no moment pulls is asked for its floor. An empty
-        # table, or one of no bars, leaves no candidate, and the design as is.
-        asked = max(A_req_bot, A_req_top)
+        # Never zero: a bottom no moment pulls is asked for its floor. Read at
+        # the depth of the bars the faces carry now: the loop's last iteration
+        # may have run at the depth of a three- or four-layer layout the
+        # design put aside, and asked for far more than a symmetric pair needs.
+        has_top = self._A_s_top.magnitude > 0
+        bot_now = required_areas("bot", max_M_y_bot, self._d_bot, self._c_mec_top if has_top else d_prima)
+        asked = max(A_req_bot if not pulled["bot"] else 0 * (cm**2), bot_now.A_s_tension, bot_now.A_s_compression)
+        if max_M_y_top < 0:
+            top_now = required_areas("top", abs(max_M_y_top.to("kN*m")), self._d_top, self._c_mec_bot)
+            asked = max(asked, top_now.A_s_tension, top_now.A_s_compression)
         rebar = self._create_rebar_designer()
         rebar.longitudinal_rebar(0.85 * asked, None, None, "top", tension=pulled["bot"] or pulled["top"])
         table = rebar._long_combos_df
@@ -1101,7 +1108,7 @@ def _run_flexure_design(
                     return
 
         trial(rows[:_MAX_SYMMETRIC_CANDIDATES])
-        if best is not None and best[0] >= 2:
+        if best is None or best[0] >= 2:
             # Nothing that close to the request carries the moments within the
             # limits: a section too small for them. The lighter layouts below
             # it come closer within the limits (tension-controlled under ACI
