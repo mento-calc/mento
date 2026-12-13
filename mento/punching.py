@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, Optional, Tuple
 
 from mento.units import Quantity
@@ -453,6 +453,11 @@ class PunchingForces:
     The moments are given **at the joint**, about O, because that is what an
     analysis reports and what is the same for every critical section.
 
+    ``moments_about`` is the point the moments are taken about, (x, y) measured
+    from O. It is (0, 0) for actions as entered and cannot be declared: only
+    :meth:`about` moves it, so actions moved to a section centroid say so and
+    cannot pass for actions at the joint.
+
     From ETABS, for a column with no rotation, x is the column's local axis 2 and
     y its local axis 3. Two fields of the ETABS punching report are not joint
     moments: "Moment Mu2/Mu3" is already taken about the centroid of the critical
@@ -464,6 +469,7 @@ class PunchingForces:
     V_z: Quantity
     M_x: Quantity = 0 * kNm
     M_y: Quantity = 0 * kNm
+    moments_about: Tuple[Quantity, Quantity] = field(default=(0 * mm, 0 * mm), init=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str):
@@ -471,6 +477,36 @@ class PunchingForces:
         _require_quantity("V_z", self.V_z, "[force]", "a force")
         _require_quantity("M_x", self.M_x, "[force] * [length]", "a moment (force × length)")
         _require_quantity("M_y", self.M_y, "[force] * [length]", "a moment (force × length)")
+
+    def about(self, x: Quantity, y: Quantity) -> PunchingForces:
+        """The same actions, with the moments taken about the point G = (x, y).
+
+        (x, y) is measured from the point the moments are about now: the column
+        centroid O for actions as entered. ``V_z`` does not change. The moment
+        of a force about G is its moment about O plus the moment of the force
+        applied at O::
+
+            M_G = M_O + r_GO × F,   r_GO = O − G = (−x, −y, 0),   F = (0, 0, V_z)
+
+            r_GO × F = (−y·V_z, x·V_z, 0)
+
+        so ``M_x(G) = M_x − V_z·y`` and ``M_y(G) = M_y + V_z·x``. Physically: with
+        G on the +y side of O, an upward ``V_z`` at O lifts the −y side of G, a
+        negative ``M_x`` about G; with G on the +x side, it lifts the −x side, a
+        positive ``M_y``.
+
+        The result records the point: its ``moments_about`` is this one's moved
+        by (x, y). Moving it on by (x₂, y₂) is the same as moving by
+        (x + x₂, y + y₂) at once, and ``about(-x, -y)`` brings it back.
+        """
+        _require_quantity("x", x, "[length]", "a length")
+        _require_quantity("y", y, "[length]", "a length")
+        moved = replace(self, M_x=self.M_x - self.V_z * y, M_y=self.M_y + self.V_z * x)
+        x_0, y_0 = self.moments_about
+        # The point is not an __init__ field, so replace() resets it to O; set it
+        # the way a frozen dataclass sets a field after construction.
+        object.__setattr__(moved, "moments_about", (x + x_0, y + y_0))
+        return moved
 
 
 class PunchingNode:
