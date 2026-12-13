@@ -12,7 +12,7 @@ from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
-from mento.units import mm, cm, inch
+from mento.units import mm, cm, inch, kNm
 
 if TYPE_CHECKING:
     from mento.forces import Forces
@@ -407,6 +407,70 @@ class Capital:
     def __post_init__(self) -> None:
         if self.thickness.to("mm").magnitude <= 0:
             raise ValueError("Capital thickness must be positive")
+
+
+def _require_quantity(name: str, value: object, dimension: str, what: str) -> None:
+    """Refuse, by the field's name, a value that is not a finite Quantity of ``dimension``."""
+    if not isinstance(value, Quantity) or not value.check(dimension):
+        raise TypeError(f"{name} must be {what} Quantity, got {value!r}.")
+    if not math.isfinite(float(value.magnitude)):
+        raise ValueError(f"{name} must be finite, got {value!r}.")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PunchingForces:
+    """The actions the columns apply to the slab at a punching node, for one load combination.
+
+    A punching node is a slab-column joint, not a member section, so its actions
+    are not a :class:`~mento.forces.Forces`: there ``M_y`` is a member's sagging
+    moment and ``V_z`` a magnitude, and ``N_x`` has no meaning at a node.
+
+    **Frame.** x and y lie in the plane of the slab, parallel to its axes; z points
+    up; the three are right-handed. The origin O is the centroid of the column
+    cross-section at the joint.
+
+    Parameters
+    ----------
+    label : str
+        Name of the load combination.
+    V_z : Quantity
+        The vertical force the columns apply to the slab, signed, positive up.
+        Positive: the columns push the slab up, as under a slab carrying gravity
+        load on a column below. Negative: the columns pull the slab down, as with
+        a column planted on the slab, a hanger or uplift; that is reversed
+        punching, which mento does not check yet.
+    M_x : Quantity, default 0
+        The moment the columns apply to the slab about the x axis through O, by
+        the right-hand rule. Positive: the columns push the slab up harder on its
+        +y side. Negative: harder on its -y side.
+    M_y : Quantity, default 0
+        The moment the columns apply to the slab about the y axis through O, by
+        the right-hand rule. Positive: harder on the -x side, since a rotation
+        about +y turns +x down. Negative: harder on the +x side.
+
+    Notes
+    -----
+    The moments are given **at the joint**, about O, because that is what an
+    analysis reports and what is the same for every critical section.
+
+    From ETABS, for a column with no rotation, x is the column's local axis 2 and
+    y its local axis 3. Two fields of the ETABS punching report are not joint
+    moments: "Moment Mu2/Mu3" is already taken about the centroid of the critical
+    section, and "Unbalanced Moment" is γ_v times that one. Entering either here
+    would move it twice.
+    """
+
+    label: str
+    V_z: Quantity
+    M_x: Quantity = 0 * kNm
+    M_y: Quantity = 0 * kNm
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.label, str):
+            raise TypeError(f"label must be a string naming the load combination, got {self.label!r}.")
+        _require_quantity("V_z", self.V_z, "[force]", "a force")
+        _require_quantity("M_x", self.M_x, "[force] * [length]", "a moment (force × length)")
+        _require_quantity("M_y", self.M_y, "[force] * [length]", "a moment (force × length)")
 
 
 class PunchingNode:

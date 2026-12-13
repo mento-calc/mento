@@ -79,6 +79,7 @@ __all__ = [
     "Opening",
     "Capital",
     "PunchingNode",
+    "PunchingForces",
     "ShearWall",
     "ShearWallSummary",
     "set_language",
@@ -132,7 +133,7 @@ if TYPE_CHECKING:
     from mento.node import Node
     from mento.results import DocumentBuilder, Formatter, TablePrinter
     from mento.slab_summary import OneWaySlabSummary
-    from mento.punching import Capital, Opening, PunchingNode, PunchingSlab
+    from mento.punching import Capital, Opening, PunchingForces, PunchingNode, PunchingSlab
     from mento.reports.table_style import TableStyle, get_table_style, set_table_style
     from mento.section_geometry import SectionGeometry
     from mento.settings import BeamSettings
@@ -174,6 +175,7 @@ def __getattr__(name: str) -> object:
         "Opening": "punching",
         "Capital": "punching",
         "PunchingNode": "punching",
+        "PunchingForces": "punching",
         "ShearWall": "shear_wall",
         "ShearWallSummary": "shear_wall_summary",
         "set_language": "i18n",

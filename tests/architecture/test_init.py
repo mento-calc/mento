@@ -247,6 +247,7 @@ def test_all_exports_in_all() -> None:
         "Opening",
         "Capital",
         "PunchingNode",
+        "PunchingForces",
         "ShearWall",
         "ShearWallSummary",
         "set_language",
