@@ -29,11 +29,13 @@ def plot_punching_node(self: "PunchingNode") -> None:
 
     extent = max(5 * d, 3 * max(b_col, h_col), 30)
 
-    # Slab boundary (clipped by free edges where present)
-    x_slab_max = col.edge_distance_x.to("cm").magnitude if col.edge_distance_x is not None else extent
-    y_slab_max = col.edge_distance_y.to("cm").magnitude if col.edge_distance_y is not None else extent
-    x_slab_min = -extent
-    y_slab_min = -extent
+    # Slab boundary: a free edge sits at its distance from the column face;
+    # a side with none runs on to the edge of the view.
+    edges = {side: distance.to("cm").magnitude for side, distance in self.edges.items()}
+    x_slab_max = b_col / 2 + edges["+x"] if "+x" in edges else extent
+    x_slab_min = -(b_col / 2 + edges["-x"]) if "-x" in edges else -extent
+    y_slab_max = h_col / 2 + edges["+y"] if "+y" in edges else extent
+    y_slab_min = -(h_col / 2 + edges["-y"]) if "-y" in edges else -extent
 
     fig, ax = plt.subplots(figsize=(7, 7))
     ax.set_facecolor("white")
@@ -52,23 +54,21 @@ def plot_punching_node(self: "PunchingNode") -> None:
     # Free edge lines — dark blue, drawn only along the slab boundary
     _EDGE_COLOR = "#003399"
     _EDGE_LW = 2.5
-    if col.position in ("edge", "corner"):
+    edge_lines = {
+        "+x": ([x_slab_max, x_slab_max], [y_slab_min, y_slab_max]),
+        "-x": ([x_slab_min, x_slab_min], [y_slab_min, y_slab_max]),
+        "+y": ([x_slab_min, x_slab_max], [y_slab_max, y_slab_max]),
+        "-y": ([x_slab_min, x_slab_max], [y_slab_min, y_slab_min]),
+    }
+    for i, side in enumerate(edges):
+        xs, ys = edge_lines[side]
         ax.plot(
-            [x_slab_max, x_slab_max],
-            [y_slab_min, y_slab_max],
+            xs,
+            ys,
             color=_EDGE_COLOR,
             linewidth=_EDGE_LW,
             solid_capstyle="butt",
-            label="Free edge",
-            zorder=6,
-        )
-    if col.position == "corner":
-        ax.plot(
-            [x_slab_min, x_slab_max],
-            [y_slab_max, y_slab_max],
-            color=_EDGE_COLOR,
-            linewidth=_EDGE_LW,
-            solid_capstyle="butt",
+            label="Free edge" if i == 0 else None,
             zorder=6,
         )
 
@@ -165,7 +165,8 @@ def plot_punching_node(self: "PunchingNode") -> None:
     ax.set_aspect("equal")
     ax.set_xlabel("x [cm]")
     ax.set_ylabel("y [cm]")
-    ax.set_title(f"Punching Node — {col.position.capitalize()} {col.shape.capitalize()} Column")
+    free = f", free edges {', '.join(edges)}" if edges else ""
+    ax.set_title(f"Punching Node — {col.shape.capitalize()} Column{free}")
     ax.grid(True, alpha=0.3, zorder=0)
 
     handles, labels = ax.get_legend_handles_labels()

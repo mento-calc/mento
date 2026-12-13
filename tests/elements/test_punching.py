@@ -2,6 +2,7 @@ import inspect
 import math
 from unittest.mock import patch
 
+import matplotlib.pyplot as plt
 import pytest
 
 from typing import Generator
@@ -57,19 +58,21 @@ def bare_slab(conc_aci, steel) -> PunchingSlab:
 
 @pytest.fixture
 def col_interior() -> Column:
-    return Column(shape="rectangular", position="interior", b=40 * cm, h=40 * cm)
+    """A 40 × 40 cm column; with no edges declared on the node, an interior one."""
+    return Column(shape="rectangular", b=40 * cm, h=40 * cm)
 
 
 @pytest.fixture
-def col_edge() -> Column:
-    return Column(shape="rectangular", position="edge", b=40 * cm, h=40 * cm, edge_distance_x=20 * cm)
+def col_35() -> Column:
+    return Column(shape="rectangular", b=35 * cm, h=35 * cm)
 
 
-@pytest.fixture
-def col_corner() -> Column:
-    return Column(
-        shape="rectangular", position="corner", b=35 * cm, h=35 * cm, edge_distance_x=18 * cm, edge_distance_y=18 * cm
-    )
+#: The free edges of main's former fixtures, now declared on the node as the
+#: distance from the column face. col_edge had edge_distance_x = 20 cm from the
+#: centroid of a 40 cm column: flush with its +x face.
+EDGE = {"+x": 0 * cm}
+#: col_corner had 18 cm from the centroid of a 35 cm column in x and in y.
+CORNER = {"+x": 0.5 * cm, "+y": 0.5 * cm}
 
 
 @pytest.fixture
@@ -83,61 +86,46 @@ def f1() -> PunchingForces:
 
 
 class TestColumn:
-    def test_rectangular_interior(self):
-        col = Column(shape="rectangular", position="interior", b=40 * cm, h=40 * cm)
+    def test_rectangular(self):
+        col = Column(shape="rectangular", b=40 * cm, h=40 * cm)
         assert col.shape == "rectangular"
-        assert col.position == "interior"
         assert col.b.to("cm").magnitude == pytest.approx(40)
         assert col.h.to("cm").magnitude == pytest.approx(40)
-        assert col.edge_distance_x is None
-        assert col.edge_distance_y is None
 
-    def test_circular_interior(self):
-        col = Column(shape="circular", position="interior", b=50 * cm)
+    def test_circular(self):
+        col = Column(shape="circular", b=50 * cm)
         assert col.shape == "circular"
         assert col.b.to("cm").magnitude == pytest.approx(50)
 
-    def test_edge_requires_edge_distance_x(self):
-        with pytest.raises(ValueError, match="edge_distance_x is required"):
-            Column(shape="rectangular", position="edge", b=40 * cm, h=40 * cm)
+    @pytest.mark.parametrize(
+        "removed", [{"position": "edge"}, {"edge_distance_x": 20 * cm}, {"edge_distance_y": 20 * cm}]
+    )
+    def test_position_and_edge_distances_are_no_longer_column_fields(self, removed):
+        """The free edges belong to the node now, and the position follows from them."""
+        with pytest.raises(TypeError):
+            Column(shape="rectangular", b=40 * cm, h=40 * cm, **removed)
 
-    def test_edge_stores_edge_distance_x(self, col_edge):
-        assert col_edge.edge_distance_x.to("cm").magnitude == pytest.approx(20)
-        assert col_edge.edge_distance_y is None
+    def test_the_old_positional_call_is_refused_by_name(self):
+        """Column("rectangular", "edge", ...) would read "edge" as b; it says why instead."""
+        with pytest.raises(TypeError, match="b must be a length Quantity.*edges"):
+            Column("rectangular", "edge", 40 * cm)  # type: ignore[arg-type]
 
-    def test_corner_requires_both_distances(self):
-        with pytest.raises(ValueError, match="edge_distance_y is required"):
-            Column(shape="rectangular", position="corner", b=35 * cm, h=35 * cm, edge_distance_x=18 * cm)
-
-    def test_corner_requires_edge_distance_x(self):
-        with pytest.raises(ValueError, match="edge_distance_x is required"):
-            Column(shape="rectangular", position="corner", b=35 * cm, h=35 * cm)
-
-    def test_corner_stores_both_distances(self, col_corner):
-        assert col_corner.edge_distance_x.to("cm").magnitude == pytest.approx(18)
-        assert col_corner.edge_distance_y.to("cm").magnitude == pytest.approx(18)
+    def test_dimensions_must_be_lengths(self):
+        with pytest.raises(TypeError, match="h must be a length Quantity"):
+            Column(shape="rectangular", b=40 * cm, h=40)
 
     def test_invalid_shape(self):
         with pytest.raises(ValueError, match="shape must be"):
-            Column(shape="triangular", position="interior", b=40 * cm, h=40 * cm)  # type: ignore[arg-type]
-
-    def test_invalid_position(self):
-        with pytest.raises(ValueError, match="position must be"):
-            Column(shape="rectangular", position="central", b=40 * cm, h=40 * cm)  # type: ignore[arg-type]
+            Column(shape="triangular", b=40 * cm, h=40 * cm)  # type: ignore[arg-type]
 
     def test_repr_rectangular(self, col_interior):
-        r = repr(col_interior)
-        assert "Rectangular" in r
-        assert "Interior" in r
+        assert repr(col_interior) == "Column(Rectangular, b=40.0 cm, h=40.0 cm)"
 
     def test_repr_circular(self):
-        col = Column(shape="circular", position="interior", b=50 * cm)
-        r = repr(col)
-        assert "Circular" in r
-        assert "Interior" in r
+        assert repr(Column(shape="circular", b=50 * cm)) == "Column(Circular, d=50.0 cm)"
 
     def test_default_b_h_zero(self):
-        col = Column(shape="rectangular", position="interior")
+        col = Column(shape="rectangular")
         assert col.b.to("cm").magnitude == pytest.approx(0)
         assert col.h.to("cm").magnitude == pytest.approx(0)
 
@@ -480,17 +468,70 @@ class TestPunchingNode:
         node = PunchingNode(slab=slab, column=col_interior, forces=f1, capital=cap)
         assert node.capital is cap
 
-    def test_edge_column_node(self, slab, col_edge, f1):
-        node = PunchingNode(slab=slab, column=col_edge, forces=f1)
-        assert node.column.position == "edge"
+    def test_edge_column_node(self, slab, col_interior, f1):
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges=EDGE)
+        assert dict(node.edges) == {"+x": 0 * cm}
 
-    def test_corner_column_node(self, slab, col_corner, f1):
+    def test_corner_column_node(self, slab, col_35, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         op = Opening(shape="rectangular", x=-80 * cm, y=-60 * cm, b=40 * cm, h=40 * cm)
-        node = PunchingNode(slab=slab, column=col_corner, forces=f1, openings=[op], capital=cap)
-        assert node.column.position == "corner"
+        node = PunchingNode(slab=slab, column=col_35, forces=f1, openings=[op], capital=cap, edges=CORNER)
+        assert set(node.edges) == {"+x", "+y"}
         assert node.capital is not None
         assert len(node.openings) == 1
+
+    # --- Free edges, declared on the node -----------------------------------
+
+    def test_no_free_edge_by_default(self, slab, col_interior, f1):
+        assert dict(PunchingNode(slab=slab, column=col_interior, forces=f1).edges) == {}
+
+    def test_edges_are_kept_as_given_in_side_order(self, slab, col_interior, f1):
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"-y": 15 * cm, "+x": 2 * inch})
+        assert list(node.edges) == ["+x", "-y"]
+        assert node.edges["+x"].to("inch").magnitude == pytest.approx(2)
+        assert node.edges["-y"].to("cm").magnitude == pytest.approx(15)
+
+    def test_edges_are_read_only(self, slab, col_interior, f1):
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges=EDGE)
+        with pytest.raises(TypeError):
+            node.edges["-x"] = 0 * cm  # type: ignore[index]
+
+    def test_the_declared_mapping_is_copied(self, slab, col_interior, f1):
+        declared = {"+x": 0 * cm}
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges=declared)
+        declared["-y"] = 10 * cm
+        assert list(node.edges) == ["+x"]
+
+    def test_edges_are_keyword_only(self, slab, col_interior, f1):
+        with pytest.raises(TypeError):
+            PunchingNode(slab, col_interior, f1, None, None, EDGE)  # type: ignore[misc]
+
+    def test_edges_must_be_a_mapping(self, slab, col_interior, f1):
+        with pytest.raises(TypeError, match="edges must be a mapping"):
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges=["+x"])  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("side", ["x", "+z", "north", "+X"])
+    def test_an_unknown_side_is_refused_by_name(self, slab, col_interior, f1, side):
+        with pytest.raises(ValueError, match="parallel to the slab axes") as refused:
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges={side: 0 * cm})
+        assert repr(side) in str(refused.value)
+
+    def test_an_edge_distance_must_be_a_length(self, slab, col_interior, f1):
+        with pytest.raises(TypeError, match=r"edges\['-y'\] must be a length Quantity"):
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"-y": 15})
+
+    def test_an_edge_distance_cannot_be_negative(self, slab, col_interior, f1):
+        with pytest.raises(ValueError, match=r"edges\['\+y'\] .* cannot be negative"):
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"+y": -5 * cm})
+
+    def test_an_edge_distance_must_be_finite(self, slab, col_interior, f1):
+        with pytest.raises(ValueError, match=r"edges\['-x'\] must be finite"):
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"-x": math.inf * cm})
+
+    def test_a_node_refused_for_its_edges_takes_no_id(self, slab, col_interior, f1):
+        with pytest.raises(ValueError):
+            PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"+y": -5 * cm})
+        assert PunchingNode(slab=slab, column=col_interior, forces=f1).id == 1
 
     def test_check_raises_not_implemented(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
@@ -502,18 +543,19 @@ class TestPunchingNode:
         with pytest.raises(NotImplementedError):
             node.design()
 
-    def test_repr_contains_position_and_shape(self, slab, col_interior, f1):
+    def test_repr_contains_shape(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
         r = repr(node)
         assert "PunchingNode" in r
-        assert "Interior" in r
         assert "Rectangular" in r
+        assert "edges" not in r
 
-    def test_repr_with_capital_and_openings(self, slab, col_corner, f1):
+    def test_repr_with_edges_capital_and_openings(self, slab, col_35, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         op = Opening(shape="circular", x=60 * cm, y=60 * cm, diameter=30 * cm)
-        node = PunchingNode(slab=slab, column=col_corner, forces=f1, openings=[op], capital=cap)
+        node = PunchingNode(slab=slab, column=col_35, forces=f1, openings=[op], capital=cap, edges=CORNER)
         r = repr(node)
+        assert "edges=+x/+y" in r
         assert "openings=1" in r
         assert "capital=" in r
 
@@ -530,20 +572,35 @@ class TestPunchingNode:
         node.plot()
 
     @pytest.mark.filterwarnings("ignore::UserWarning")
-    def test_plot_edge_column(self, slab, col_edge, f1):
-        node = PunchingNode(slab=slab, column=col_edge, forces=f1)
+    def test_plot_edge_column(self, slab, col_interior, f1):
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges=EDGE)
         node.plot()
 
     @pytest.mark.filterwarnings("ignore::UserWarning")
-    def test_plot_corner_with_capital_and_opening(self, slab, col_corner, f1):
+    def test_plot_corner_with_capital_and_opening(self, slab, col_35, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         op = Opening(shape="rectangular", x=-80 * cm, y=-60 * cm, b=40 * cm, h=40 * cm)
-        node = PunchingNode(slab=slab, column=col_corner, forces=f1, openings=[op], capital=cap)
+        node = PunchingNode(slab=slab, column=col_35, forces=f1, openings=[op], capital=cap, edges=CORNER)
         node.plot()
+
+    @pytest.mark.filterwarnings("ignore::UserWarning")
+    def test_plot_draws_each_free_edge_at_its_distance_from_the_face(self, slab, col_interior, f1):
+        """The 40 cm column has its faces at 20 cm: +x flush at 20, -y 15 cm out at -35."""
+        node = PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"+x": 0 * cm, "-y": 15 * cm})
+        with patch("mento.plots.punching.plt.show"), patch("mento.plots.punching.plt.close"):
+            node.plot()
+        ax = plt.gcf().axes[0]
+        edge_lines = [line for line in ax.get_lines() if line.get_color() == "#003399"]
+        assert len(edge_lines) == 2
+        plus_x, minus_y = edge_lines
+        assert list(plus_x.get_xdata()) == pytest.approx([20.0, 20.0])
+        assert list(minus_y.get_ydata()) == pytest.approx([-35.0, -35.0])
+        assert "free edges +x, -y" in ax.get_title()
+        plt.close("all")
 
     @pytest.mark.filterwarnings("ignore::UserWarning")
     def test_plot_circular_column(self, slab, f1):
-        col = Column(shape="circular", position="interior", b=50 * cm)
+        col = Column(shape="circular", b=50 * cm)
         node = PunchingNode(slab=slab, column=col, forces=f1)
         node.plot()
 
@@ -587,9 +644,9 @@ class TestPunchingData:
         assert "in" in slab._md_data
         assert "cm" not in slab._md_data
 
-    def test_node_data_shows_column_slab_and_forces(self, slab, col_edge):
+    def test_node_data_shows_column_slab_and_forces(self, slab, col_interior):
         f = PunchingForces(label="ELU", V_z=300 * kN, M_y=50 * kNm, M_x=30 * kNm)
-        node = PunchingNode(slab=slab, column=col_edge, forces=f)
+        node = PunchingNode(slab=slab, column=col_interior, forces=f, edges=EDGE)
         with patch("mento.reports.punching.display") as mock_display:
             assert node.data is None
         rendered = " ".join(str(call.args[0].data) for call in mock_display.call_args_list)
@@ -622,10 +679,10 @@ class TestPunchingData:
         assert "M_{x}" not in rendered
         assert "M_{y}" not in rendered
 
-    def test_node_data_with_capital_and_openings(self, slab, col_corner, f1):
+    def test_node_data_with_capital_and_openings(self, slab, col_35, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         op = Opening(shape="circular", x=60 * cm, y=60 * cm, diameter=30 * cm)
-        node = PunchingNode(slab=slab, column=col_corner, forces=f1, openings=[op], capital=cap)
+        node = PunchingNode(slab=slab, column=col_35, forces=f1, openings=[op], capital=cap, edges=CORNER)
         with patch("mento.reports.punching.display") as mock_display:
             node.data
         rendered = " ".join(str(call.args[0].data) for call in mock_display.call_args_list)
@@ -633,7 +690,7 @@ class TestPunchingData:
         assert "1 opening(s)" in rendered
 
     def test_node_data_circular_column(self, slab, f1):
-        col = Column(shape="circular", position="interior", b=50 * cm)
+        col = Column(shape="circular", b=50 * cm)
         node = PunchingNode(slab=slab, column=col, forces=f1)
         with patch("mento.reports.punching.display") as mock_display:
             node.data

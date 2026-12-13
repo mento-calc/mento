@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Literal, Optional, Tuple
+from types import MappingProxyType
+from typing import Literal, Mapping, Optional, Tuple
 
 from mento.units import Quantity
 
@@ -541,6 +542,35 @@ def _punching_forces(forces: object) -> list[PunchingForces]:
     return items
 
 
+#: The sides of the node a free edge can be declared on, in the node's axes.
+#: Each one is, for now, an infinite straight edge parallel to a slab axis.
+_EDGE_SIDES = ("+x", "-x", "+y", "-y")
+
+
+def _free_edges(edges: object) -> Mapping[str, Quantity]:
+    """The declared free edges, validated by side, in the order of ``_EDGE_SIDES``."""
+    if edges is None:
+        return MappingProxyType({})
+    if not isinstance(edges, Mapping):
+        raise TypeError(
+            "edges must be a mapping from a side ('+x', '-x', '+y', '-y') to the distance from the "
+            f"column face to the slab edge, e.g. edges={{'+x': 0 * cm}}; got {edges!r}."
+        )
+    for side, distance in edges.items():
+        if side not in _EDGE_SIDES:
+            raise ValueError(
+                f"edges has a side {side!r}: a free edge is declared on one of {_EDGE_SIDES}, parallel to "
+                "the slab axes. Skewed or finite edges are not supported yet."
+            )
+        _require_quantity(f"edges[{side!r}]", distance, "[length]", "a length")
+        if distance.magnitude < 0:
+            raise ValueError(
+                f"edges[{side!r}] is the distance from the column face to the slab edge and cannot be "
+                f"negative, got {distance!r}; 0 means the edge is flush with the face."
+            )
+    return MappingProxyType({side: edges[side] for side in _EDGE_SIDES if side in edges})
+
+
 class PunchingNode:
     """
     A slab-column connection: a PunchingSlab on a Column, with the actions of
@@ -558,6 +588,13 @@ class PunchingNode:
         :meth:`PunchingForces.about`.
     openings : list[Opening], optional
     capital : Capital, optional
+    edges : mapping of side to length, optional, keyword only
+        The free edges of the slab near the column. The key is the side of the
+        column the edge runs along, ``"+x"``, ``"-x"``, ``"+y"`` or ``"-y"``; the
+        value is the distance from the column face to the slab edge, 0 when the
+        edge is flush with the face: ``edges={"+x": 0 * cm, "-y": 15 * cm}``.
+        With no edges the slab runs on past the column on every side. Kept on
+        :attr:`edges` as given, in the order ``+x, -x, +y, -y``.
     """
 
     _last_id: int = 0
@@ -569,8 +606,11 @@ class PunchingNode:
         forces: PunchingForces | list[PunchingForces] | tuple[PunchingForces, ...],
         openings: Optional[list[Opening]] = None,
         capital: Optional[Capital] = None,
+        *,
+        edges: Optional[Mapping[str, Quantity]] = None,
     ) -> None:
         actions = _punching_forces(forces)
+        free_edges = _free_edges(edges)
         PunchingNode._last_id += 1
         self._id = PunchingNode._last_id
         self.slab = slab
@@ -578,6 +618,7 @@ class PunchingNode:
         self.forces = actions
         self.openings = openings if openings is not None else []
         self.capital = capital
+        self.edges = free_edges
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
         self._punching_checked = False
 
@@ -636,4 +677,5 @@ class PunchingNode:
         else:
             cap = ""
         op = f", openings={n_openings}" if n_openings else ""
-        return f"PunchingNode(id={self._id}, {self.column!r}, forces={n_forces}{op}{cap})"
+        free = f", edges={'/'.join(self.edges)}" if self.edges else ""
+        return f"PunchingNode(id={self._id}, {self.column!r}, forces={n_forces}{free}{op}{cap})"

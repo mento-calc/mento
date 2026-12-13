@@ -134,15 +134,11 @@ def node_data(self: "PunchingNode") -> None:
     else:
         dims = f"$D$={_length(column.b, imperial)}"
 
-    header = f"**Punching node {self.id}** — {column.position} {column.shape} column, {dims}."
+    header = f"**Punching node {self.id}** — {column.shape} column, {dims}."
 
-    edges = []
-    if column.edge_distance_x is not None:
-        edges.append(f"$x$={_length(column.edge_distance_x, imperial)}")
-    if column.edge_distance_y is not None:
-        edges.append(f"$y$={_length(column.edge_distance_y, imperial)}")
-    if edges:
-        header += " Distance to free edge: " + ", ".join(edges) + "."
+    if self.edges:
+        edges = [f"{side} {_length(distance, imperial)}" for side, distance in self.edges.items()]
+        header += " Distance from the column face to each free edge: " + ", ".join(edges) + "."
 
     if self.capital is not None:
         cap = self.capital
