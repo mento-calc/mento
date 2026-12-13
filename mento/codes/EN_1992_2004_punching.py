@@ -21,8 +21,7 @@ from mento.codes.ACI_318_19_punching import punching_load, supported_geometry
 from mento.punching_results import PunchingCheck
 
 if TYPE_CHECKING:
-    from mento.forces import Forces
-    from mento.punching import PunchingNode
+    from mento.punching import PunchingForces, PunchingNode
 
 
 def declared_reinforcement(node: "PunchingNode") -> "PunchingNode":
@@ -40,7 +39,7 @@ def declared_reinforcement(node: "PunchingNode") -> "PunchingNode":
     return node
 
 
-def check_punching_EN_1992_2004(node: "PunchingNode", force: "Forces") -> PunchingCheck:
+def check_punching_EN_1992_2004(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
     """Punching at the connection, for one load combination.
 
     EN 1992-1-1 §6.4: the basic control perimeter at 2d, ``v_Rd,c`` from

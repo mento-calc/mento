@@ -100,19 +100,22 @@ def slab_data(self: "PunchingSlab") -> None:
 
 
 def _forces_label(self: "PunchingNode") -> str:
-    """One line per load combination: the punching load and both moments.
+    """One line per load combination: the vertical force and both moments.
 
-    ``V_z`` is the design punching load — ``V_u`` under ACI 318-19, ``V_Ed``
-    under EN 1992-1-1 — and ``M_x`` / ``M_y`` are the unbalanced moments
-    transferred to the slab about its two in-plane axes.
+    The node's actions are what the columns apply to the slab at the joint:
+    ``V_z`` signed and positive up, ``M_x`` / ``M_y`` by the right-hand rule
+    about the slab's axes (:class:`~mento.punching.PunchingForces`). They keep the
+    units they were given, so the view converts them to the slab's system.
     """
+    imperial = self.slab.unit_system == "imperial"
+    force_unit, moment_unit = ("kip", "kip*ft") if imperial else ("kN", "kN*m")
     rows = []
     for force in self.forces:
-        parts = [f"$V$={force.V_z:~P.1f}"]
+        parts = [f"$V$={force.V_z.to(force_unit):~P.1f}"]
         if force.M_x.magnitude != 0:
-            parts.append(f"$M_{{x}}$={force.M_x:~P.1f}")
+            parts.append(f"$M_{{x}}$={force.M_x.to(moment_unit):~P.1f}")
         if force.M_y.magnitude != 0:
-            parts.append(f"$M_{{y}}$={force.M_y:~P.1f}")
+            parts.append(f"$M_{{y}}$={force.M_y.to(moment_unit):~P.1f}")
         rows.append(f"- {force.label or 'unlabelled'}: " + ", ".join(parts))
     return "\n".join(rows) if rows else "- no forces"
 

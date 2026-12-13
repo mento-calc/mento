@@ -50,11 +50,10 @@ from typing import TYPE_CHECKING
 from mento.punching_results import PunchingCheck
 
 if TYPE_CHECKING:
-    from mento.forces import Forces
-    from mento.punching import PunchingNode
+    from mento.punching import PunchingForces, PunchingNode
 
 
-def punching_load(force: "Forces") -> "Forces":
+def punching_load(force: "PunchingForces") -> "PunchingForces":
     """The design punching load, refused if the combination carries none.
 
     ``V_z`` is ``V_u`` in ACI 318-19 / CIRSOC 201-25 §22.6.1.4 — two-way shear
@@ -68,7 +67,7 @@ def punching_load(force: "Forces") -> "Forces":
     """
     if force.V_z.magnitude == 0:
         raise ValueError(
-            f"Forces '{force.label}' carries no vertical load, so there is nothing to punch the slab. "
+            f"Combination '{force.label}' carries no vertical load, so there is nothing to punch the slab. "
             "The punching load is V_z — Vu under ACI 318-19, VEd under EN 1992-1-1 — "
             "see docs/source/user_guide/local_axes.rst."
         )
@@ -105,7 +104,7 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
     return node
 
 
-def check_punching_ACI_318_19(node: "PunchingNode", force: "Forces") -> PunchingCheck:
+def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
     """Two-way shear at the connection, for one load combination.
 
     ACI 318-19 / CIRSOC 201-25 §22.6 for the resistance — §22.6.4 for the

@@ -2,20 +2,18 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, Optional, Tuple
+from typing import Literal, Optional, Tuple
 
 from mento.units import Quantity
 
 from mento.codes.registry import design_code
 from mento.column import Column
+from mento.forces import Forces
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
 from mento.units import mm, cm, inch, kNm
-
-if TYPE_CHECKING:
-    from mento.forces import Forces
 
 
 #: Bar assumed in each direction when the user declares no reinforcement.
@@ -509,15 +507,55 @@ class PunchingForces:
         return moved
 
 
+def _punching_forces(forces: object) -> list[PunchingForces]:
+    """The node's load combinations as a list, each one a :class:`PunchingForces` at the joint.
+
+    A member's :class:`~mento.forces.Forces` is refused rather than converted:
+    its signs mean something else, and guessing them at a node is exactly the
+    silent error the separate class exists to prevent. So are actions whose
+    moments are no longer about the column centroid: the node moves them to
+    each critical section itself, and would move them a second time.
+    """
+    given = list(forces) if isinstance(forces, (list, tuple)) else [forces]
+    items: list[PunchingForces] = []
+    for item in given:
+        if isinstance(item, Forces):
+            raise TypeError(
+                f"PunchingNode takes {PunchingForces.__name__}, not Forces. Forces describes a member section: "
+                "its M_y is a beam's sagging moment, its V_z a shear magnitude, and its N_x, the axial "
+                "force, has no meaning at a slab node. At a node the actions are the ones the columns apply "
+                "to the slab, signed: V_z positive up, M_x and M_y by the right-hand rule about the slab "
+                f"axes at the joint. Declare them with {PunchingForces.__name__}(label=..., V_z=..., M_x=..., M_y=...)."
+            )
+        if not isinstance(item, PunchingForces):
+            raise TypeError(f"forces takes {PunchingForces.__name__}, one or a list, got {item!r}.")
+        x, y = item.moments_about
+        if x.magnitude != 0 or y.magnitude != 0:
+            raise ValueError(
+                f"Combination '{item.label}' has its moments taken about ({x:~P.6g}, {y:~P.6g}) from the "
+                "column centroid, not at the joint. PunchingNode takes the actions at the joint and moves "
+                "them to each critical section itself, so actions already moved with about() would be "
+                "moved twice. Pass the actions as entered."
+            )
+        items.append(item)
+    return items
+
+
 class PunchingNode:
     """
-    Associates a PunchingSlab with a Column and one or more Forces objects.
+    A slab-column connection: a PunchingSlab on a Column, with the actions of
+    one or more load combinations.
 
     Parameters
     ----------
     slab : PunchingSlab
     column : Column
-    forces : Forces or list[Forces]
+    forces : PunchingForces or list[PunchingForces]
+        The actions the columns apply to the slab at the joint, one per load
+        combination; :class:`PunchingForces` states the signs. A member's
+        :class:`~mento.forces.Forces` is refused with a TypeError that says why,
+        and so are actions already moved off the joint with
+        :meth:`PunchingForces.about`.
     openings : list[Opening], optional
     capital : Capital, optional
     """
@@ -528,15 +566,16 @@ class PunchingNode:
         self,
         slab: PunchingSlab,
         column: Column,
-        forces: Forces | list[Forces],
+        forces: PunchingForces | list[PunchingForces] | tuple[PunchingForces, ...],
         openings: Optional[list[Opening]] = None,
         capital: Optional[Capital] = None,
     ) -> None:
+        actions = _punching_forces(forces)
         PunchingNode._last_id += 1
         self._id = PunchingNode._last_id
         self.slab = slab
         self.column = column
-        self.forces = forces if isinstance(forces, list) else [forces]
+        self.forces = actions
         self.openings = openings if openings is not None else []
         self.capital = capital
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
@@ -557,7 +596,7 @@ class PunchingNode:
         stress against a single resistance on one perimeter, not a mixture.
         """
         if not self.forces:
-            raise ValueError("check() requires at least one Forces object.")
+            raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
         code = design_code(self.slab.concrete)
         checker = code.requires("check_punching")
         self._punching_checks = tuple(checker(self, force) for force in self.forces)

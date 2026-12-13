@@ -10,7 +10,7 @@ from mento.codes.aci_318_19.equations import punching as aci_punching_eq
 from mento.codes.en_1992_2004.equations import punching as en_punching_eq
 from mento.codes.registry import design_code
 from mento.column import Column
-from mento.punching import Capital, Opening, PunchingNode, PunchingSlab
+from mento.punching import Capital, Opening, PunchingForces, PunchingNode, PunchingSlab
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.forces import Forces
 from mento.material import Concrete_ACI_318_19, Concrete_CIRSOC_201_25, Concrete_EN_1992_2004
@@ -73,8 +73,8 @@ def col_corner() -> Column:
 
 
 @pytest.fixture
-def f1() -> Forces:
-    return Forces(label="ELU 1", V_z=500 * kN)
+def f1() -> PunchingForces:
+    return PunchingForces(label="ELU 1", V_z=500 * kN)
 
 
 # ---------------------------------------------------------------------------
@@ -419,10 +419,47 @@ class TestPunchingNode:
         assert node.forces[0] is f1
 
     def test_list_of_forces(self, slab, col_interior):
-        fa = Forces(label="1.4D", V_z=400 * kN)
-        fb = Forces(label="1.2D+1.6L", V_z=500 * kN)
+        fa = PunchingForces(label="1.4D", V_z=400 * kN)
+        fb = PunchingForces(label="1.2D+1.6L", V_z=500 * kN)
         node = PunchingNode(slab=slab, column=col_interior, forces=[fa, fb])
         assert len(node.forces) == 2
+
+    def test_a_tuple_of_forces_becomes_a_list(self, slab, col_interior, f1):
+        node = PunchingNode(slab=slab, column=col_interior, forces=(f1, f1))
+        assert node.forces == [f1, f1]
+
+    def test_member_forces_are_refused_with_the_reason(self, slab, col_interior):
+        """A member's Forces signs M_y as sagging and V_z as a magnitude, and carries N_x."""
+        member = Forces(label="ELU", V_z=300 * kN, M_y=50 * kNm)
+        with pytest.raises(TypeError, match="takes PunchingForces, not Forces") as refused:
+            PunchingNode(slab=slab, column=col_interior, forces=member)
+        message = str(refused.value)
+        assert "sagging" in message and "N_x" in message and "right-hand rule" in message
+
+    def test_member_forces_inside_a_list_are_refused(self, slab, col_interior, f1):
+        with pytest.raises(TypeError, match="not Forces"):
+            PunchingNode(slab=slab, column=col_interior, forces=[f1, Forces(label="ELU", V_z=300 * kN)])
+
+    def test_anything_else_is_refused(self, slab, col_interior):
+        with pytest.raises(TypeError, match="forces takes PunchingForces"):
+            PunchingNode(slab=slab, column=col_interior, forces={"V_z": 300 * kN})
+
+    def test_a_refused_node_takes_no_id(self, slab, col_interior, f1):
+        with pytest.raises(TypeError):
+            PunchingNode(slab=slab, column=col_interior, forces=Forces(label="ELU", V_z=300 * kN))
+        assert PunchingNode(slab=slab, column=col_interior, forces=f1).id == 1
+
+    def test_actions_moved_off_the_joint_are_refused(self, slab, col_interior, f1):
+        """Moments already moved with about() would be moved a second time."""
+        moved = f1.about(0 * cm, 13 * cm)
+        with pytest.raises(ValueError, match="moved twice") as refused:
+            PunchingNode(slab=slab, column=col_interior, forces=[f1, moved])
+        assert "'ELU 1'" in str(refused.value)
+        assert "13 cm" in str(refused.value)
+
+    def test_actions_moved_back_to_the_joint_are_accepted(self, slab, col_interior, f1):
+        back = f1.about(0 * cm, 13 * cm).about(0 * cm, -13 * cm)
+        assert PunchingNode(slab=slab, column=col_interior, forces=back).forces == [back]
 
     def test_default_no_openings(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
@@ -481,9 +518,9 @@ class TestPunchingNode:
         assert "capital=" in r
 
     def test_biaxial_forces(self, slab, col_interior):
-        f = Forces(label="ELU", V_z=300 * kN, M_y=50 * kNm, M_x=30 * kNm)
+        f = PunchingForces(label="ELU", V_z=300 * kN, M_y=50 * kNm, M_x=30 * kNm)
         node = PunchingNode(slab=slab, column=col_interior, forces=f)
-        assert node.forces[0]._M_x.to("kN*m").magnitude == pytest.approx(30)
+        assert node.forces[0].M_x.to("kN*m").magnitude == pytest.approx(30)
 
     # --- Plot (smoke tests — just verify no exception is raised) ---
 
@@ -551,7 +588,7 @@ class TestPunchingData:
         assert "cm" not in slab._md_data
 
     def test_node_data_shows_column_slab_and_forces(self, slab, col_edge):
-        f = Forces(label="ELU", V_z=300 * kN, M_y=50 * kNm, M_x=30 * kNm)
+        f = PunchingForces(label="ELU", V_z=300 * kN, M_y=50 * kNm, M_x=30 * kNm)
         node = PunchingNode(slab=slab, column=col_edge, forces=f)
         with patch("mento.reports.punching.display") as mock_display:
             assert node.data is None
@@ -564,6 +601,18 @@ class TestPunchingData:
         assert "$V$=300.0 kN" in rendered
         assert "$N$" not in rendered
         assert slab._md_data in rendered
+
+    def test_node_data_shows_the_actions_in_the_slab_units(self, steel, col_interior):
+        """PunchingForces keeps the units it was given; the view converts, as Forces used to."""
+        conc_imp = Concrete_ACI_318_19(name="C4", f_c=4000 * psi)
+        slab_imp = PunchingSlab(concrete=conc_imp, steel_bar=steel, h=10 * inch, c_c=1 * inch)
+        f = PunchingForces(label="1.2D+1.6L", V_z=160.27 * kN, M_x=94.0 * kNm)
+        node = PunchingNode(slab=slab_imp, column=col_interior, forces=f)
+        with patch("mento.reports.punching.display") as mock_display:
+            node.data
+        rendered = " ".join(str(call.args[0].data) for call in mock_display.call_args_list)
+        assert "$V$=36.0 kip" in rendered
+        assert "$M_{x}$=69.3 ft" in rendered  # the product dot differs between pint releases
 
     def test_node_data_omits_absent_moments(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
@@ -654,7 +703,7 @@ class TestPunchingCheckWiring:
     def test_check_needs_a_force(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
         node.forces = []
-        with pytest.raises(ValueError, match="at least one Forces"):
+        with pytest.raises(ValueError, match="at least one PunchingForces"):
             node.check()
 
     def test_results_are_not_readable_before_check(self, slab, col_interior, f1):
@@ -676,7 +725,9 @@ class TestPunchingCheckWiring:
             node.check()
 
     def test_a_force_without_vertical_load_is_refused_by_name(self, slab, col_interior):
-        node = PunchingNode(slab=slab, column=col_interior, forces=Forces(label="ELU", M_y=50 * kNm))
+        node = PunchingNode(
+            slab=slab, column=col_interior, forces=PunchingForces(label="ELU", V_z=0 * kN, M_y=50 * kNm)
+        )
         with pytest.raises(ValueError, match="V_z"):
             node.check()
 
@@ -719,8 +770,8 @@ class TestPunchingCheckWiring:
 
         monkeypatch.setattr("mento.punching.design_code", lambda concrete: _StubCode())
 
-        fa = Forces(label="a", V_z=400 * kN)
-        fb = Forces(label="b", V_z=900 * kN)
+        fa = PunchingForces(label="a", V_z=400 * kN)
+        fb = PunchingForces(label="b", V_z=900 * kN)
         node = PunchingNode(slab=slab, column=col_interior, forces=[fa, fb])
 
         envelope = node.check()
