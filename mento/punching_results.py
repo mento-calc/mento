@@ -34,7 +34,7 @@ change meaning.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Sequence
 
 from mento.units import Quantity
@@ -42,6 +42,32 @@ from mento.units import Quantity
 
 class PunchingCheckNotRunError(RuntimeError):
     """Raised when a punching result is read before ``check()`` has been run."""
+
+
+@dataclass(frozen=True)
+class PunchingSection:
+    """Governing section. Positions from O, moments at G in slab axes.
+
+    Stresses are signed. Angle in radians counterclockwise from slab x to
+    calculation x. Fractions and J refer to calculation axes.
+    """
+
+    method: str
+    edges: tuple[str, ...]
+    centroid: tuple[Quantity, Quantity]
+    vertex: tuple[Quantity, Quantity]
+    signed_stress: Quantity
+    V_net: Quantity
+    M_x_G: Quantity
+    M_y_G: Quantity
+    angle: float
+    gamma_v: tuple[float, float]
+    J: tuple[Quantity, Quantity]
+    alpha_s: float
+    beta: float
+    direct: Quantity
+    candidate_lengths: tuple[Quantity, ...]
+    vertex_stresses: tuple[tuple[Quantity, Quantity, Quantity], ...]
 
 
 @dataclass(frozen=True)
@@ -59,6 +85,22 @@ class PunchingCheck:
     v_u: Quantity
     v_c: Quantity
     DCR: float
+    combination: str = ""
+    section: PunchingSection | None = None
+
+
+@dataclass(frozen=True)
+class PunchingComparison:
+    """Independent envelopes and all combinations where the limit changes sides."""
+
+    slab_axes: PunchingCheck
+    principal_axes: PunchingCheck
+    crossings: tuple[str, ...]
+
+    @property
+    def different_outcome(self) -> bool:
+        """Compare full precision, even when both displayed ratios round to one."""
+        return (self.slab_axes.DCR > 1.0) != (self.principal_axes.DCR > 1.0)
 
 
 def _governing(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:
@@ -87,11 +129,4 @@ def envelope_punching(checks: Sequence[PunchingCheck]) -> PunchingCheck:
     governing = _governing(checks)
     if governing is None:
         raise ValueError("envelope_punching needs at least one checked combination.")
-    return PunchingCheck(
-        label="envelope",
-        b_0=governing.b_0,
-        d=governing.d,
-        v_u=governing.v_u,
-        v_c=governing.v_c,
-        DCR=governing.DCR,
-    )
+    return replace(governing, label="envelope", combination=governing.combination or governing.label)

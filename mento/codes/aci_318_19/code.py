@@ -54,7 +54,7 @@ from mento.codes.ACI_318_19_beam import (
     _stirrup_compression_support_ACI_318_19,
 )
 from mento.codes.ACI_318_19_column import check_column_shear_ACI_318_19
-from mento.codes.ACI_318_19_punching import check_punching_ACI_318_19
+from mento.codes.ACI_318_19_punching import check_punching_ACI_318_19, check_punching_CIRSOC_201_25
 from mento.codes.ACI_318_19_wall import _check_shear_ACI_318_19_wall, _design_shear_ACI_318_19_wall
 from mento.codes.check_state import (
     apply_flexure_state,
@@ -502,7 +502,6 @@ _COMMON = dict(
     },
     wall_summary_columns={"rho_h": "ρt", "rho_v": "ρl", "shear_demand": "Vu,max", "shear_capacity": "ØVn"},
     # Two-way shear. `design_punching` is Phase 4; requires() names the code.
-    check_punching=check_punching_ACI_318_19,
     # One-way shear of a column: §10.6.2.1, §10.6.2.2 and Table 10.7.6.5.2, the
     # same clauses in both; the spacing caps come from ``stirrup_spacing_caps``.
     check_column_shear=check_column_shear_ACI_318_19,
@@ -543,6 +542,7 @@ _COMMON = dict(
 ACI_318_19 = register(
     DesignCode(
         title="ACI 318-19",
+        check_punching=check_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
         year=2019,
@@ -562,6 +562,7 @@ ACI_318_19 = register(
 CIRSOC_201_25 = register(
     DesignCode(
         title="CIRSOC 201-25",
+        check_punching=check_punching_CIRSOC_201_25,
         skin_reinforcement_threshold=_skin_threshold_cirsoc,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
         year=2025,

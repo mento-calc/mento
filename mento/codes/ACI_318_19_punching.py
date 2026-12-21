@@ -6,10 +6,10 @@ once, calls the float equations in
 :class:`~mento.punching_results.PunchingCheck`. It writes nothing back onto the
 node and builds no tables.
 
-**Phase 2 is not finished.** The preconditions below are real and enforced; the
-calculation between them is what the Calcpad validation still has to produce.
+Experimental ACI 318-19 check for rectangular supports in nonprestressed
+slabs without shear reinforcement. The CIRSOC entry stays disabled.
 
-CIRSOC 201-25 shares this checker, and every clause cited in this module carries
+CIRSOC 201-25 shares the geometry, and every clause cited in this module carries
 the same number in both codes. Two things do not match, though.
 
 First, the cap on fyt: §22.6.3.2 sends it to ACI 318-19 §20.2.2.4 and to
@@ -45,11 +45,16 @@ condition of §8.5.1.1(d).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, cast
 
-from mento.punching_results import PunchingCheck
+from mento.punching_results import PunchingCheck, PunchingSection
+from mento.codes.aci_318_19.equations import punching as eq
+from mento.units import mm, inch, N, lbf, MPa, psi
 
 if TYPE_CHECKING:
+    from mento.punching_perimeter import PerimeterFloats
+    from mento.material import Concrete_ACI_318_19
     from mento.punching import PunchingForces, PunchingNode
 
 
@@ -104,26 +109,123 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
     return node
 
 
+def check_punching_CIRSOC_201_25(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
+    """Do not silently apply ACI coefficients to the CIRSOC table."""
+    supported_geometry(node)
+    punching_load(force)
+    raise NotImplementedError("CIRSOC 201-25 punching needs its Table 22.6.5.2 coefficients.")
+
+
 def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
-    """Two-way shear at the connection, for one load combination.
-
-    ACI 318-19 / CIRSOC 201-25 §22.6 for the resistance — §22.6.4 for the
-    critical perimeter, §22.6.5.2 with Table 22.6.5.2 for v_c without shear
-    reinforcement, §22.6.6 with Table 22.6.6.1 for v_c with it, §22.6.1.2 and
-    §22.6.1.3 for ``v_n``, and §22.6.3.1 for the 8.3 MPa (100 psi) ceiling on
-    ``sqrt(f'c)`` — and §8.4.4.2 for the share of the unbalanced moment that
-    reaches the critical section as shear (§8.4.4.2.2 for gamma_v, §8.4.4.2.3
-    for the linear variation). What has to hold is §8.5.1.1(d) in both:
-    ``phi*v_n >= v_u`` at the critical sections of §8.4.4.1.
-
-    Table 22.6.5.2 is the one place where the two codes print different
-    coefficients; see the module docstring. Everything else cited here is
-    word-for-word the same clause in both, which is why one checker serves them.
+    """Unreinforced two-way shear only. Check the minimum fitting straight
+    perimeter at d/2 (§22.6.4.1). For equal minima retain the highest DCR.
     """
     supported_geometry(node)
     punching_load(force)
-    raise NotImplementedError(
-        "The ACI 318-19 punching check is not implemented yet: Phase 2 of "
-        "docs/architecture/punching-roadmap.md. The elementary equations are available. "
-        "The governing section and the complete resistance check are not implemented."
+    if len({side[-1] for side in node.edges}) != len(node.edges):
+        raise NotImplementedError("Opposite free edges are outside this punching check.")
+    if force.V_z.magnitude < 0:
+        raise NotImplementedError("Reversed punching is not supported.")
+    unit = "inch" if node.slab.unit_system == "imperial" else "mm"
+    h = float(node.slab.h.to(unit).magnitude)
+    for depth in (node.slab.d_x, node.slab.d_y):
+        if not (math.isfinite(h) and 0 < float(depth.to(unit).magnitude) < h):
+            raise ValueError("Effective depth in each direction must lie between zero and slab thickness.")
+    options = node.fitting_perimeters(node.slab.d_avg / 2)
+    perimeters = [section.floats(unit) for section in options]
+    if not perimeters:
+        raise ValueError("No fitting perimeter at d/2.")
+    lengths = tuple(p.length for p in perimeters)
+    shortest = min(lengths)
+    results = [
+        _section_check(node, force, p, lengths) for p in perimeters if math.isclose(p.length, shortest, rel_tol=1e-12)
+    ]
+    return max(results, key=lambda r: (r.DCR, -r.v_c.magnitude))
+
+
+def _section_check(
+    node: "PunchingNode", force: "PunchingForces", p: "PerimeterFloats", lengths: tuple[float, ...]
+) -> PunchingCheck:
+    imperial = p.unit == "inch"
+    L, F, S = (inch, lbf, psi) if imperial else (mm, N, MPa)
+    concrete = cast("Concrete_ACI_318_19", node.slab.concrete)
+    fc = float(concrete.f_c.to(S).magnitude)
+    d = float(node.slab.d_avg.to(L).magnitude)
+    if not (math.isfinite(fc) and fc > 0 and p.pieces == 1 and p.length > 0):
+        raise ValueError("Check needs positive concrete strength and one continuous perimeter.")
+    beta = eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
+    alpha = eq.location_factor(4 - len(p.edges_reached))
+    capacity = concrete.phi_v * eq.concrete_shear_stress(
+        eq.max_concrete_strength_for_two_way_shear(fc, is_imperial=imperial),
+        beta,
+        alpha,
+        d,
+        p.length,
+        eq.size_effect_factor(d, is_imperial=imperial),
+        concrete.lambda_factor,
+        is_imperial=imperial,
+    )
+    V, mx, my = eq.net_section_actions(
+        float(force.V_z.to(F).magnitude),
+        float(force.M_x.to(F * L).magnitude),
+        float(force.M_y.to(F * L).magnitude),
+        float(force.q_u.to(S).magnitude),
+        p.enclosed_area,
+        (p.x_G, p.y_G),
+        p.enclosed_centroid,
+    )
+    if not (V > 0 and capacity > 0 and all(math.isfinite(t) for t in (V, mx, my, capacity))):
+        raise ValueError("Need finite section actions, positive net shear and positive strength.")
+    direct = eq.direct_shear_stress(V, p.length, d)
+    is_corner = len(p.edges_reached) == 2
+    if is_corner and node.corner_method is None:
+        raise ValueError("Choose corner_method explicitly: slab_axes_v11 or principal_axes_421_20.")
+    method = node.corner_method if is_corner else "slab_axes_v11"
+    assert method is not None
+    if method == "principal_axes_421_20":
+        angle, jx, jy, gx, gy = eq.corner_axes_421(*eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy), p.vertices)
+    else:
+        angle = 0.0
+        jx, jy, _ = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
+        gx = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_y, p.width_x))
+        gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
+    c, s = math.cos(angle), math.sin(angle)
+    first, second = mx * c + my * s, -mx * s + my * c
+    stresses = []
+    for x, y in p.vertices:
+        dx, dy = x - p.x_G, y - p.y_G
+        stresses.append(
+            eq.shear_stress_uncoupled(direct, gx, first, gy, second, jx, jy, c * dx + s * dy, -s * dx + c * dy)
+        )
+    if not all(math.isfinite(v) for v in stresses):
+        raise ValueError("Non-finite shear stress.")
+    peak = eq.governing_shear_stress(stresses)
+    x, y = p.vertices[stresses.index(peak)]
+    section = PunchingSection(
+        method=method,
+        edges=p.edges_reached,
+        centroid=(p.x_G * L, p.y_G * L),
+        vertex=(x * L, y * L),
+        signed_stress=peak * S,
+        V_net=V * F,
+        M_x_G=mx * F * L,
+        M_y_G=my * F * L,
+        angle=angle,
+        gamma_v=(gx, gy),
+        J=(jx * L**4, jy * L**4),
+        alpha_s=alpha,
+        beta=beta,
+        direct=direct * S,
+        candidate_lengths=tuple(length * L for length in lengths),
+        vertex_stresses=tuple((a * L, b * L, value * S) for (a, b), value in zip(p.vertices, stresses)),
+    )
+    return PunchingCheck(
+        label=force.label,
+        combination=force.label,
+        b_0=p.length * L,
+        d=d * L,
+        v_u=abs(peak) * S,
+        v_c=capacity * S,
+        DCR=abs(peak) / capacity,
+        section=section,
     )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from copy import copy
 from collections.abc import Collection
 from itertools import combinations
 from dataclasses import dataclass, field, replace
@@ -15,9 +16,9 @@ from mento.forces import Forces
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_perimeter import CriticalPerimeter, build_critical_perimeter
-from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
+from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, PunchingComparison, envelope_punching
 from mento.reports import punching as punching_reports
-from mento.units import mm, cm, inch, kNm
+from mento.units import mm, cm, inch, kNm, MPa
 
 
 #: Bar assumed in each direction when the user declares no reinforcement.
@@ -461,6 +462,10 @@ class PunchingForces:
         The moment the columns apply to the slab about the y axis through O, by
         the right-hand rule. Positive: harder on the -x side, since a rotation
         about +y turns +x down. Negative: harder on the +x side.
+    q_u : Quantity, default 0
+        Factored uniform downward pressure acting over the full area inside
+        the perimeter. Give the gross actions at O when using this option.
+        Leave zero for net actions already reduced to O.
 
     Notes
     -----
@@ -483,6 +488,9 @@ class PunchingForces:
     V_z: Quantity
     M_x: Quantity = 0 * kNm
     M_y: Quantity = 0 * kNm
+    # Factored pressure acting downward over the full enclosed slab area.
+    # V_z and moments at O must be gross if this is supplied.
+    q_u: Quantity = 0 * MPa
     # An init field lets dataclasses.replace preserve the reference on relabel.
     _point: Tuple[Quantity, Quantity] = field(default_factory=lambda: (0 * mm, 0 * mm), repr=False)
 
@@ -495,6 +503,9 @@ class PunchingForces:
         if not isinstance(self.label, str):
             raise TypeError(f"label must be a string naming the load combination, got {self.label!r}.")
         _require_quantity("V_z", self.V_z, "[force]", "a force")
+        _require_quantity("q_u", self.q_u, "[pressure]", "a uniform pressure")
+        if self.q_u.magnitude < 0:
+            raise ValueError("q_u must be nonnegative (downward).")
         _require_quantity("M_x", self.M_x, "[force] * [length]", "a moment (force × length)")
         _require_quantity("M_y", self.M_y, "[force] * [length]", "a moment (force × length)")
 
@@ -608,6 +619,9 @@ class PunchingNode:
         :meth:`PunchingForces.about`.
     openings : list[Opening], optional
     capital : Capital, optional
+    corner_method : str, optional
+        For a governing L choose "slab_axes_v11" or "principal_axes_421_20".
+        The choice applies to all combinations. Closed and U sections use slab axes.
     edges : mapping of side to length, optional, keyword only
         The free edges of the slab near the column. The key is the side of the
         column the edge runs along, ``"+x"``, ``"-x"``, ``"+y"`` or ``"-y"``; the
@@ -628,9 +642,13 @@ class PunchingNode:
         capital: Optional[Capital] = None,
         *,
         edges: Optional[Mapping[str, Quantity]] = None,
+        corner_method: Literal["slab_axes_v11", "principal_axes_421_20"] | None = None,
     ) -> None:
         actions = _punching_forces(forces)
         free_edges = _free_edges(edges)
+        if corner_method not in (None, "slab_axes_v11", "principal_axes_421_20"):
+            raise ValueError("Unknown corner_method. Choose slab_axes_v11 or principal_axes_421_20.")
+        self._corner_method = corner_method
         PunchingNode._last_id += 1
         self._id = PunchingNode._last_id
         self.slab = slab
@@ -645,6 +663,11 @@ class PunchingNode:
     @property
     def id(self) -> int:
         return self._id
+
+    @property
+    def corner_method(self) -> str | None:
+        """Requested model for L sections, fixed for the node."""
+        return self._corner_method
 
     def critical_perimeter(
         self,
@@ -776,20 +799,48 @@ class PunchingNode:
         returns their envelope, which for punching *is* one of them — a single
         stress against a single resistance on one perimeter, not a mixture.
         """
+        # Do not expose a stale envelope or partial results after a failed recheck.
+        self._punching_checked = False
+        self._punching_checks = ()
         if not self.forces:
             raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
         code = design_code(self.slab.concrete)
         checker = code.requires("check_punching")
-        self._punching_checks = tuple(checker(self, force) for force in self.forces)
+        self._punching_checks = tuple(checker(self, force) for force in _punching_forces(self.forces))
         self._punching_checked = True
         return envelope_punching(self._punching_checks)
 
     @property
     def punching_checks(self) -> Tuple[PunchingCheck, ...]:
-        """One result per load combination, in the order they were given."""
+        """Snapshot of the last successful run. Call check again after input changes."""
         if not self._punching_checked:
             raise PunchingCheckNotRunError("No punching results yet: call check() first.")
         return self._punching_checks
+
+    def compare_corner_methods(self) -> PunchingComparison:
+        """Evaluate two independent envelopes without modifying the selected method or results."""
+        first, second = copy(self), copy(self)
+        first._corner_method = "slab_axes_v11"
+        second._corner_method = "principal_axes_421_20"
+        a, b = first.check(), second.check()
+        if not any(
+            result.section is not None and len(result.section.edges) == 2
+            for result in (*first.punching_checks, *second.punching_checks)
+        ):
+            raise ValueError("No governing L section for a corner comparison.")
+        crossings = tuple(
+            x.label
+            for x, y in zip(first.punching_checks, second.punching_checks, strict=True)
+            if (x.DCR > 1) != (y.DCR > 1)
+        )
+        return PunchingComparison(a, b, crossings)
+
+    def show_results(self, *, compare: bool = False) -> None:
+        """Recompute and show the selected check or both corner envelopes in a notebook."""
+        if compare:
+            punching_reports.show_comparison(self.compare_corner_methods())
+        else:
+            punching_reports.show_check(self.check())
 
     def design(self) -> None:
         """Size the punching shear reinforcement. (Phase 4.)"""

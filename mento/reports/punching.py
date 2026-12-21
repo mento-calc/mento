@@ -5,8 +5,7 @@ The punching counterpart to :mod:`mento.reports.views` and
 read back. ``PunchingSlab.data`` and ``PunchingNode.data`` delegate here so the
 elements never import IPython (ADR-0004).
 
-Only the *inputs* are rendered for now — the check that would fill a results
-view lands in Phase 2.
+The check view displays the governing combination and the signed peak.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from mento.units import Quantity
 
 if TYPE_CHECKING:
     from mento.punching import PunchingNode, PunchingSlab
+    from mento.punching_results import PunchingCheck, PunchingComparison
 
 
 def _show(markdown: str) -> None:
@@ -116,6 +116,9 @@ def _forces_label(self: "PunchingNode") -> str:
             parts.append(f"$M_{{x}}$={force.M_x.to(moment_unit):~P.1f}")
         if force.M_y.magnitude != 0:
             parts.append(f"$M_{{y}}$={force.M_y.to(moment_unit):~P.1f}")
+        if force.q_u.magnitude != 0:
+            pressure = "lbf/ft**2" if imperial else "kN/m**2"
+            parts.append(f"$q_u$={force.q_u.to(pressure):~P.3f}")
         rows.append(f"- {force.label or 'unlabelled'}: " + ", ".join(parts))
     return "\n".join(rows) if rows else "- no forces"
 
@@ -153,3 +156,30 @@ def node_data(self: "PunchingNode") -> None:
     slab_data(self.slab)
     _show("Forces:\n\n" + _forces_label(self))
     return None
+
+
+def show_check(result: "PunchingCheck") -> None:
+    """Display the signed peak separately from the absolute demand."""
+    p = result.section
+    if p is None:
+        raise ValueError("The check has no section details.")
+    x, y = p.vertex
+    location = ", ".join(p.edges) or "closed"
+    status = "above limit" if result.DCR > 1 else "within shear limit"
+    _show(
+        f"**{result.combination or 'unlabelled'}** · `{p.method}` · {location}\n\n"
+        f"Perimeter {result.b_0:~P.2f}, effective depth {result.d:~P.2f}, "
+        f"net shear {p.V_net:~P.2f}. Signed peak {p.signed_stress:~P.4f} at ({x:~P.2f}, {y:~P.2f}).\n\n"
+        f"**DCR {result.DCR:.5f}** ({status}). Design shear strength {result.v_c:~P.4f}. "
+        "Check without shear reinforcement. Flexure and detailing require separate verification."
+    )
+
+
+def show_comparison(pair: "PunchingComparison") -> None:
+    """Show both critical combinations, even when their labels differ."""
+    show_check(pair.slab_axes)
+    show_check(pair.principal_axes)
+    if pair.different_outcome:
+        _show("**Review required. Only one envelope exceeds the shear limit.**")
+    if pair.crossings:
+        _show("Combinations with differing outcomes: " + ", ".join(k or "unlabelled" for k in pair.crossings))

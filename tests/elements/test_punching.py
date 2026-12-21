@@ -541,10 +541,11 @@ class TestPunchingNode:
             PunchingNode(slab=slab, column=col_interior, forces=f1, edges={"+y": -5 * cm})
         assert PunchingNode(slab=slab, column=col_interior, forces=f1).id == 1
 
-    def test_check_raises_not_implemented(self, slab, col_interior, f1):
+    def test_check_interior_area(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError):
-            node.check()
+        result = node.check()
+        assert result.b_0.to("mm").magnitude == pytest.approx(2440)
+        assert result.v_u.to("MPa").magnitude == pytest.approx(500000 / (2440 * 210))
 
     def test_design_raises_not_implemented(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
@@ -776,10 +777,11 @@ class TestPunchingCheckWiring:
         with pytest.raises(PunchingCheckNotRunError, match=r"call check\(\) first"):
             node.punching_checks
 
-    def test_aci_check_reaches_the_missing_equations(self, slab, col_interior, f1):
+    def test_aci_check_reaches_the_resistance(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError, match="Phase 2"):
-            node.check()
+        result = node.check()
+        assert result.v_c.to("MPa").magnitude == pytest.approx(0.75 * 0.33 * 5)
+        assert result.DCR == pytest.approx(500000 / (2440 * 210 * 1.2375))
 
     def test_en_check_reaches_the_missing_equations(self, conc_en, steel, col_interior, f1):
         slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
@@ -805,8 +807,7 @@ class TestPunchingCheckWiring:
     def test_aci_does_not_need_rho(self, bare_slab, col_interior, f1):
         """ACI's v_c never reads rho, so an undeclared one must not block the check."""
         node = PunchingNode(slab=bare_slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError, match="Phase 2"):
-            node.check()
+        assert node.check().d.to("mm").magnitude == pytest.approx(209.0)
 
     def test_a_capital_is_refused_until_phase_3(self, slab, col_interior, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)

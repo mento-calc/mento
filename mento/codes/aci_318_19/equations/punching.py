@@ -61,11 +61,58 @@ __all__ = [
     "shear_stress_coupled",
     "shear_stress_uncoupled",
     "governing_shear_stress",
+    "net_section_actions",
+    "corner_axes_421",
 ]
 
 # A 2x2 system whose determinant falls below this fraction of J_x*J_y is taken
 # as singular: the section is a straight line and has no lever for one moment.
 _SINGULAR = 1e-12
+
+
+def net_section_actions(
+    V: float,
+    M_x: float,
+    M_y: float,
+    q: float,
+    area: float,
+    centroid: tuple[float, float],
+    load_center: tuple[float, float],
+) -> tuple[float, float, float]:
+    """Statics at the centroid of ACI 318-19 §8.4.4.2.2.
+
+    Reduce the gross reaction at O and uniform downward pressure on the
+    enclosed area to G. The full-area pressure is a loading assumption.
+    """
+    x, y = centroid
+    h, k = load_center
+    w = q * area
+    return V - w, M_x - V * y - w * (k - y), M_y + V * x + w * (h - x)
+
+
+def corner_axes_421(
+    J_x: float,
+    J_y: float,
+    J_xy: float,
+    vertices: Sequence[tuple[float, float]],
+) -> tuple[float, float, float, float, float]:
+    """ACI 421.1R-20 B.5–B.13 for an L. Inputs are line inertias times d.
+
+    The local x coordinate has the smaller second moment (J_y in local axes).
+    Use the full projected spans, not the sum of projected segment lengths.
+    Return rotation (rad), principal J_x and J_y, then gamma_vx and gamma_vy.
+    """
+    angle = 0.5 * math.atan2(-2 * J_xy, J_x - J_y)
+    c, s = math.cos(angle), math.sin(angle)
+    jx = s * s * J_y + c * c * J_x - 2 * c * s * J_xy
+    jy = c * c * J_y + s * s * J_x + 2 * c * s * J_xy
+    if not (jx > 0 and jy > _SINGULAR * jx):
+        raise ValueError("Degenerate principal axes for a corner section.")
+    u = [c * x + s * y for x, y in vertices]
+    v = [-s * x + c * y for x, y in vertices]
+    ratio = (max(u) - min(u)) / (max(v) - min(v))
+    gy = 1 - 1 / (1 + (2 / 3) * math.sqrt(max(0.0, ratio - 0.2)))
+    return angle, jx, jy, 0.4, gy
 
 
 def critical_section_offset(d: float) -> float:
