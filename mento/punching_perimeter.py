@@ -262,6 +262,7 @@ def build_critical_perimeter(
     chords: int = 32,
     edges: Optional[Mapping[str, Quantity]] = None,
     reach: Collection[str] = (),
+    chamfer: Optional[Quantity] = None,
 ) -> CriticalPerimeter:
     """The perimeter ``offset`` away from a ``c_x × c_y`` rectangular column.
 
@@ -280,6 +281,7 @@ def build_critical_perimeter(
             edge flush with the +x face.
         reach: The sides whose edges the legs run to. The other declared
             edges only decide whether the perimeter fits on the slab.
+        chamfer: Optional equal trim at unreached corners.
 
     Returns:
         The perimeter, in the length unit of ``c_x``.
@@ -299,6 +301,7 @@ def build_critical_perimeter(
         chords=chords,
         edges=free_edges,
         reach=reach,
+        chamfer=0.0 if chamfer is None else _magnitude(chamfer, "chamfer", unit),
     )
     return CriticalPerimeter(contour, unit)
 

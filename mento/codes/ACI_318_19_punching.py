@@ -144,7 +144,12 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> 
 
 
 def _section_check(
-    node: "PunchingNode", force: "PunchingForces", p: "PerimeterFloats", lengths: tuple[float, ...]
+    node: "PunchingNode",
+    force: "PunchingForces",
+    p: "PerimeterFloats",
+    lengths: tuple[float, ...],
+    *,
+    outer_capacity: float | None = None,
 ) -> PunchingCheck:
     imperial = p.unit == "inch"
     L, F, S = (inch, lbf, psi) if imperial else (mm, N, MPa)
@@ -165,6 +170,8 @@ def _section_check(
         concrete.lambda_factor,
         is_imperial=imperial,
     )
+    if outer_capacity is not None:
+        capacity = outer_capacity
     V, mx, my = eq.net_section_actions(
         float(force.V_z.to(F).magnitude),
         float(force.M_x.to(F * L).magnitude),
@@ -186,7 +193,11 @@ def _section_check(
         angle, jx, jy, gx, gy = eq.corner_axes_421(*eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy), p.vertices)
     else:
         angle = 0.0
-        jx, jy, _ = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
+        if outer_capacity is not None:
+            # CRSI (5.16) and v11 for polygonal sections.
+            jx, jy, _ = eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy)
+        else:
+            jx, jy, _ = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
         gx = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_y, p.width_x))
         gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
     c, s = math.cos(angle), math.sin(angle)

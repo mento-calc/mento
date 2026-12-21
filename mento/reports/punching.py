@@ -17,7 +17,7 @@ from mento.units import Quantity
 
 if TYPE_CHECKING:
     from mento.punching import PunchingNode, PunchingSlab
-    from mento.punching_results import PunchingCheck, PunchingComparison
+    from mento.punching_results import PunchingCheck, PunchingComparison, PunchingDesign
 
 
 def _show(markdown: str) -> None:
@@ -183,3 +183,31 @@ def show_comparison(pair: "PunchingComparison") -> None:
         _show("**Review required. Only one envelope exceeds the shear limit.**")
     if pair.crossings:
         _show("Combinations with differing outcomes: " + ", ".join(k or "unlabelled" for k in pair.crossings))
+
+
+def show_design(result: "PunchingDesign") -> None:
+    """Notebook summary with distinct status, inner and outer limits."""
+    parts = [
+        f"**Preliminary punching design · {result.status}**",
+        f"Bare DCR {result.bare.DCR:.5f} ({result.bare.combination}).",
+    ]
+    if result.issues:
+        parts.append("**Review** " + ", ".join(result.issues))
+    if result.advisories:
+        parts.append("Advisories " + ", ".join(result.advisories))
+    if result.layout is not None:
+        p = result.layout
+        parts.append(
+            f"{p.system}, {p.lines} lines of {p.legs_per_line}, diameter {p.diameter:~P.3f}. "
+            f"First {p.first:~P.3f}, pitch {p.spacing:~P.4f}, maximum {result.s_max:~P.4f}."
+        )
+    if result.inner_DCR is not None:
+        parts.append(
+            f"Inner DCR {result.inner_DCR:.6f}. Required per line {result.A_v_required:~P.6f}, "
+            f"provided {result.A_v_provided:~P.6f}."
+        )
+    if result.outer is not None:
+        p_out = result.outer
+        parts.append(f"Outer DCR {p_out.DCR:.6f} ({p_out.combination}), perimeter {p_out.b_0:~P.3f}.")
+    parts.append("Check anchorage, actual fit, cover, flexure and integrity separately.")
+    _show("\n\n".join(parts))

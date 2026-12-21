@@ -547,9 +547,9 @@ class TestPunchingNode:
         assert result.b_0.to("mm").magnitude == pytest.approx(2440)
         assert result.v_u.to("MPa").magnitude == pytest.approx(500000 / (2440 * 210))
 
-    def test_design_raises_not_implemented(self, slab, col_interior, f1):
+    def test_design_requires_reinforcement_data(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(TypeError, match="diameter"):
             node.design()
 
     def test_repr_contains_shape(self, slab, col_interior, f1):
@@ -845,9 +845,10 @@ class TestPunchingCheckWiring:
         assert [c.label for c in node.punching_checks] == ["a", "b"]
 
     def test_design_names_the_code_that_lacks_it(self, slab, col_interior, f1):
+        slab.concrete = Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError, match="design punching is not implemented"):
-            node.design()
+        with pytest.raises(NotImplementedError, match="design punching is not implemented.*CIRSOC"):
+            node.design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
 
 
 # ---------------------------------------------------------------------------

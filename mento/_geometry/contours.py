@@ -65,6 +65,7 @@ def rectangle_offset(
     chords: int = 32,
     edges: Sequence[FreeEdge] = (),
     reach: Collection[str] = (),
+    chamfer: float = 0.0,
 ) -> OffsetContour:
     """The contour ``offset`` away from a ``c_x × c_y`` rectangle centred at the origin.
 
@@ -91,6 +92,7 @@ def rectangle_offset(
         edges: Every declared free edge, at most one per side. Those not
             reached decide whether the contour fits.
         reach: The sides of the edges the legs run to.
+        chamfer: Trim along both legs at each unreached straight corner.
 
     Raises:
         ValueError: On a size that is not finite and positive, an unknown
@@ -108,6 +110,8 @@ def rectangle_offset(
     if isinstance(chords, bool) or not isinstance(chords, int) or chords < 1:
         raise ValueError(f"The chords per quarter circle must be an integer >= 1, got {chords!r}.")
 
+    if not (0 <= chamfer <= offset) or (chamfer and corners != "straight"):
+        raise ValueError("Chamfer needs straight corners and a trim between zero and the offset.")
     tol = 1e-9 * max(c_x, c_y, offset)
     half = {"+x": c_x / 2, "-x": c_x / 2, "+y": c_y / 2, "-y": c_y / 2}
     by_side = _edges_by_side(edges, half, tol)
@@ -122,7 +126,11 @@ def rectangle_offset(
     ring: List[XY] = []
     on_edge: List[bool] = []
     for before, after in _CORNERS:
-        if corners == "round" and offset > 0 and not reached & {before, after}:
+        if chamfer and not reached & {before, after}:
+            ring.append(_point(before, far[before], after, far[after] - chamfer))
+            ring.append(_point(before, far[before] - chamfer, after, far[after]))
+            on_edge.extend((False, False))
+        elif corners == "round" and offset > 0 and not reached & {before, after}:
             for k in range(chords + 1):
                 # sin on both sides, so the ends of the arc are exact
                 ring.append(

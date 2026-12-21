@@ -16,7 +16,13 @@ from mento.forces import Forces
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_perimeter import CriticalPerimeter, build_critical_perimeter
-from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, PunchingComparison, envelope_punching
+from mento.punching_results import (
+    PunchingCheck,
+    PunchingCheckNotRunError,
+    PunchingComparison,
+    PunchingDesign,
+    envelope_punching,
+)
 from mento.reports import punching as punching_reports
 from mento.units import mm, cm, inch, kNm, MPa
 
@@ -842,9 +848,43 @@ class PunchingNode:
         else:
             punching_reports.show_check(self.check())
 
-    def design(self) -> None:
-        """Size the punching shear reinforcement. (Phase 4.)"""
-        design_code(self.slab.concrete).requires("design_punching")(self)
+    def design(
+        self,
+        *,
+        system: Literal["studs", "stirrups"],
+        diameter: Quantity,
+        f_yt: Quantity,
+        legs_x: int | None = None,
+        legs_y: int | None = None,
+        first: Quantity | None = None,
+        spacing: Quantity | None = None,
+        lines: int | None = None,
+        max_lines: int = 30,
+        bar_area: Quantity | None = None,
+    ) -> PunchingDesign:
+        """Size a cruciform layout or assess fixed peripheral lines for every combination.
+
+        Each active face normal to x receives legs_x vertical shafts distributed
+        along y, and vice versa. Default to circular areas and computed counts.
+        Set lines to assess that exact extent even if bare concrete suffices.
+        Omit lines to search the first passing outer section up to max_lines.
+        Always give gross actions at O and pressure as for check(). A result
+        with status 'sized' is preliminary shear sizing only.
+        """
+        design = design_code(self.slab.concrete).requires("design_punching")
+        return design(
+            self,
+            system=system,
+            diameter=diameter,
+            f_yt=f_yt,
+            legs_x=legs_x,
+            legs_y=legs_y,
+            first=first,
+            spacing=spacing,
+            lines=lines,
+            max_lines=max_lines,
+            bar_area=bar_area,
+        )
 
     def plot(self) -> None:
         """Display a plan-view of the punching node geometry.

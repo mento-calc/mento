@@ -1,0 +1,234 @@
+"""Independent regressions for two-way reinforcement, external polygon and envelopes."""
+
+import math
+import pytest
+
+from mento import Column, PunchingSlab, PunchingNode, PunchingForces
+from mento.material import Concrete_ACI_318_19
+from mento.codes.aci_318_19.equations import punching_reinforcement as eq
+from mento.punching_results import PunchingCheckNotRunError
+from mento.reports.punching import show_design
+from mento.units import cm, mm, MPa, inch, psi, ksi, kip, kN
+
+
+def us(steel, v=100, d=8, fc=4000, b=20, h=20, edges=None, forces=None, method="slab_axes_v11"):
+    slab = PunchingSlab(
+        concrete=Concrete_ACI_318_19(name="US", f_c=fc * psi), steel_bar=steel, h=(d + 2) * inch, c_c=inch * 1
+    )
+    slab.set_effective_depth(d * inch, d * inch)
+    return PunchingNode(
+        slab,
+        Column(shape="rectangular", b=b * inch, h=h * inch),
+        forces or PunchingForces(label="A", V_z=v * kip),
+        edges=edges,
+        corner_method=method,
+    )
+
+
+def design(node, **values):
+    spec = dict(system="studs", diameter=0.5 * inch, f_yt=50 * ksi)
+    return node.design(**(spec | values))
+
+
+def d3(steel):
+    forces = [
+        PunchingForces(label=case, V_z=v * kip, M_x=x * kip * inch, M_y=y * kip * inch)
+        for case, v, x, y in [("I", 6, 238, 338), ("II", 22, 377, -953)]
+    ]
+    return us(steel, d=5.625, edges={"-x": 0 * inch, "-y": 0 * inch}, forces=forces, method="principal_axes_421_20")
+
+
+D3 = dict(diameter=0.375 * inch, f_yt=51 * ksi, legs_x=3, legs_y=3, first=2.25 * inch)
+
+
+def test_d3_outer_all_vertices(steel):
+    # ACI 421.1R-20 D.3, pp.25-26. E was omitted in the table. Reconstruct
+    # independently in principal axes, using the exact side and diagonal lengths.
+    r = design(d3(steel), **D3, lines=7, spacing=2.5 * inch)
+    assert r.status == "rejected"
+    assert r.issues == ("insufficient_strength", "outer_strength")
+    assert r.inner_DCR == pytest.approx(1.000078, abs=1e-6)
+    assert r.outer.combination == "II"
+    assert r.outer.b_0.magnitude == pytest.approx(69.05509, abs=1e-5)
+    assert r.outer.section.centroid[0].magnitude == pytest.approx(17.37, abs=0.001)
+    assert r.outer_checks[0].v_u.magnitude == pytest.approx(89, abs=0.02)
+    assert sorted(p[2].magnitude for p in r.outer.section.vertex_stresses) == pytest.approx(
+        [-45.305, 33.684, 65.607, 102.866], abs=0.001
+    )
+    # Independent transcription with rounded D.3 properties for point E (03C).
+    manual = 22000 / 388 + 0.4 * (-407000) * (-13.36) / 116900 + 0.14 * 402000 * 4.59 / 9600
+    assert abs(r.outer.v_u.magnitude - manual) < 0.7
+    assert r.outer.DCR > 1 and r.outer_checks[0].DCR < 1
+    assert r.outer.section.vertex[0].magnitude == pytest.approx(30.0625)
+
+
+def test_search_uses_every_combination_and_records_trials(steel):
+    node = d3(steel)
+    r = design(node, **D3, spacing=2.375 * inch)
+    assert r.status == "sized" and r.layout.lines == 9
+    assert r.trials[-2][2] > 1 and r.outer.DCR == pytest.approx(0.90269821)
+    assert all(t[2] > 1 for t in r.trials[:-1])
+    with pytest.raises(PunchingCheckNotRunError):
+        _ = node.punching_checks
+    node.check()
+    old = node.punching_checks
+    short = design(node, **D3, spacing=2.375 * inch, max_lines=8)
+    assert short.issues == ("search_limit",)
+    assert node.punching_checks is old
+    assert design(node, **D3, spacing=2.5 * inch).layout is None
+
+
+def test_governing_combination_can_change(steel):
+    forces = [PunchingForces(label="M", V_z=50 * kip, M_x=1500 * kip * inch), PunchingForces(label="V", V_z=100 * kip)]
+    r = design(us(steel, forces=forces), lines=12, spacing=4 * inch)
+    assert r.bare.combination == "M"
+    assert r.outer.combination == "V"
+    assert len(r.outer_checks) == 2
+
+
+@pytest.mark.parametrize("sides", [(), ("-x",), ("+y",), ("-x", "-y"), ("-x", "+y"), ("+x", "+y"), ("+x", "-y")])
+def test_closed_form_polygon(steel, sides):
+    edges = {k: 2 * inch for k in sides}
+    r = design(us(steel, edges=edges, v=20), legs_x=3, legs_y=4, lines=4, first=3 * inch, spacing=5 * inch)
+    n = len(edges)
+    # r=18. Axial reach=22, tangent advances 4*tan(pi/8). A corner trims a right triangle.
+    cut = 22 - 4 * (math.sqrt(2) - 1)
+    diagonals = 4 // (2**n)
+    lengths = (256, 152, 88)
+    assert r.outer.b_0.magnitude == pytest.approx(lengths[n] - diagonals * cut * (2 - math.sqrt(2)))
+    assert r.outer_area.magnitude == pytest.approx(64 ** (2 - n) * 44**n - diagonals * cut**2 / 2)
+    assert r.layout.legs_per_line == 14 - sum(3 if k.endswith("x") else 4 for k in sides)
+    assert len(r.outer.section.vertex_stresses) == (8, 6, 4)[n]
+
+
+def test_pressure_at_each_section_and_moment_signs(steel):
+    q = 1.25
+    r = design(
+        us(steel, edges={"-x": 0 * inch, "+y": 0 * inch}, forces=PunchingForces(label="Q", V_z=32 * kip, q_u=q * psi)),
+        first=2 * inch,
+        spacing=4 * inch,
+        lines=3,
+    )
+    sec = r.outer.section
+    x, y = [a.magnitude for a in sec.centroid]
+    hx, hy = [a.magnitude for a in r.pressure_centroid]
+    w = q * r.outer_area.magnitude
+    assert sec.V_net.magnitude == pytest.approx(32000 - w)
+    assert sec.M_x_G.magnitude == pytest.approx(-32000 * y - w * (hy - y))
+    assert sec.M_y_G.magnitude == pytest.approx(32000 * x + w * (hx - x))
+    assert sec.M_x_G.magnitude != pytest.approx(r.bare.section.M_x_G.magnitude)
+
+
+def test_stud_minimum_and_spacing_failure_even_at_low_shear(steel):
+    node = us(steel, v=10)
+    assert design(node).status == "not_required"
+    r = design(node, diameter=0.25 * inch, spacing=5 * inch, lines=4, legs_x=3, legs_y=3)
+    assert r.A_v_strength.magnitude == 0
+    assert r.A_v_min.magnitude == pytest.approx(2 * math.sqrt(4000) * 112 * 5 / 50000)
+    assert r.status == "rejected" and r.issues == ("stud_minimum",)
+    assert r.outer.DCR < 1
+    show_design(r)
+
+
+def test_metric_closed_stirrups(steel):
+    slab = PunchingSlab(concrete=Concrete_ACI_318_19(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=2 * cm)
+    slab.set_effective_depth(200 * mm, 200 * mm)
+    node = PunchingNode(
+        slab, Column(shape="rectangular", b=40 * cm, h=40 * cm), PunchingForces(label="U", V_z=680 * kN)
+    )
+    r = design(node, system="stirrups", diameter=10 * mm, f_yt=500 * MPa)
+    assert r.status == "sized" and r.layout.legs_x % 2 == 0
+    assert r.layout.f_yt.magnitude == 420
+    assert r.s_detail.magnitude == 100 and r.A_v_min.magnitude == 0
+    assert r.A_v_required.magnitude == pytest.approx((680000 / (2400 * 200 * 0.75) - 0.17 * 5) * 2400 * 100 / 420)
+    assert r.outer.v_c.magnitude == pytest.approx(0.75 * 0.17 * 5)
+    assert "stirrup_depth" in design(node, system="stirrups", diameter=14 * mm).issues
+
+
+def test_si_beta_size_limit_and_threshold():
+    vc, out = eq.concrete_with_reinforcement(100, 6, 30, 250, 4000, 1, studs=True, is_imperial=False)
+    assert vc == pytest.approx(0.17 * (1 + 2 / 6) * 8.3)
+    assert out == pytest.approx(0.17 * 8.3)
+    vc, out = eq.concrete_with_reinforcement(25, 1, 20, 500, 50000, 1, studs=True, is_imperial=False)
+    assert vc == pytest.approx(0.083 * 2.2 * 5 * math.sqrt(2 / 3))
+    assert out == pytest.approx(0.17 * 5 * math.sqrt(2 / 3))
+    for v, s in ((1.875, 150), (1.875001, 100)):
+        assert eq.peripheral_spacing(200, v, 25, 0.75, studs=True, is_imperial=False) == s
+
+
+def test_no_false_pass_at_ceiling_or_unsupported_topology(steel):
+    assert "stress_ceiling" in design(us(steel, v=500)).issues
+    with pytest.raises(NotImplementedError, match="unique"):
+        design(us(steel, edges={"+x": 50 * inch}), lines=4)
+    with pytest.raises(ValueError, match="corner_method"):
+        design(us(steel, edges={"+x": 0 * inch, "+y": 0 * inch}, method=None))
+
+
+def test_automatic_and_fixed_legs(steel):
+    node = us(steel, v=185)
+    r = design(node)
+    assert r.status == "sized" and r.layout.lines > 1
+    assert r.A_v_required <= r.A_v_provided and r.outer.DCR <= 1
+    limited = design(node, legs_x=3, legs_y=3)
+    assert limited.status == "sized" and limited.layout.spacing <= limited.s_max
+    fixed = design(node, first=5 * inch, spacing=7 * inch, lines=3, legs_x=2)
+    assert set(fixed.issues) >= {"first_line", "transverse_spacing", "radial_spacing"}
+    assert "review_short_first_offset" in design(node, first=1 * inch, lines=5).advisories
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"system": "other"},
+        {"first": 0 * inch},
+        {"diameter": 1 * kip},
+        {"lines": True},
+        {"f_yt": float("nan") * psi},
+        {"legs_x": 1},
+        {"max_lines": 0},
+        {"spacing": -1 * inch},
+        {"bar_area": 2 * inch**2},
+    ],
+)
+def test_invalid_inputs(steel, bad):
+    with pytest.raises(ValueError):
+        design(us(steel), **bad)
+
+
+def test_v11_12_does_not_hide_inner_failure(steel):
+    # v11 Multiple cases row 12, AL assesses the outside only.
+    load = PunchingForces(label="12", V_z=777.26 * kip, M_x=607.53 * 12 * kip * inch, M_y=-1089.66 * 12 * kip * inch)
+    node = us(steel, d=23.5, b=24, h=24, fc=6000, forces=load)
+    r = design(node, system="stirrups", f_yt=60 * ksi, first=10 * inch, spacing=5 * inch, legs_x=3, legs_y=3, lines=10)
+    assert r.status == "rejected" and r.issues == ("insufficient_strength",)
+    assert r.s_max.magnitude == pytest.approx(2.893061945)
+    assert r.inner_DCR == pytest.approx(1.40361458)
+    assert r.outer.DCR == pytest.approx(0.923128212)
+    assert "review_stirrup_pairing" in r.advisories
+
+
+@pytest.mark.parametrize(
+    "method,inner,outer",
+    [("slab_axes_v11", 0.880869107, 0.929704461), ("principal_axes_421_20", 1.430428354, 2.024838740)],
+)
+def test_v11_64_transfers_to_each_centroid(steel, method, inner, outer):
+    # Corner 3. Inner G from the two straight legs with lengths 33 and 20.
+    xg = (-13 * 20 + 3.5 * 33) / 53
+    yg = (-11 * 33 - 1 * 20) / 53
+    load = PunchingForces(
+        label="64", V_z=25.96 * kip, M_x=(-169 * 12 + 25.96 * yg) * kip * inch, M_y=(170 * 12 - 25.96 * xg) * kip * inch
+    )
+    node = us(steel, d=10, b=16, h=12, fc=5801.51, edges={"+x": 12 * inch, "+y": 3 * inch}, forces=load, method=method)
+    r = design(node, first=4 * inch, spacing=5 * inch, legs_x=4, legs_y=4, lines=3)
+    assert r.bare.section.M_x_G.to("kip*ft").magnitude == pytest.approx(-169)
+    assert r.outer.section.M_x_G.to("kip*ft").magnitude == pytest.approx(-149.947, abs=0.001)
+    assert r.inner_DCR == pytest.approx(inner)
+    assert r.outer.DCR == pytest.approx(outer)
+    assert ("stress_ceiling" in r.issues) == (method == "principal_axes_421_20")
+
+
+def test_stud_auto_caps_and_cover_review(steel):
+    r = design(us(steel, v=100, edges={"-x": 0 * inch}), f_yt=75 * ksi, lines=5)
+    assert r.layout.f_yt.magnitude == 60000
+    assert "review_free_edge_cover" in r.advisories
+    assert r.layout.legs_per_line == r.layout.legs_x + 2 * r.layout.legs_y

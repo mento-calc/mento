@@ -1,0 +1,199 @@
+"""Preliminary two-way shear design for cruciform arrays, ACI 318-19."""
+
+from __future__ import annotations
+
+from copy import copy
+import math
+from typing import TYPE_CHECKING, cast
+
+from mento.codes.ACI_318_19_punching import _section_check
+from mento.codes.aci_318_19.equations import punching_reinforcement as eq
+from mento.punching_perimeter import build_critical_perimeter
+from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching
+from mento.units import MPa, psi, inch, mm, Quantity
+
+if TYPE_CHECKING:
+    from pint.facets.plain import PlainUnit
+    from mento.material import Concrete_ACI_318_19
+    from mento.punching import PunchingNode
+
+
+def _positive(value: Quantity, unit: PlainUnit, name: str) -> float:
+    if not isinstance(value, Quantity) or not value.is_compatible_with(unit):
+        raise ValueError(f"{name} must be a quantity compatible with {unit}.")
+    x = float(value.to(unit).magnitude)
+    if not math.isfinite(x) or x <= 0:
+        raise ValueError(f"{name} must be positive and finite.")
+    return x
+
+
+def _count(value: int, minimum: int, name: str) -> int:
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}.")
+    return value
+
+
+def design_punching_ACI_318_19(
+    node: PunchingNode,
+    *,
+    system: str,
+    diameter: Quantity,
+    f_yt: Quantity,
+    legs_x: int | None,
+    legs_y: int | None,
+    first: Quantity | None,
+    spacing: Quantity | None,
+    lines: int | None,
+    max_lines: int,
+    bar_area: Quantity | None,
+) -> PunchingDesign:
+    """One common layout for all combinations, without changing the bare check snapshot."""
+    if system not in ("studs", "stirrups"):
+        raise ValueError("Use studs or stirrups.")
+    studs = system == "studs"
+    imper = node.slab.unit_system == "imperial"
+    L, S = (inch, psi) if imper else (mm, MPa)
+    unit = "inch" if imper else "mm"
+    db = _positive(diameter, L, "diameter")
+    fy = min(_positive(f_yt, S, "f_yt"), 60000.0 if imper else 420.0)
+    ab = math.pi * db**2 / 4 if bar_area is None else _positive(bar_area, L**2, "bar_area")
+    if ab > 1.05 * math.pi * db**2 / 4:
+        raise ValueError("Bar area inconsistent with nominal diameter (over 5% above circular area).")
+    _count(max_lines, 1, "max_lines")
+    if lines is not None:
+        _count(lines, 1, "lines")
+    trial_node = copy(node)
+    bare = trial_node.check()
+    section = bare.section
+    assert section is not None
+    d = float(bare.d.to(L).magnitude)
+    b0 = float(bare.b_0.to(L).magnitude)
+    vu = float(bare.v_u.to(S).magnitude)
+    concrete = cast("Concrete_ACI_318_19", node.slab.concrete)
+    fc = float(concrete.f_c.to(S).magnitude)
+    phi = concrete.phi_v
+    vc, exterior = eq.concrete_with_reinforcement(
+        fc, section.beta, section.alpha_s, d, b0, concrete.lambda_factor, studs=studs, is_imperial=imper
+    )
+    limit = eq.maximum_demand(fc, phi, studs=studs, is_imperial=imper)
+    detail = eq.peripheral_spacing(d, vu, fc, phi, studs=studs, is_imperial=imper)
+    demand, minimum = eq.steel_per_spacing(vu, phi, vc, fc, b0, fy, studs=studs, is_imperial=imper)
+    need = max(demand, minimum)
+    s0 = d / 2 if first is None else _positive(first, L, "first")
+    target = detail if spacing is None else _positive(spacing, L, "spacing")
+    b, h = (float(size.to(L).magnitude) for size in (node.column.b, node.column.h))
+    nx = math.ceil(h / (2 * d)) + 1 if legs_x is None else _count(legs_x, 2, "legs_x")
+    ny = math.ceil(b / (2 * d)) + 1 if legs_y is None else _count(legs_y, 2, "legs_y")
+    if bare.DCR <= 1 and lines is None:
+        return PunchingDesign("not_required", bare)
+    if (
+        set(section.edges) != set(node.edges)
+        or sum(math.isclose(float(p.to(L).magnitude), b0, rel_tol=1e-12) for p in section.candidate_lengths) != 1
+    ):
+        raise NotImplementedError("Cruciform design needs a unique inner perimeter reaching every declared free edge.")
+    faces_x = 2 - sum(e.endswith("x") for e in section.edges)
+    faces_y = 2 - sum(e.endswith("y") for e in section.edges)
+    # Automatic counts for stirrups allow pairing. Fixed counts may represent multiple-leg stirrups.
+    step = 1 if studs else 2
+    if legs_x is None:
+        nx += (-nx) % step
+    if legs_y is None:
+        ny += (-ny) % step
+    count = nx * faces_x + ny * faces_y
+    # Fill missing leg counts proportionally to the face widths at the target pitch.
+    extra = max(0.0, need * target / ab - count)
+    free_width = (faces_x * h if legs_x is None else 0.0) + (faces_y * b if legs_y is None else 0.0)
+    if legs_x is None:
+        nx += step * math.ceil(extra * h / (step * free_width))
+    if legs_y is None:
+        ny += step * math.ceil(extra * b / (step * free_width))
+    count = nx * faces_x + ny * faces_y
+    provided = count * ab
+    smax = min(detail, provided / need) if need else detail
+    # Guard the strength boundary against rounding upward on division.
+    s = math.nextafter(smax, 0.0) if spacing is None and smax < detail else target
+    vs = provided * fy / (b0 * s)
+    ratio = vu / min(limit, phi * (vc + vs))
+    # ACI 421.1R-20 §4.3.2 discusses close first stirrups. For studs flag for review only.
+    advisories: tuple[str, ...] = ("review_short_first_offset",) if s0 < 0.35 * d else ()
+    if any(float(gap.to(L).magnitude) <= db / 2 for gap in node.edges.values()):
+        advisories += ("review_free_edge_cover",)
+    if not studs and (nx % 2 or ny % 2):
+        advisories += ("review_stirrup_pairing",)
+    issues: list[str] = []
+    if not studs and d < max(6.0 if imper else 150.0, 16 * db):
+        issues.append("stirrup_depth")
+    if vu > limit:
+        issues.append("stress_ceiling")
+    if s0 > d / 2:
+        issues.append("first_line")
+    if s > detail:
+        issues.append("radial_spacing")
+    if s > (provided / demand if demand else math.inf) or vu > phi * (vc + vs):
+        issues.append("insufficient_strength")
+    if s > (provided / minimum if minimum else math.inf):
+        issues.append("stud_minimum")
+    if h / (nx - 1) > 2 * d or b / (ny - 1) > 2 * d:
+        issues.append("transverse_spacing")
+    if min(h / (nx - 1), b / (ny - 1), s, s0 * math.sqrt(2)) <= db or s0 <= db / 2:
+        issues.append("shaft_interference")
+    # Even an inadmissible fixed layout gets an outer check for diagnosis.
+    if issues and lines is None:
+        return PunchingDesign(
+            "rejected",
+            bare,
+            tuple(issues),
+            advisories=advisories,
+            vu_limit=limit * S,
+            s_max=smax * L,
+            s_detail=detail * L,
+            inner_DCR=ratio,
+            A_v_strength=demand * s * L**2,
+            A_v_min=minimum * s * L**2,
+            A_v_required=need * s * L**2,
+            A_v_provided=provided * L**2,
+        )
+    history: list[tuple[int, str, float]] = []
+    for n in [lines] if lines is not None else range(1, max_lines + 1):
+        offset, trim = eq.outer_offsets(s0 + (n - 1) * s, d)
+        poly = build_critical_perimeter(
+            node.column.b,
+            node.column.h,
+            offset * L,
+            corners="straight",
+            edges=node.edges,
+            reach=section.edges,
+            chamfer=trim * L,
+        ).floats(unit)
+        checks = tuple(
+            _section_check(node, f, poly, (poly.length,), outer_capacity=phi * exterior) for f in node.forces
+        )
+        outer = envelope_punching(checks)
+        history.append((n, outer.combination, outer.DCR))
+        if outer.DCR <= 1:
+            break
+    if outer.DCR > 1:
+        issues.append("outer_strength" if lines is not None else "search_limit")
+    layout = PunchingLayout(system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n)
+    return PunchingDesign(
+        "rejected" if issues else "sized",
+        bare,
+        tuple(issues),
+        layout=layout,
+        advisories=advisories,
+        A_v_strength=demand * s * L**2,
+        A_v_min=minimum * s * L**2,
+        A_v_required=need * s * L**2,
+        A_v_provided=provided * L**2,
+        s_max=smax * L,
+        s_detail=detail * L,
+        phi_vc_inner=phi * vc * S,
+        phi_vs=phi * vs * S,
+        vu_limit=limit * S,
+        inner_DCR=ratio,
+        outer=outer,
+        outer_checks=checks,
+        trials=tuple(history),
+        outer_area=poly.enclosed_area * L**2,
+        pressure_centroid=(poly.enclosed_centroid[0] * L, poly.enclosed_centroid[1] * L),
+    )

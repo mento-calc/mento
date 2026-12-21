@@ -26,6 +26,7 @@ from mento.precompute import unit_label
 
 if TYPE_CHECKING:
     from mento.material import Concrete
+    from mento.punching_results import PunchingDesign
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class DesignCode:
     #: so by name through :func:`requires`, not fail somewhere inside a check.
     #: ``design_punching`` sizes the shear reinforcement and is Phase 4.
     check_punching: Callable[..., Any] | None = None
-    design_punching: Callable[..., None] | None = None
+    design_punching: Callable[..., "PunchingDesign"] | None = None
 
     #: One-way shear of a column section in one direction,
     #: ``(column, force, direction) -> ColumnShearCheck``. A column has its own

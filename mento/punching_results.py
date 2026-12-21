@@ -103,6 +103,53 @@ class PunchingComparison:
         return (self.slab_axes.DCR > 1.0) != (self.principal_axes.DCR > 1.0)
 
 
+@dataclass(frozen=True)
+class PunchingLayout:
+    """One peripheral line repeated at constant spacing. Counts per active face normal to x or y."""
+
+    system: str
+    diameter: Quantity
+    f_yt: Quantity
+    bar_area: Quantity
+    legs_x: int
+    legs_y: int
+    legs_per_line: int
+    first: Quantity
+    spacing: Quantity
+    lines: int
+
+
+@dataclass(frozen=True)
+class PunchingDesign:
+    """Preliminary shear sizing. Bare and outer checks retain their own combination.
+
+    The reinforced inner DCR covers strength including the stress ceiling.
+    Minimum steel and detailing are separate gates in issues. No certificate of
+    anchorage, flexural reinforcement, stud height or actual constructibility.
+    """
+
+    status: str
+    bare: PunchingCheck
+    issues: tuple[str, ...] = ()
+    layout: PunchingLayout | None = None
+    A_v_strength: Quantity | None = None
+    A_v_min: Quantity | None = None
+    A_v_required: Quantity | None = None
+    A_v_provided: Quantity | None = None
+    s_max: Quantity | None = None
+    s_detail: Quantity | None = None
+    phi_vc_inner: Quantity | None = None
+    phi_vs: Quantity | None = None
+    vu_limit: Quantity | None = None
+    inner_DCR: float | None = None
+    outer: PunchingCheck | None = None
+    outer_checks: tuple[PunchingCheck, ...] = ()
+    trials: tuple[tuple[int, str, float], ...] = ()
+    outer_area: Quantity | None = None
+    pressure_centroid: tuple[Quantity, Quantity] | None = None
+    advisories: tuple[str, ...] = ()
+
+
 def _governing(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:
     """The combination with the worst DCR; ties break to the lowest resistance.
 
