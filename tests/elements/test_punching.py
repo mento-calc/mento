@@ -844,11 +844,12 @@ class TestPunchingCheckWiring:
         assert envelope.DCR == pytest.approx(0.90)
         assert [c.label for c in node.punching_checks] == ["a", "b"]
 
-    def test_design_names_the_code_that_lacks_it(self, slab, col_interior, f1):
+    def test_cirsoc_design_uses_metric_registry(self, slab, col_interior, f1):
         slab.concrete = Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError, match="design punching is not implemented.*CIRSOC"):
-            node.design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
+        result = node.design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
+        assert result.status == "not_required"
+        assert result.bare.section.edition == "CIRSOC 201-25"
 
 
 # ---------------------------------------------------------------------------

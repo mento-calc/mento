@@ -26,11 +26,11 @@ different number. What actually differs, with the clause on each side, is:
 * Eq. (11.5.4.4) -- the stress divisor for walls under net axial tension:
   3.45 MPa (500 psi) against 3.5 MPa. Hook ``wall_axial_tension_divisor``.
 
-Two further differences are not reflected in the hooks, and are written down
-here rather than left implied:
+* Two-way shear Table 22.6.5.2, the minimum concrete strength and
+  transverse steel assumptions are selected by the punching_rules hook.
 
 * ACI 318-19 Table 19.2.1.1 / CIRSOC 201-25 Tabla 19.2.1.1 -- smallest f'c the
-  code is written for, 17 MPa (2500 psi) against 20 MPa. Neither is checked.
+  code is written for, 17 MPa (2500 psi) against 20 MPa. Checked for punching only.
 * ACI 318-19 §8.7.2.2 / CIRSOC 201-25 art. 8.7.2.2 -- the same spacing cap for
   a two-way solid slab: the lesser of 2h and 450 mm at the critical sections
   and of 3h and 450 mm elsewhere, against 300 mm in place of both 450 mm.
@@ -55,7 +55,8 @@ from mento.codes.ACI_318_19_beam import (
 )
 from mento.codes.ACI_318_19_column import check_column_shear_ACI_318_19
 from mento.codes.ACI_318_19_punching_design import design_punching_ACI_318_19
-from mento.codes.ACI_318_19_punching import check_punching_ACI_318_19, check_punching_CIRSOC_201_25
+from mento.codes.ACI_318_19_punching import check_punching
+from mento.codes.aci_318_19.punching_rules import aci_rules, cirsoc_rules
 from mento.codes.ACI_318_19_wall import _check_shear_ACI_318_19_wall, _design_shear_ACI_318_19_wall
 from mento.codes.check_state import (
     apply_flexure_state,
@@ -543,7 +544,8 @@ _COMMON = dict(
 ACI_318_19 = register(
     DesignCode(
         title="ACI 318-19",
-        check_punching=check_punching_ACI_318_19,
+        check_punching=check_punching,
+        punching_rules=aci_rules,
         design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
@@ -564,7 +566,9 @@ ACI_318_19 = register(
 CIRSOC_201_25 = register(
     DesignCode(
         title="CIRSOC 201-25",
-        check_punching=check_punching_CIRSOC_201_25,
+        check_punching=check_punching,
+        punching_rules=cirsoc_rules,
+        design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold_cirsoc,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
         year=2025,

@@ -190,10 +190,11 @@ def test_metric_pressure_units_and_strength_cap(steel):
     assert r.section.direct == r.v_u
 
 
-def test_other_standard_is_not_aci(steel):
+def test_other_standard_has_distinct_coefficients(steel):
     slab = PunchingSlab(
         concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=25 * mm
     )
     n = PunchingNode(slab, Column(shape="rectangular", b=40 * cm, h=40 * cm), PunchingForces(label="x", V_z=40 * kN))
-    with pytest.raises(NotImplementedError, match="CIRSOC"):
-        n.check()
+    result = n.check()
+    assert result.section.edition == "CIRSOC 201-25"
+    assert dict(result.section.strength_rows)["b"].magnitude == pytest.approx(0.75 * 0.17 * 3 * 5)

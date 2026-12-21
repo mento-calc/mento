@@ -1,4 +1,4 @@
-"""Preliminary two-way shear design for cruciform arrays, ACI 318-19."""
+"""Preliminary two-way shear design for cruciform arrays, ACI 318-19 and CIRSOC 201-25."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, cast
 
 from mento.codes.ACI_318_19_punching import _section_check
 from mento.codes.aci_318_19.equations import punching_reinforcement as eq
+from mento.codes.registry import design_code
+from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.punching_perimeter import build_critical_perimeter
 from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching
 from mento.units import MPa, psi, inch, mm, Quantity
@@ -46,6 +48,7 @@ def design_punching_ACI_318_19(
     lines: int | None,
     max_lines: int,
     bar_area: Quantity | None,
+    steel_grade: str | None = None,
 ) -> PunchingDesign:
     """One common layout for all combinations, without changing the bare check snapshot."""
     if node.column.shape != "rectangular":
@@ -61,7 +64,8 @@ def design_punching_ACI_318_19(
     L, S = (inch, psi) if imper else (mm, MPa)
     unit = "inch" if imper else "mm"
     db = _positive(diameter, L, "diameter")
-    fy = min(_positive(f_yt, S, "f_yt"), 60000.0 if imper else 420.0)
+    rules: PunchingRules = design_code(node.slab.concrete).requires("punching_rules")(imper)
+    fy, grade, notices = rules.steel(studs, _positive(f_yt, S, "f_yt"), db, steel_grade)
     ab = math.pi * db**2 / 4 if bar_area is None else _positive(bar_area, L**2, "bar_area")
     if ab > 1.05 * math.pi * db**2 / 4:
         raise ValueError("Bar area inconsistent with nominal diameter (over 5% above circular area).")
@@ -122,6 +126,7 @@ def design_punching_ACI_318_19(
     ratio = vu / min(limit, phi * (vc + vs))
     # ACI 421.1R-20 §4.3.2 discusses close first stirrups. For studs flag for review only.
     advisories: tuple[str, ...] = ("review_short_first_offset",) if s0 < 0.35 * d else ()
+    advisories += notices
     if any(float(gap.to(L).magnitude) <= db / 2 for gap in node.edges.values()):
         advisories += ("review_free_edge_cover",)
     if not studs and (nx % 2 or ny % 2):
@@ -172,7 +177,10 @@ def design_punching_ACI_318_19(
             chamfer=trim * L,
         ).floats(unit)
         checks = tuple(
-            _section_check(node, f, poly, (poly.length,), outer_capacity=phi * exterior) for f in node.forces
+            _section_check(
+                node, f, poly, (poly.length,), outer_capacity=phi * exterior, outer_row="e" if studs else "a"
+            )
+            for f in node.forces
         )
         outer = envelope_punching(checks)
         history.append((n, outer.combination, outer.DCR))
@@ -180,7 +188,7 @@ def design_punching_ACI_318_19(
             break
     if outer.DCR > 1:
         issues.append("outer_strength" if lines is not None else "search_limit")
-    layout = PunchingLayout(system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n)
+    layout = PunchingLayout(system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade)
     return PunchingDesign(
         "rejected" if issues else "sized",
         bare,

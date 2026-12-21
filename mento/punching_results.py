@@ -85,6 +85,13 @@ class PunchingSection:
     # includes interior stationary points. Each arc is (radius, start, end)
     # about the column centre, in counterclockwise radians from +x.
     arcs: tuple[tuple[Quantity, float, float], ...] = ()
+    # Published edition and factored stresses in table order. All ties are exposed.
+    edition: str = ""
+    strength_table: str = ""
+    strength_rows: tuple[tuple[str, Quantity], ...] = ()
+    governing_rows: tuple[str, ...] = ()
+    lambda_s: float | None = None
+    fc_for_vc: Quantity | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,7 @@ class PunchingLayout:
     first: Quantity
     spacing: Quantity
     lines: int
+    steel_grade: str = ""
 
 
 @dataclass(frozen=True)

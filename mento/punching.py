@@ -884,6 +884,7 @@ class PunchingNode:
         lines: int | None = None,
         max_lines: int = 30,
         bar_area: Quantity | None = None,
+        steel_grade: str | None = None,
     ) -> PunchingDesign:
         """Size a cruciform layout or assess fixed peripheral lines for every combination.
 
@@ -893,6 +894,9 @@ class PunchingNode:
         Omit lines to search the first passing outer section up to max_lines.
         Always give gross actions at O and pressure as for check(). A result
         with status 'sized' is preliminary shear sizing only.
+        For CIRSOC stirrups, nominal 420 or 220 MPa models ADN 420 or AL 220.
+        Select steel_grade explicitly for ATR 500 N or AM 500 N wire.
+        Stud assemblies require separate product and anchorage verification.
         """
         design = design_code(self.slab.concrete).requires("design_punching")
         return design(
@@ -907,6 +911,7 @@ class PunchingNode:
             lines=lines,
             max_lines=max_lines,
             bar_area=bar_area,
+            steel_grade=steel_grade,
         )
 
     def plot(self) -> None:

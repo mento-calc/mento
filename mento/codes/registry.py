@@ -229,6 +229,9 @@ class DesignCode:
     #: where requirement could not be evaluated. (section, requirement | None).
     skin_warnings: Callable[..., Any] | None = None
 
+    #: Select the applicable strength table and material rules for SI or in-lb.
+    punching_rules: Callable[[bool], Any] | None = None
+
     def requires(self, hook: str) -> Callable[..., Any]:
         """The hook, or a clear error naming the code that lacks it."""
         value = getattr(self, hook)

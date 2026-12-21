@@ -6,41 +6,10 @@ once, calls the float equations in
 :class:`~mento.punching_results.PunchingCheck`. It writes nothing back onto the
 node and builds no tables.
 
-Experimental ACI 318-19 check for rectangular, circular and regular polygonal supports in nonprestressed
-slabs without shear reinforcement. The CIRSOC entry stays disabled.
-
-CIRSOC 201-25 shares the geometry, and every clause cited in this module carries
-the same number in both codes. Two things do not match, though.
-
-First, the cap on fyt: §22.6.3.2 sends it to ACI 318-19 §20.2.2.4 and to
-CIRSOC 201-25 §20.2.1.3 — the same split as §22.5.3.3 for one-way shear, and
-the same 420 MPa in practice (ACI Table 20.2.2.4(a) prints it; CIRSOC C 22.6.3.2
-explains it). A reference difference, not a numeric one.
-
-Second, and this one is numeric, Table 22.6.5.2:
-
-* ACI 318-19 (SI) Table 22.6.5.2 prints ``(0.17 + 0.33/beta)*lambda_s*lambda*
-  sqrt(f'c)`` for (b) and ``(0.17 + 0.083*alpha_s*d/b_o)*lambda_s*lambda*
-  sqrt(f'c)`` for (c).
-* CIRSOC 201-25 Table 22.6.5.2 prints ``0.17*(1 + 2/beta)*...`` for (b), which
-  expands to ``0.17 + 0.34/beta``, and ``0.083*(2 + alpha_s*d/b_o)*...`` for
-  (c), which expands to ``0.166 + 0.083*alpha_s*d/b_o``.
-* ACI 318-19 (in-lb) Table 22.6.5.2 prints ``(2 + 4/beta)`` and
-  ``(2 + alpha_s*d/b_o)``.
-
-Row (a), ``0.33*lambda_s*lambda*sqrt(f'c)``, is identical, and so is the whole
-of Table 22.6.6.1 — where ACI 318-19 SI itself writes rows (c) and (d) in the
-same factored form CIRSOC uses in Table 22.6.5.2. The gap is below 2.5 percent,
-but it is real: when Phase 2 lands, the Table 22.6.5.2 coefficients have to
-reach the equations as a per-code registry datum, on the pattern of
-``stirrup_spacing_caps``, and never as a ``design_code`` string comparison. No
-other punching clause needs a hook, Table 22.6.6.1 least of all.
-
-Everything else in §22.6 was read side by side and matches: §22.6.1.2
-(``vn = vc``), §22.6.1.3 (``vn = vc + vs``), the 8.3 MPa ceiling on
-``sqrt(f'c)`` in §22.6.3.1, the critical sections of §22.6.4, the
-alpha_s of §22.6.5.3 (40 interior, 30 edge, 20 corner) and the strength
-condition of §8.5.1.1(d).
+Nonprestressed slabs, normalweight concrete, ordinary shear. The two
+standards share the section and demand calculation. Material limits and
+the coefficients of Table 22.6.5.2 are supplied by the registry. The
+reinforced exterior uses Table 22.6.6.1 instead.
 """
 
 from __future__ import annotations
@@ -50,6 +19,8 @@ from dataclasses import replace
 from mento.codes.aci_318_19.punching_sections import SectionGeometry, special_sections
 from typing import TYPE_CHECKING, cast
 
+from mento.codes.registry import design_code
+from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.punching_results import PunchingCheck, PunchingSection
 from mento.codes.aci_318_19.equations import punching as eq
 from mento.units import mm, inch, N, lbf, MPa, psi
@@ -105,14 +76,7 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
     return node
 
 
-def check_punching_CIRSOC_201_25(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
-    """Do not silently apply ACI coefficients to the CIRSOC table."""
-    supported_geometry(node)
-    punching_load(force)
-    raise NotImplementedError("CIRSOC 201-25 punching needs its Table 22.6.5.2 coefficients.")
-
-
-def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
+def check_punching(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
     """Unreinforced two-way shear only. Check the minimum fitting gross
     perimeter at d/2 (§22.6.4.1). For equal minima retain the highest DCR.
     """
@@ -153,6 +117,7 @@ def _section_check(
     lengths: tuple[float, ...],
     *,
     outer_capacity: float | None = None,
+    outer_row: str | None = None,
     geometry: SectionGeometry | None = None,
 ) -> PunchingCheck:
     imperial = p.unit == "inch"
@@ -168,18 +133,24 @@ def _section_check(
         else eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
     )
     alpha = eq.location_factor(4 - len(p.edges_reached))
-    capacity = concrete.phi_v * eq.concrete_shear_stress(
-        eq.max_concrete_strength_for_two_way_shear(fc, is_imperial=imperial),
-        beta,
-        alpha,
-        d,
-        p.length,
-        eq.size_effect_factor(d, is_imperial=imperial),
-        concrete.lambda_factor,
-        is_imperial=imperial,
-    )
-    if outer_capacity is not None:
-        capacity = outer_capacity
+    rules: PunchingRules = design_code(concrete).requires("punching_rules")(imperial)
+    if fc < rules.minimum_fc:
+        raise ValueError(f"{rules.edition} Table 19.2.1.1 requires at least {rules.minimum_fc:g} {S} for general use.")
+    fc_vc = eq.max_concrete_strength_for_two_way_shear(fc, is_imperial=imperial)
+    size = eq.size_effect_factor(d, is_imperial=imperial)
+    strengths: tuple[tuple[str, float], ...]
+    if outer_capacity is None:
+        nominal = eq.concrete_shear_limits(
+            fc_vc, beta, alpha, d, p.length, size, concrete.lambda_factor, rules.coefficients
+        )
+        strengths = tuple((row, concrete.phi_v * value) for row, value in zip("abc", nominal, strict=True))
+        table = "22.6.5.2"
+    else:
+        if outer_row not in ("a", "e"):
+            raise ValueError("An exterior check requires the reinforcement system's row.")
+        strengths = ((outer_row, outer_capacity),)
+        table = "22.6.6.1"
+    capacity = min(value for _, value in strengths)
     V, mx, my = eq.net_section_actions(
         float(force.V_z.to(F).magnitude),
         float(force.M_x.to(F * L).magnitude),
@@ -243,6 +214,12 @@ def _section_check(
     x, y = points[stresses.index(peak)]
     section = PunchingSection(
         method=method,
+        edition=rules.edition,
+        strength_table=table,
+        strength_rows=tuple((row, value * S) for row, value in strengths),
+        governing_rows=tuple(row for row, value in strengths if math.isclose(value, capacity, rel_tol=1e-12)),
+        lambda_s=size,
+        fc_for_vc=fc_vc * S,
         column_model=node.column_model or "rectangular",
         equivalent_side=geometry.sides[0] * L
         if geometry and geometry.name == "column" and node.column_model == "equivalent_square"
@@ -286,3 +263,9 @@ def _section_check(
         DCR=abs(peak) / capacity,
         section=section,
     )
+
+
+# Keep the previous import paths. The registered material selects the edition
+# even when the caller uses one of the historical function names.
+check_punching_ACI_318_19 = check_punching
+check_punching_CIRSOC_201_25 = check_punching

@@ -170,6 +170,12 @@ def show_check(result: "PunchingCheck") -> None:
     x, y = p.vertex
     location = ", ".join(p.edges) or "closed"
     status = "above limit" if result.DCR > 1 else "within shear limit"
+    if p.strength_rows:
+        rows_text = " · ".join(f"({k}) {v:~P.5f}" for k, v in p.strength_rows)
+        _show(
+            f"**{p.edition} · Table {p.strength_table}** · Governing {', '.join(p.governing_rows)}\n\n"
+            f"Design stresses including φ · {rows_text} · λs = {p.lambda_s:.5f}"
+        )
     if p.column_model == "circular_arc":
         _show("**Research only.** Round contour with tangent legs. Moment transfer on arcs needs independent review.")
     elif p.equivalent_side is not None:
@@ -207,12 +213,19 @@ def show_design(result: "PunchingDesign") -> None:
         f"**Preliminary punching design · {result.status}**",
         f"Bare DCR {result.bare.DCR:.5f} ({result.bare.combination}).",
     ]
+    if result.bare.section and result.bare.section.edition:
+        parts.append(
+            f"{result.bare.section.edition} · Bare table {result.bare.section.strength_table}, "
+            f"row {', '.join(result.bare.section.governing_rows)}. Reinforced table 22.6.6.1."
+        )
     if result.issues:
         parts.append("**Review** " + ", ".join(result.issues))
     if result.advisories:
         parts.append("Advisories " + ", ".join(result.advisories))
     if result.layout is not None:
         p = result.layout
+        if p.steel_grade:
+            parts.append(f"{p.steel_grade} · fyt {p.f_yt:~P.2f}.")
         parts.append(
             f"{p.system}, {p.lines} lines of {p.legs_per_line}, diameter {p.diameter:~P.3f}. "
             f"First {p.first:~P.3f}, pitch {p.spacing:~P.4f}, maximum {result.s_max:~P.4f}."

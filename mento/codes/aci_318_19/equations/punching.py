@@ -1,13 +1,7 @@
 """Two-way (punching) shear equations of ACI 318-19 and CIRSOC 201-25.
 
-CIRSOC 201-25 reprints Chapter 22.6 and §8.4 under the same numbering, and the
-two codes share the punching checker. One thing they print differently reaches
-this module, and only one: the (b) and (c) expressions of Table 22.6.5.2, noted
-in :func:`concrete_shear_stress`. Those coefficients have to arrive as data
-from the code's registry entry, the way ``stirrup_spacing_caps`` already does —
-never from a comparison against a design-code string, which
-``tests/architecture/test_architecture_boundaries.py`` forbids. That entry is
-not written yet: the function holds the two ACI editions as printed.
+The registry supplies each edition's coefficients for Table 22.6.5.2.
+The direct equation API defaults to ACI for compatibility.
 
 Per ADR-0005 these are free functions over plain floats. Two unit systems, one
 per set of published coefficients:
@@ -52,6 +46,7 @@ __all__ = [
     "side_ratio",
     "max_concrete_strength_for_two_way_shear",
     "concrete_shear_stress",
+    "concrete_shear_limits",
     "moment_fraction_by_flexure",
     "moment_fraction_by_shear",
     "direct_shear_stress",
@@ -207,6 +202,33 @@ def max_concrete_strength_for_two_way_shear(f_c: float, *, is_imperial: bool = F
     return min(f_c, cap)
 
 
+# Table 22.6.5.2 expanded into (a, b0, b1, c0, c1).
+# Row b = b0 + b1/beta. Row c = c0 + c1*alpha_s*d/b_0.
+ACI_SI = (0.33, 0.17, 0.33, 0.17, 0.083)
+ACI_US = (4.0, 2.0, 4.0, 2.0, 1.0)
+CIRSOC_SI = (0.33, 0.17, 0.34, 0.166, 0.083)
+
+
+def concrete_shear_limits(
+    f_c: float,
+    beta: float,
+    alpha_s: float,
+    d: float,
+    b_0: float,
+    lambda_s: float,
+    lambda_factor: float,
+    coefficients: tuple[float, float, float, float, float],
+) -> tuple[float, float, float]:
+    """ACI 318-19 / CIRSOC 201-25 Table 22.6.5.2, rows (a)–(c) before phi. Supply limited f_c."""
+    a, first_b, second_b, first_c, second_c = coefficients
+
+    def stress(coefficient: float) -> float:
+        """Apply the common factors of ACI 318-19 / CIRSOC 201-25 Table 22.6.5.2."""
+        return coefficient * lambda_s * lambda_factor * math.sqrt(f_c)
+
+    return stress(a), stress(first_b + second_b / beta), stress(first_c + second_c * alpha_s * d / b_0)
+
+
 def concrete_shear_stress(
     f_c: float,
     beta: float,
@@ -231,10 +253,8 @@ def concrete_shear_stress(
     CIRSOC 201-25 Tabla 22.6.5.2 is in SI and keeps the factored form,
     ``0.17*(1 + 2/beta)`` and ``0.083*(2 + alpha_s*d/b_o)``: 0.34/beta against
     0.33/beta, and 0.166 against 0.17. The gap is small but real, and those
-    coefficients are the per-code datum this module needs from the registry.
-    It is not wired yet: this function has the two ACI editions only. The
-    datum is scoped to this table alone, because Table 22.6.6.1 prints the
-    factored form in ACI 318-19 SI and in CIRSOC 201-25 alike.
+    coefficients are passed to concrete_shear_limits by the registry-backed checker.
+    Reinforced sections have their own table, 22.6.6.1.
 
     Args:
         f_c: Specified concrete compressive strength (MPa, or psi), already
@@ -250,15 +270,9 @@ def concrete_shear_stress(
     Returns:
         v_c (MPa, or psi).
     """
-    if is_imperial:
-        a = 4.0
-        b = 2 + 4 / beta
-        c = 2 + alpha_s * d / b_0
-    else:
-        a = 0.33
-        b = 0.17 + 0.33 / beta
-        c = 0.17 + 0.083 * alpha_s * d / b_0
-    return min(a, b, c) * lambda_s * lambda_factor * math.sqrt(f_c)
+    return min(
+        concrete_shear_limits(f_c, beta, alpha_s, d, b_0, lambda_s, lambda_factor, ACI_US if is_imperial else ACI_SI)
+    )
 
 
 def moment_fraction_by_flexure(b_1: float, b_2: float) -> float:
