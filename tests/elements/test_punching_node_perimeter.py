@@ -255,7 +255,7 @@ class TestRefusals:
     def test_a_node_with_openings_is_refused(self, slab, sp_column):
         opening = Opening(shape="rectangular", x=60 * cm, y=0 * cm, b=20 * cm, h=20 * cm)
         node = PunchingNode(slab, sp_column, PunchingForces(label="o", V_z=500 * kN), openings=[opening])
-        with pytest.raises(NotImplementedError, match="no critical perimeter deducts them yet"):
+        with pytest.raises(NotImplementedError, match="use check"):
             node.critical_perimeter(10 * cm)
 
     def test_a_node_with_free_edges_is_asked_which_ones_the_legs_reach(self, slab, sp_column):

@@ -48,6 +48,10 @@ def design_punching_ACI_318_19(
     bar_area: Quantity | None,
 ) -> PunchingDesign:
     """One common layout for all combinations, without changing the bare check snapshot."""
+    if node.openings or node.capital is not None:
+        raise NotImplementedError(
+            "Use check() for openings and capitals. Reinforcement layout across voids or steps needs separate verification."
+        )
     if system not in ("studs", "stirrups"):
         raise ValueError("Use studs or stirrups.")
     studs = system == "studs"

@@ -809,17 +809,17 @@ class TestPunchingCheckWiring:
         node = PunchingNode(slab=bare_slab, column=col_interior, forces=f1)
         assert node.check().d.to("mm").magnitude == pytest.approx(209.0)
 
-    def test_a_capital_is_refused_until_phase_3(self, slab, col_interior, f1):
+    def test_capital_uses_two_sections(self, slab, col_interior, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1, capital=cap)
-        with pytest.raises(NotImplementedError, match="Phase 3"):
-            node.check()
+        result = node.check()
+        assert [r.section.reference for r in result.section_checks] == ["column", "shear_cap"]
 
-    def test_an_opening_is_refused_until_phase_3(self, slab, col_interior, f1):
+    def test_opening_reduces_resisting_perimeter(self, slab, col_interior, f1):
         op = Opening(shape="rectangular", x=60 * cm, y=0 * cm, b=40 * cm, h=40 * cm)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1, openings=[op])
-        with pytest.raises(NotImplementedError, match="Phase 3"):
-            node.check()
+        result = node.check()
+        assert result.b_0 < result.section.gross_length
 
     def test_the_node_keeps_every_combination_and_returns_their_envelope(self, slab, col_interior, monkeypatch):
         """The wiring around the equations, exercised without them.

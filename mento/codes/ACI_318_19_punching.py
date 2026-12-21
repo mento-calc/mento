@@ -46,6 +46,8 @@ condition of §8.5.1.1(d).
 from __future__ import annotations
 
 import math
+from dataclasses import replace
+from mento.codes.aci_318_19.punching_sections import SectionGeometry, special_sections
 from typing import TYPE_CHECKING, cast
 
 from mento.punching_results import PunchingCheck, PunchingSection
@@ -80,7 +82,7 @@ def punching_load(force: "PunchingForces") -> "PunchingForces":
 
 
 def supported_geometry(node: "PunchingNode") -> "PunchingNode":
-    """Refuse the geometry whose perimeter rules are not written yet.
+    """Guard codes that have not implemented openings and thickness changes.
 
     A capital and an opening both change the critical section rather than only
     the numbers on it, so ignoring one would not be conservative — it would be
@@ -97,15 +99,9 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
       centroid tangent to the opening is ineffective.
     """
     if node.capital is not None:
-        raise NotImplementedError(
-            "A capital changes which critical perimeters have to be checked; that arrives in Phase 3 "
-            "of docs/architecture/punching-roadmap.md."
-        )
+        raise NotImplementedError("This design code has no implementation of a capital.")
     if node.openings:
-        raise NotImplementedError(
-            "An opening near the column removes part of the critical perimeter; that arrives in Phase 3 "
-            "of docs/architecture/punching-roadmap.md."
-        )
+        raise NotImplementedError("This design code has no implementation of opening reductions.")
     return node
 
 
@@ -120,7 +116,6 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> 
     """Unreinforced two-way shear only. Check the minimum fitting straight
     perimeter at d/2 (§22.6.4.1). For equal minima retain the highest DCR.
     """
-    supported_geometry(node)
     punching_load(force)
     if len({side[-1] for side in node.edges}) != len(node.edges):
         raise NotImplementedError("Opposite free edges are outside this punching check.")
@@ -131,6 +126,12 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> 
     for depth in (node.slab.d_x, node.slab.d_y):
         if not (math.isfinite(h) and 0 < float(depth.to(unit).magnitude) < h):
             raise ValueError("Effective depth in each direction must lie between zero and slab thickness.")
+    if node.openings or node.capital is not None:
+        cases = tuple(
+            _section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in special_sections(node, unit)
+        )
+        worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
+        return replace(worst, section_checks=cases)
     options = node.fitting_perimeters(node.slab.d_avg / 2)
     perimeters = [section.floats(unit) for section in options]
     if not perimeters:
@@ -150,15 +151,18 @@ def _section_check(
     lengths: tuple[float, ...],
     *,
     outer_capacity: float | None = None,
+    geometry: SectionGeometry | None = None,
 ) -> PunchingCheck:
     imperial = p.unit == "inch"
     L, F, S = (inch, lbf, psi) if imperial else (mm, N, MPa)
     concrete = cast("Concrete_ACI_318_19", node.slab.concrete)
     fc = float(concrete.f_c.to(S).magnitude)
-    d = float(node.slab.d_avg.to(L).magnitude)
-    if not (math.isfinite(fc) and fc > 0 and p.pieces == 1 and p.length > 0):
+    d = geometry.d if geometry else float(node.slab.d_avg.to(L).magnitude)
+    if not (math.isfinite(fc) and fc > 0 and (geometry is not None or p.pieces == 1) and p.length > 0):
         raise ValueError("Check needs positive concrete strength and one continuous perimeter.")
     beta = eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
+    if geometry is not None:
+        beta = eq.side_ratio(*geometry.sides)
     alpha = eq.location_factor(4 - len(p.edges_reached))
     capacity = concrete.phi_v * eq.concrete_shear_stress(
         eq.max_concrete_strength_for_two_way_shear(fc, is_imperial=imperial),
@@ -189,6 +193,8 @@ def _section_check(
         raise ValueError("Choose corner_method explicitly: slab_axes_v11 or principal_axes_421_20.")
     method = node.corner_method if is_corner else "slab_axes_v11"
     assert method is not None
+    jxy = 0.0
+    product = d * p.I_xy
     if method == "principal_axes_421_20":
         angle, jx, jy, gx, gy = eq.corner_axes_421(*eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy), p.vertices)
     else:
@@ -197,7 +203,12 @@ def _section_check(
             # CRSI (5.16) and v11 for polygonal sections.
             jx, jy, _ = eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy)
         else:
-            jx, jy, _ = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
+            jx, jy, product = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
+            # Opening-induced asymmetry on closed/U sections. Keep the slab-axis
+            # fractions, solve the full tensor. Explicit corner choices remain unchanged.
+            if not is_corner and p.length < p.located_length and abs(product) > 1e-12 * math.sqrt(jx * jy):
+                method = "coupled_tensor"
+                jxy = product
         gx = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_y, p.width_x))
         gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
     c, s = math.cos(angle), math.sin(angle)
@@ -206,7 +217,7 @@ def _section_check(
     for x, y in p.vertices:
         dx, dy = x - p.x_G, y - p.y_G
         stresses.append(
-            eq.shear_stress_uncoupled(direct, gx, first, gy, second, jx, jy, c * dx + s * dy, -s * dx + c * dy)
+            eq.shear_stress_coupled(direct, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)
         )
     if not all(math.isfinite(v) for v in stresses):
         raise ValueError("Non-finite shear stress.")
@@ -214,6 +225,16 @@ def _section_check(
     x, y = p.vertices[stresses.index(peak)]
     section = PunchingSection(
         method=method,
+        reference=geometry.name if geometry else ("reinforcement" if outer_capacity is not None else "column"),
+        gross_length=p.located_length * L,
+        active_openings=geometry.active if geometry else (),
+        gross_segments=tuple(
+            ((a * L, b * L), (x1 * L, y1 * L)) for (a, b), (x1, y1) in (geometry.gross if geometry else p.segments)
+        ),
+        resisting_segments=tuple(((a * L, b * L), (x1 * L, y1 * L)) for (a, b), (x1, y1) in p.segments),
+        pressure_area=p.enclosed_area * L**2,
+        pressure_centroid=(p.enclosed_centroid[0] * L, p.enclosed_centroid[1] * L),
+        J_xy_slab=product * L**4,
         edges=p.edges_reached,
         centroid=(p.x_G * L, p.y_G * L),
         vertex=(x * L, y * L),

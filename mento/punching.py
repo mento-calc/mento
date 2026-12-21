@@ -400,20 +400,27 @@ class Opening:
 @dataclass
 class Capital:
     """
-    Column capital (drop panel) for punching shear.
+    Rectangular thickening centred on the column and trimmed at free slab edges.
 
     Parameters
     ----------
     b : Quantity — capital width in x-direction
     h : Quantity — capital width in y-direction
-    thickness : Quantity — capital depth below slab soffit
+    thickness : Quantity — additional depth below slab soffit
+    kind : shear_cap or drop_panel. The latter also checks span and thickness criteria.
+    span_x, span_y : governing centre-to-centre spans for a drop panel.
     """
 
     b: Quantity
     h: Quantity
     thickness: Quantity
+    kind: Literal["shear_cap", "drop_panel"] = "shear_cap"
+    span_x: Quantity | None = None
+    span_y: Quantity | None = None
 
     def __post_init__(self) -> None:
+        if self.kind not in ("shear_cap", "drop_panel"):
+            raise ValueError("Choose shear_cap or drop_panel.")
         if self.thickness.to("mm").magnitude <= 0:
             raise ValueError("Capital thickness must be positive")
 
@@ -711,7 +718,7 @@ class PunchingNode:
 
         Raises:
             NotImplementedError: For a circular column, or a node with openings,
-                which no perimeter deducts yet.
+                whose effective perimeters are available via check().
             TypeError: For ``edges`` given as a single string.
             ValueError: For ``edges`` left out on a node that declares free
                 edges, for a side in ``edges`` with no free edge declared on
@@ -724,9 +731,7 @@ class PunchingNode:
             )
         if self.openings:
             raise NotImplementedError(
-                "This node has openings, and no critical perimeter deducts them yet: the one built here "
-                "would be longer than the one that resists. Openings arrive in Phase 3 of "
-                "docs/architecture/punching-roadmap.md."
+                "For openings use check() and inspect section_checks. A gross perimeter omits the opening reductions."
             )
         return build_critical_perimeter(
             self.column.b,
@@ -830,8 +835,9 @@ class PunchingNode:
         second._corner_method = "principal_axes_421_20"
         a, b = first.check(), second.check()
         if not any(
-            result.section is not None and len(result.section.edges) == 2
+            case.section is not None and len(case.section.edges) == 2
             for result in (*first.punching_checks, *second.punching_checks)
+            for case in result.section_checks or (result,)
         ):
             raise ValueError("No governing L section for a corner comparison.")
         crossings = tuple(

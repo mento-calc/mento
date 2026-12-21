@@ -166,8 +166,16 @@ def show_check(result: "PunchingCheck") -> None:
     x, y = p.vertex
     location = ", ".join(p.edges) or "closed"
     status = "above limit" if result.DCR > 1 else "within shear limit"
+    if result.section_checks:
+        rows = ["| Reference | Gross | Effective | d | DCR |", "|---|---:|---:|---:|---:|"]
+        for r in result.section_checks:
+            if r.section:
+                rows.append(
+                    f"| {r.section.reference} | {r.section.gross_length:~P.2f} | {r.b_0:~P.2f} | {r.d:~P.2f} | {r.DCR:.5f} |"
+                )
+        _show("\n".join(rows))
     _show(
-        f"**{result.combination or 'unlabelled'}** · `{p.method}` · {location}\n\n"
+        f"**{result.combination or 'unlabelled'}** · `{p.method}` · {location} · {p.reference}\n\n"
         f"Perimeter {result.b_0:~P.2f}, effective depth {result.d:~P.2f}, "
         f"net shear {p.V_net:~P.2f}. Signed peak {p.signed_stress:~P.4f} at ({x:~P.2f}, {y:~P.2f}).\n\n"
         f"**DCR {result.DCR:.5f}** ({status}). Design shear strength {result.v_c:~P.4f}. "

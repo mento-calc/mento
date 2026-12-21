@@ -49,7 +49,8 @@ class PunchingSection:
     """Governing section. Positions from O, moments at G in slab axes.
 
     Stresses are signed. Angle in radians counterclockwise from slab x to
-    calculation x. Fractions and J refer to calculation axes.
+    calculation x. Fractions and J refer to calculation axes. J_xy_slab is the product
+    before rotation. active_openings uses 1-based indices in node input order.
     """
 
     method: str
@@ -68,6 +69,14 @@ class PunchingSection:
     direct: Quantity
     candidate_lengths: tuple[Quantity, ...]
     vertex_stresses: tuple[tuple[Quantity, Quantity, Quantity], ...]
+    reference: str = "column"
+    gross_length: Quantity | None = None
+    active_openings: tuple[int, ...] = ()
+    gross_segments: tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...] = ()
+    resisting_segments: tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...] = ()
+    pressure_area: Quantity | None = None
+    pressure_centroid: tuple[Quantity, Quantity] | None = None
+    J_xy_slab: Quantity | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +96,8 @@ class PunchingCheck:
     DCR: float
     combination: str = ""
     section: PunchingSection | None = None
+    # One level only. Individual checks for the same load, including the non-governing section.
+    section_checks: tuple[PunchingCheck, ...] = ()
 
 
 @dataclass(frozen=True)
