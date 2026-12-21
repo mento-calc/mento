@@ -6,7 +6,8 @@ from collections.abc import Collection
 from itertools import combinations
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Literal, Mapping, Optional, Tuple
+from pathlib import Path
+from typing import Any, Literal, Mapping, Optional, Tuple
 
 from mento.units import Quantity
 
@@ -913,6 +914,33 @@ class PunchingNode:
             bar_area=bar_area,
             steel_grade=steel_grade,
         )
+
+    def plot_results(self, *, compare: bool = False, design_options: dict[str, Any] | None = None) -> Any:
+        """Return a fresh plan and stress diagram without changing saved check results.
+
+        Pass compare=True for both corner methods, or supply design() arguments
+        to show the reinforced outer perimeter. The returned figure supports savefig().
+        """
+        from mento.plots.punching_check import plot_results
+
+        return plot_results(self, compare=compare, design_options=design_options)
+
+    def punching_results_detailed_doc(
+        self,
+        filename: str | Path,
+        *,
+        title: str = "Verificación de punzonado",
+        compare: bool = False,
+        design_options: dict[str, Any] | None = None,
+    ) -> Path:
+        """Write a Spanish Word calculation note for this node, recomputed on a copy."""
+        from mento.reports.punching_doc import PunchingReport
+
+        report = PunchingReport(title)
+        report.check(self, compare=compare)
+        if design_options is not None:
+            report.reinforcement(self, design_options)
+        return report.save(filename)
 
     def plot(self) -> None:
         """Display a plan-view of the punching node geometry.
