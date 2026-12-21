@@ -873,7 +873,7 @@ class TestEquationStubs:
     def test_the_module_declares_equations(self, module):
         assert _public_equations(module), f"{module.__name__} declares no equations"
 
-    @pytest.mark.parametrize("module", [aci_punching_eq, en_punching_eq], ids=["aci", "en"])
+    @pytest.mark.parametrize("module", [en_punching_eq], ids=["en"])
     def test_no_stub_returns_a_number(self, module):
         for function in _public_equations(module):
             n_args = len(inspect.signature(function).parameters)

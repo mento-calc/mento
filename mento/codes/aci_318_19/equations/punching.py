@@ -3,16 +3,11 @@
 CIRSOC 201-25 reprints Chapter 22.6 and §8.4 under the same numbering, and the
 two codes share the punching checker. One thing they print differently reaches
 this module, and only one: the (b) and (c) expressions of Table 22.6.5.2, noted
-in :func:`concrete_shear_stress`. When that table is implemented its
-coefficients have to arrive as data from the code's registry entry, the way
-``stirrup_spacing_caps`` already does — never from a comparison against a
-design-code string, which ``tests/test_architecture_boundaries.py`` forbids.
-
-**Not implemented yet.** This module is the shape of Phase 2, not its content:
-every function below is the signature its clause asks for, with the units each
-argument is expected in, and a body that raises. The formulas are being
-recreated from a validated Calcpad sheet and land one at a time, each with the
-worked example that checks it.
+in :func:`concrete_shear_stress`. Those coefficients have to arrive as data
+from the code's registry entry, the way ``stirrup_spacing_caps`` already does —
+never from a comparison against a design-code string, which
+``tests/architecture/test_architecture_boundaries.py`` forbids. That entry is
+not written yet: the function holds the two ACI editions as printed.
 
 Per ADR-0005 these are free functions over plain floats. Two unit systems, one
 per set of published coefficients:
@@ -21,78 +16,148 @@ per set of published coefficients:
 - imperial — lb, in, psi, lb·in
 
 ACI publishes separately rounded coefficients for the two (``0.33√f'c`` in MPa
-against ``4√f'c`` in psi), so a function whose coefficients differ takes an
-``imperial: bool`` and works in either. The unit *system* is a parameter; the
-units within it are fixed and stated per argument.
+against ``4√f'c`` in psi), so a function whose coefficients differ takes the
+``is_imperial`` keyword of the package and works in either. The unit *system*
+is a parameter; the units within it are fixed and stated per argument.
 
 Geometry — where the critical section runs, how long it is, and where its
 centroid sits once an opening or a free edge has clipped it — is not here. It
-belongs to the element, which hands this module a length and a section modulus
+belongs to the element, which hands this module the section's integrals
 already computed; see :mod:`mento.punching`.
+
+Axes and signs: x and y lie in the slab, right-handed with z up, and a point of
+the section is measured from the section's centroid. ``V_u`` is positive when
+the column pushes the slab up. The moments ``M_sc_x`` and ``M_sc_y`` are the
+ones the column applies to the slab, right-handed about x and y and taken at
+the section's centroid: a positive ``M_sc_x`` raises the stress on the +y side
+and a positive ``M_sc_y`` on the -x side.
 """
 
 from __future__ import annotations
 
-_NOT_YET = "ACI 318-19 punching equations are not implemented yet (Phase 2 of docs/architecture/punching-roadmap.md)."
+import math
+from collections.abc import Sequence
+
+# lambda_s: note (i) of Table 22.6.5.2 sends two-way shear to Eq. 22.5.5.1.3,
+# the one one-way shear uses, so the one function serves both. It is the same
+# in CIRSOC 201-25, cap included. Not covered yet: §22.6.6.2 of both codes
+# permits lambda_s = 1.0 when the slab carries stirrups or headed studs that
+# meet its conditions (a) or (b).
+from mento.codes.aci_318_19.equations.shear import size_effect_factor
+
+__all__ = [
+    "critical_section_offset",
+    "size_effect_factor",
+    "location_factor",
+    "side_ratio",
+    "max_concrete_strength_for_two_way_shear",
+    "concrete_shear_stress",
+    "moment_fraction_by_flexure",
+    "moment_fraction_by_shear",
+    "direct_shear_stress",
+    "polar_moments_tensor",
+    "polar_moments_projected",
+    "polar_moments_plan",
+    "shear_stress_coupled",
+    "shear_stress_uncoupled",
+    "governing_shear_stress",
+]
+
+# A 2x2 system whose determinant falls below this fraction of J_x*J_y is taken
+# as singular: the section is a straight line and has no lever for one moment.
+_SINGULAR = 1e-12
 
 
 def critical_section_offset(d: float) -> float:
-    """Distance from the column face to the critical section, ACI 318-19 §22.6.4.1 / CIRSOC 201-25 §22.6.4.1.
+    """Distance from the column face to the critical section — ACI 318-19 / CIRSOC 201-25 §22.6.4.1.
 
-    Identical in both codes: the perimeter b_0 is placed so that it is a minimum
-    but need not come closer than d/2 to the column, the loaded area, or a
-    change of thickness. §22.6.4.1.1 (straight sides for a square or rectangular
-    column) and §22.6.4.1.2 (a circular column taken as an equivalent square)
-    are also the same in both.
-
-    Args:
-        d: effective depth [mm | in].
-
-    Returns:
-        The offset [mm | in]. Half the effective depth, in either unit system.
-    """
-    raise NotImplementedError(_NOT_YET)
-
-
-def size_effect_factor(d: float, imperial: bool = False) -> float:
-    """λ_s, the size effect factor, ACI 318-19 Eq. (22.5.5.1.3) / CIRSOC 201-25 ec. (22.5.5.1.3).
-
-    The same factor one-way shear uses, reached from note [i] of Table 22.6.5.2
-    in both codes, and identical in both — cap included. One-way shear already
-    implements it in
-    :func:`mento.codes.aci_318_19.equations.shear.size_effect_factor`; this stub
-    should reuse it rather than grow a second copy.
-
-    Not covered here: §22.6.6.2 of both codes *permits* λ_s = 1.0 when the slab
-    carries stirrups or smooth headed studs meeting its conditions (a) or (b),
-    the stirrup one being A_v/s >= 0.17*sqrt(f_c)*b_0/f_yt.
+    The clause locates the section so that b_o is a minimum, but "need not be
+    closer than d/2" to the faces of the column, load or reaction area (a),
+    or to a change in slab thickness (b). This is that d/2; which section
+    governs is the caller's search, not this function's. Identical in both
+    codes, as are §22.6.4.1.1 (straight sides for a square or rectangular
+    column) and §22.6.4.1.2 (a circular column may be taken as a square of
+    equal area).
 
     Args:
-        d: effective depth [mm | in].
-        imperial: work in (lb, in, psi) instead of (N, mm, MPa).
+        d: Effective depth, the average of the two directions of §22.6.2.1
+            (mm, or in).
 
     Returns:
-        λ_s, dimensionless and not greater than 1.0.
+        d/2 (mm, or in). Same expression in both unit systems.
     """
-    raise NotImplementedError(_NOT_YET)
+    return d / 2
 
 
-def location_factor(position: str) -> float:
-    """α_s, the factor for the column's position in the slab, ACI 318-19 §22.6.5.3 / CIRSOC 201-25 §22.6.5.3.
+def location_factor(continuous_sides: int) -> float:
+    """alpha_s from the sides of continuous slab around the section — ACI 318-19 / CIRSOC 201-25 §22.6.5.3.
 
-    40 for interior columns, 30 for edge columns and 20 for corner columns — the
-    same three numbers in both codes. ACI 318-19 R22.6.5.3 and CIRSOC 201-25
-    C 22.6.5.3 both add what the labels mean: a critical section with the slab
-    continuous on four, three and two sides respectively, which is a property of
-    the geometry rather than a free choice.
+    The clause names the column: 40 interior, 30 edge, 20 corner, the same
+    three numbers in both codes. ACI 318-19 R22.6.5.3 and CIRSOC 201-25
+    C 22.6.5.3 say those names mean critical sections with a continuous slab
+    on four, three and two sides, and that count is what this takes. The
+    column's position is then read off the critical section that governs, not
+    declared on the column.
 
     Args:
-        position: ``"interior"``, ``"edge"`` or ``"corner"``.
+        continuous_sides: Sides of the critical section in continuous slab:
+            4, 3 or 2.
 
     Returns:
-        α_s, dimensionless.
+        alpha_s, dimensionless. Same value in both unit systems.
+
+    Raises:
+        ValueError: For any other count, which the clause gives no value for.
     """
-    raise NotImplementedError(_NOT_YET)
+    alpha_s = {4: 40.0, 3: 30.0, 2: 20.0}
+    if continuous_sides not in alpha_s:
+        raise ValueError(
+            f"alpha_s is defined for a critical section with continuous slab on 4, 3 or 2 sides "
+            f"(ACI 318-19 §22.6.5.3 and R22.6.5.3), not {continuous_sides!r}."
+        )
+    return alpha_s[continuous_sides]
+
+
+def side_ratio(side_1: float, side_2: float) -> float:
+    """beta, the ratio of the long to the short side — ACI 318-19 Table 22.6.5.2, note (ii).
+
+    The sides are those of the column, concentrated load or reaction area. For
+    other shapes R22.6.5.2 takes the longest overall dimension of the effective
+    loaded area over the largest dimension perpendicular to it; the caller
+    measures those two and passes them here.
+
+    Args:
+        side_1: One side (mm, or in).
+        side_2: The other side, in the same unit. Order does not matter.
+
+    Returns:
+        beta, dimensionless and never below 1.
+
+    Raises:
+        ValueError: If a side is not positive.
+    """
+    if not (side_1 > 0 and side_2 > 0):
+        raise ValueError(f"beta needs two positive sides (ACI 318-19 Table 22.6.5.2), got {side_1!r} and {side_2!r}.")
+    return max(side_1, side_2) / min(side_1, side_2)
+
+
+def max_concrete_strength_for_two_way_shear(f_c: float, *, is_imperial: bool = False) -> float:
+    """Concrete strength usable for v_c in two-way shear — ACI 318-19 / CIRSOC 201-25 §22.6.3.1.
+
+    The clause, the same in both codes, limits sqrt(f'c) to 8.3 MPa (100 psi) "to calculate v_c for
+    two-way shear". It is returned as the f'c whose root is that limit,
+    8.3² = 68.89 MPa (10,000 psi), so :func:`concrete_shear_stress` takes it
+    unchanged. The limit is for v_c only: the maximum v_u of Table 22.6.6.3
+    and the stud minimum of §22.6.8.3 take the specified f'c.
+
+    Args:
+        f_c: Specified concrete compressive strength (MPa, or psi).
+
+    Returns:
+        f'c for v_c (MPa, or psi).
+    """
+    cap = 100.0**2 if is_imperial else 8.3**2
+    return min(f_c, cap)
 
 
 def concrete_shear_stress(
@@ -102,138 +167,342 @@ def concrete_shear_stress(
     d: float,
     b_0: float,
     lambda_s: float,
-    lambda_factor: float = 1.0,
-    imperial: bool = False,
+    lambda_factor: float,
+    *,
+    is_imperial: bool = False,
 ) -> float:
-    """v_c, the two-way concrete shear stress, ACI 318-19 Table 22.6.5.2 / CIRSOC 201-25 Tabla 22.6.5.2.
+    """Two-way concrete shear stress v_c without shear reinforcement — ACI 318-19 Table 22.6.5.2.
 
-    The least of the three expressions in the table governs. Row (a) is
-    ``0.33*λ_s*λ*sqrt(f_c)`` (``4*λ_s*λ*sqrt(f_c)`` in psi) in both codes.
+    The least of (a), (b) and (c), each written the way its edition prints
+    it, and the two editions do not print the same form. The in-lb edition
+    factors (b) and (c): ``(2 + 4/beta)`` and ``(2 + alpha_s*d/b_o)``. The SI
+    edition writes them as sums: ``(0.17 + 0.33/beta)`` and
+    ``(0.17 + 0.083*alpha_s*d/b_o)``, not ``0.17*(1 + 2/beta)`` and
+    ``0.083*(2 + alpha_s*d/b_o)``. Both are coded as printed (p. 416 of each
+    edition), so neither result is a conversion of the other.
 
-    CIRSOC 201-25 Tabla 22.6.5.2 differs in how it prints (b) and (c). It keeps
-    the factored form of the in-lb edition, ``0.17*(1 + 2/β)*λ_s*λ*sqrt(f_c)``
-    and ``0.083*(2 + α_s*d/b_0)*λ_s*λ*sqrt(f_c)``, where ACI 318-19 SI rounds
-    the two terms separately into ``(0.17 + 0.33/β)*λ_s*λ*sqrt(f_c)`` and
-    ``(0.17 + 0.083*α_s*d/b_0)*λ_s*λ*sqrt(f_c)``. (The ACI in-lb edition prints
-    ``(2 + 4/β)`` and ``(2 + α_s*d/b_0)``, which is what CIRSOC converted.) The
-    gap is small — 0.34/β against 0.33/β, and 0.166 against 0.17 — but it is
-    real, so these coefficients are the per-code datum this module needs from
-    the registry.
-
-    The datum has to be scoped to Table 22.6.5.2 alone, not to some general "new
-    form or old form" flag, because ACI 318-19 SI is not consistent with itself:
-    its own Table 22.6.6.1 prints the factored ``0.17*(1 + 2/β)`` and
-    ``0.083*(2 + α_s*d/b_0)``, exactly as CIRSOC 201-25 does in both tables. So
-    Table 22.6.6.1 is identical in the two codes and needs no datum at all.
-
-    Not applied by the signature: §22.6.3.1 of both codes limits sqrt(f_c) to
-    8.3 MPa (100 psi) for two-way v_c, so the implementation takes
-    ``min(sqrt(f_c), 8.3)`` — in this table and in Table 22.6.6.1 alike.
+    CIRSOC 201-25 Tabla 22.6.5.2 is in SI and keeps the factored form,
+    ``0.17*(1 + 2/beta)`` and ``0.083*(2 + alpha_s*d/b_o)``: 0.34/beta against
+    0.33/beta, and 0.166 against 0.17. The gap is small but real, and those
+    coefficients are the per-code datum this module needs from the registry.
+    It is not wired yet: this function has the two ACI editions only. The
+    datum is scoped to this table alone, because Table 22.6.6.1 prints the
+    factored form in ACI 318-19 SI and in CIRSOC 201-25 alike.
 
     Args:
-        f_c: concrete compressive strength [MPa | psi].
-        beta: ratio of the long to the short side of the column, dimensionless.
-        alpha_s: the location factor of :func:`location_factor`.
-        d: effective depth [mm | in].
-        b_0: length of the critical perimeter [mm | in].
-        lambda_s: the size effect factor of :func:`size_effect_factor`.
-        lambda_factor: λ, the lightweight concrete factor of §19.2.4 in both
-            codes (§19.2.4.3: λ = 1.0 for normalweight concrete, the only case
-            mento supports).
-        imperial: work in (lb, in, psi) instead of (N, mm, MPa).
+        f_c: Specified concrete compressive strength (MPa, or psi), already
+            limited by :func:`max_concrete_strength_for_two_way_shear`; its
+            root is used as given.
+        beta: Ratio of long to short side, from :func:`side_ratio`.
+        alpha_s: From :func:`location_factor`.
+        d: Effective depth (mm, or in).
+        b_0: Perimeter of the critical section (mm, or in).
+        lambda_s: Size effect factor, from :func:`size_effect_factor`.
+        lambda_factor: Lightweight concrete factor lambda, §19.2.4.
 
     Returns:
-        v_c [MPa | psi].
+        v_c (MPa, or psi).
     """
-    raise NotImplementedError(_NOT_YET)
+    if is_imperial:
+        a = 4.0
+        b = 2 + 4 / beta
+        c = 2 + alpha_s * d / b_0
+    else:
+        a = 0.33
+        b = 0.17 + 0.33 / beta
+        c = 0.17 + 0.083 * alpha_s * d / b_0
+    return min(a, b, c) * lambda_s * lambda_factor * math.sqrt(f_c)
 
 
 def moment_fraction_by_flexure(b_1: float, b_2: float) -> float:
-    """γ_f, the moment fraction carried in flexure, ACI 318-19 Eq. (8.4.2.2.2) / CIRSOC 201-25 ec. (8.4.2.2.2).
+    """Fraction of M_sc transferred by flexure gamma_f — ACI 318-19 Eq. (8.4.2.2.2) / CIRSOC 201-25 ec. (8.4.2.2.2).
 
-    ``γ_f = 1 / (1 + (2/3)*sqrt(b_1/b_2))``, the same in both codes. The clause
-    is §8.4.2.2.2.
-
-    Two neighbouring clauses, also identical in both codes, are not covered
-    here: Table 8.4.2.2.3 gives the effective slab width b_slab that γ_f*M_sc has
-    to be resisted within, and Table 8.4.2.2.4 allows γ_f to be increased in the
-    cases it lists, with γ_v following from the modified value.
+    ``gamma_f = 1/(1 + (2/3)*sqrt(b_1/b_2))``: 0.6 for a square section, the
+    same in both codes. Two neighbouring clauses, also identical in both, are
+    not applied here: Table 8.4.2.2.3 gives the effective slab width b_slab
+    that gamma_f*M_sc has to be resisted within, and the increase of
+    §8.4.2.2.4 (Table 8.4.2.2.4) is a separate permission.
 
     Args:
-        b_1: width of the critical section measured in the direction of the span
-            the moment acts in [mm | in].
-        b_2: width of the critical section measured perpendicular to it [mm | in].
+        b_1: Dimension of the critical section measured in the direction of
+            the span for which moments are determined (mm, or in). For a
+            moment about x the span runs along y, so b_1 is the section's
+            width along y.
+        b_2: Dimension of the critical section perpendicular to b_1 (mm, or in).
 
     Returns:
-        γ_f, dimensionless.
+        gamma_f, dimensionless. Same expression in both unit systems.
     """
-    raise NotImplementedError(_NOT_YET)
+    if not (b_1 > 0 and b_2 > 0):
+        raise ValueError(f"gamma_f needs two positive widths (ACI 318-19 Eq. 8.4.2.2.2), got {b_1!r} and {b_2!r}.")
+    return 1 / (1 + (2 / 3) * math.sqrt(b_1 / b_2))
 
 
 def moment_fraction_by_shear(gamma_f: float) -> float:
-    """γ_v, the moment fraction carried in shear, ACI 318-19 Eq. (8.4.4.2.2) / CIRSOC 201-25 ec. (8.4.4.2.2).
+    """Fraction of M_sc transferred by eccentricity of shear gamma_v — ACI 318-19 Eq. (8.4.4.2.2) / CIRSOC 201-25 ec. (8.4.4.2.2).
 
-    ``γ_v = 1 − γ_f``, identical in both codes. Both apply it at the centroid of
-    the critical section, which is what makes the lever arms of
-    :func:`shear_stress` centroidal rather than measured from the column.
+    Identical in both codes, which apply it at the centroid of the critical
+    section: that is what makes the coordinates of :func:`shear_stress_coupled`
+    centroidal rather than measured from the column.
 
     Args:
-        gamma_f: the flexural fraction of :func:`moment_fraction_by_flexure`.
+        gamma_f: The flexural fraction, from :func:`moment_fraction_by_flexure`.
 
     Returns:
-        γ_v = 1 − γ_f, dimensionless.
+        gamma_v = 1 - gamma_f, dimensionless.
     """
-    raise NotImplementedError(_NOT_YET)
+    return 1 - gamma_f
 
 
-def shear_stress(
-    V_u: float,
-    b_0: float,
-    d: float,
+def direct_shear_stress(V_u: float, b_0: float, d: float) -> float:
+    """Two-way shear stress without moment transfer v_uv — ACI 318-19 §22.6.1.4.
+
+    §22.6.1.4 has two-way shear resisted by a section of depth d along the
+    critical perimeter b_o. v_uv is the factored shear over that area, which
+    the notation of Chapter 2 defines "without moment transfer". The stress
+    from gamma_v*M_sc is added to it under §8.4.4.2.
+
+    Args:
+        V_u: Factored shear transferred at the section (N, or lb). Its sign is
+            kept, so a stress that reverses comes back negative.
+        b_0: Perimeter of the critical section (mm, or in).
+        d: Effective depth (mm, or in).
+
+    Returns:
+        v_uv = V_u/(b_o*d) (MPa, or psi). Same expression in both unit systems.
+    """
+    return V_u / (b_0 * d)
+
+
+# J_c. R8.4.4.2.3 calls it the property "analogous to polar moment of inertia"
+# and prints it for an interior column only; for other sections the published
+# practice disagrees on the through-depth (d³) term. The three rules below are
+# kept apart, each named after where it comes from, and none is the default.
+#
+# The inputs are integrals along the critical section, in the slab's axes and
+# about the section's centroid, with the second moments named by the axis they
+# are ABOUT: I_x = ∫(y − y_G)² dl weighs distances along y. So J_x, the one
+# that pairs with a moment about x, takes its d³ term from the length that
+# runs along y.
+
+
+def polar_moments_tensor(
+    d: float, I_x: float, I_y: float, I_xy: float, Q_xx: float, Q_yy: float, Q_xy: float
+) -> tuple[float, float, float]:
+    """J_c with the d³ term resolved on each side's direction — for ACI 318-19 R8.4.4.2.3.
+
+    R8.4.4.2.3's interior J_c is ``d(c_1+d)³/6 + (c_1+d)d³/6 + d(c_2+d)(c_1+d)²/2``.
+    Its first and last terms are d times the second moment of the line; the
+    middle one is ``ℓ*d³/12`` of each face that runs along the lever arm. This
+    rule writes that term as ``(d³/12)*Σ ℓ t⊗t``, the tangent tensor ``Q``, so
+    it turns with the axes like the plan term does and adds a product term:
+
+        J_x  = d*I_x  + (d³/12)*Q_yy
+        J_y  = d*I_y  + (d³/12)*Q_xx
+        J_xy = d*I_xy + (d³/12)*Q_xy
+
+    No ACI document prints it for a general polygon. Where every side runs
+    along x or y it is R8.4.4.2.3, CRSI Table 5.11 and
+    :func:`polar_moments_projected`, term by term.
+
+    Args:
+        d: Effective depth (mm, or in).
+        I_x: ∫(y - y_G)² dl along the section (mm³, or in³).
+        I_y: ∫(x - x_G)² dl (mm³, or in³).
+        I_xy: ∫(x - x_G)(y - y_G) dl (mm³, or in³).
+        Q_xx: Σ Δx²/ℓ over the straight sides (mm, or in).
+        Q_yy: Σ Δy²/ℓ (mm, or in).
+        Q_xy: Σ Δx*Δy/ℓ (mm, or in).
+
+    Returns:
+        ``(J_x, J_y, J_xy)`` (mm⁴, or in⁴).
+    """
+    through_depth = d**3 / 12
+    return d * I_x + through_depth * Q_yy, d * I_y + through_depth * Q_xx, d * I_xy + through_depth * Q_xy
+
+
+def polar_moments_projected(
+    d: float, I_x: float, I_y: float, I_xy: float, proj_x: float, proj_y: float
+) -> tuple[float, float, float]:
+    """J_c with the d³ term on projected lengths — ACI 421.1R-92 Eq. (B-2), for ACI 318-19 R8.4.4.2.3.
+
+    ACI 421.1R-92 App. B (p. 421.1R-11) gives the octagon beyond the shear
+    reinforcement a d³ term ``ℓ_x2*d³/6``: (d³/12) times Σ|Δx|, the length the
+    section runs along x. CRSI Table 5.13 does the same for circles:
+
+        J_x  = d*I_x  + (d³/12)*Σ|Δy|
+        J_y  = d*I_y  + (d³/12)*Σ|Δx|
+        J_xy = d*I_xy
+
+    Σ|Δx| is not a tensor: it holds only in the axes it was measured in, so
+    an inclined side counts more here than in :func:`polar_moments_tensor`.
+
+    Args:
+        d: Effective depth (mm, or in).
+        I_x: ∫(y - y_G)² dl along the section (mm³, or in³).
+        I_y: ∫(x - x_G)² dl (mm³, or in³).
+        I_xy: ∫(x - x_G)(y - y_G) dl (mm³, or in³).
+        proj_x: Σ|Δx|, the length the section runs along x (mm, or in).
+        proj_y: Σ|Δy|, the length it runs along y (mm, or in).
+
+    Returns:
+        ``(J_x, J_y, J_xy)`` (mm⁴, or in⁴).
+    """
+    through_depth = d**3 / 12
+    return d * I_x + through_depth * proj_y, d * I_y + through_depth * proj_x, d * I_xy
+
+
+def polar_moments_plan(d: float, I_x: float, I_y: float, I_xy: float) -> tuple[float, float, float]:
+    """J_c without the d³ term — CRSI Eq. (5.16), for ACI 318-19 R8.4.4.2.3.
+
+    CRSI (2020) Eq. (5.16), p. 5-23, takes ``(J_c)_x = d*Σ(ℓ/3)(y_i² + y_i*y_j + y_j²)``
+    for polygonal sections, which is d times the line's second moment and
+    nothing through the depth; it calls the result conservative (p. 5-24):
+
+        J_x = d*I_x,   J_y = d*I_y,   J_xy = d*I_xy
+
+    Args:
+        d: Effective depth (mm, or in).
+        I_x: ∫(y - y_G)² dl along the section (mm³, or in³).
+        I_y: ∫(x - x_G)² dl (mm³, or in³).
+        I_xy: ∫(x - x_G)(y - y_G) dl (mm³, or in³).
+
+    Returns:
+        ``(J_x, J_y, J_xy)`` (mm⁴, or in⁴).
+    """
+    return d * I_x, d * I_y, d * I_xy
+
+
+def shear_stress_coupled(
+    v_uv: float,
     gamma_v_x: float,
     M_sc_x: float,
-    c_x: float,
-    J_c_x: float,
     gamma_v_y: float,
     M_sc_y: float,
-    c_y: float,
-    J_c_y: float,
+    J_x: float,
+    J_y: float,
+    J_xy: float,
+    x: float,
+    y: float,
 ) -> float:
-    """v_u, the factored shear stress at the critical point, ACI 318-19 §8.4.4.2.3 / CIRSOC 201-25 §8.4.4.2.3.
+    """Factored shear stress v_u at a point, both moments together — ACI 318-19 §8.4.4.2.3.
 
-    The direct stress plus the contribution of each unbalanced moment, evaluated
-    at the point of the critical section farthest from its centroid.
+    The clause asks only that the stress from gamma_v*M_sc "vary linearly
+    about the centroid of the critical section". Of all linear fields
+    ``v = v_uv + g_x*x + g_y*y``, this is the one that solves the section's
+    own J for both moments at once, also when there is a product term J_xy:
 
-    The clause itself only says, in both codes, that the stress varies linearly
-    about the centroid; the closed form lives in the commentary — ACI 318-19
-    R8.4.4.2.3 and CIRSOC 201-25 C 8.4.4.2.3 — as
-    ``v_u,AB = v_uv + γ_v*M_sc*c_AB/J_c`` and ``v_u,CD = v_uv − γ_v*M_sc*c_CD/J_c``.
+        [[J_y, J_xy], [J_xy, J_x]] * [g_x, g_y] = [-gamma_v_y*M_sc_y, gamma_v_x*M_sc_x]
 
-    CIRSOC 201-25 C 8.4.4.2.3 differs, and wrongly: it prints a minus sign in
-    *both* expressions, so its v_u,AB contradicts its own Figura C 8.4.4.2.3,
-    where AB is the face the moment adds to. Follow the ACI sign; do not copy
-    the CIRSOC one. J_c for an interior column is given in the same commentary
-    of both codes.
+    Integrating vertical stress alone recovers the two prescribed moment
+    shares for every load pair with the coupled plan rule (J = d*I).
+    A depth term changes the recovered vector. Individual components can
+    even increase or appear on an unloaded axis. For the tensor rule, a
+    supplementary horizontal traction -z*(g dot t)*t closes the balance
+    on each wall collectively, with z measured from mid-depth and t the
+    unit tangent. This is a modelling hypothesis, not part of the vertical
+    stress returned here. Projected lengths coincide with this tensor on
+    axis-aligned sides only. All three rules recover the vertical force.
+
+    With J_xy = 0 it is R8.4.4.2.3's ``v_uv + gamma_v*M_sc*c/J_c`` for each
+    moment, summed. The moment about x takes its arm along y, and the one
+    about y its arm along x.
 
     Args:
-        V_u: factored shear transferred to the slab [N | lb] — the ``V_z`` of
-            the load combination, see ``docs/source/user_guide/local_axes.rst``.
-            Referred, like M_sc, to the centroidal axis c-c of the critical
-            section.
-        b_0: length of the critical perimeter [mm | in].
-        d: effective depth [mm | in].
-        gamma_v_x: γ_v for the moment about x, from :func:`moment_fraction_by_shear`.
-        M_sc_x: unbalanced moment transferred about x [N·mm | lb·in].
-        c_x: distance from the centroid of the critical section to the point
-            being checked, measured along x [mm | in].
-        J_c_x: the section property analogous to a polar moment of inertia,
-            about x [mm⁴ | in⁴].
-        gamma_v_y: γ_v for the moment about y.
-        M_sc_y: unbalanced moment transferred about y [N·mm | lb·in].
-        c_y: distance to the point being checked, along y [mm | in].
-        J_c_y: the section property about y [mm⁴ | in⁴].
+        v_uv: Stress without moment transfer, from :func:`direct_shear_stress`
+            (MPa, or psi).
+        gamma_v_x: gamma_v of the moment about x (its b_1 runs along y).
+        M_sc_x: Moment about x at the centroid of the section (N·mm, or lb·in).
+        gamma_v_y: gamma_v of the moment about y (its b_1 runs along x).
+        M_sc_y: Moment about y at the centroid of the section (N·mm, or lb·in).
+        J_x: J_c that pairs with the moment about x (mm⁴, or in⁴).
+        J_y: J_c that pairs with the moment about y (mm⁴, or in⁴).
+        J_xy: Product term (mm⁴, or in⁴). Which of the ``polar_moments_*``
+            rules gives these three is the caller's choice.
+        x: The point's coordinate along x, from the centroid (mm, or in).
+        y: The point's coordinate along y, from the centroid (mm, or in).
 
     Returns:
-        v_u [MPa | psi].
+        v_u at (x, y), with its sign (MPa, or psi). Same expression in both
+        unit systems.
+
+    Raises:
+        ValueError: If the 2x2 system is singular or not positive definite,
+            as for a section that is one straight line.
     """
-    raise NotImplementedError(_NOT_YET)
+    det = J_x * J_y - J_xy * J_xy
+    if not (J_x > 0 and J_y > 0 and det > _SINGULAR * J_x * J_y):
+        raise ValueError(
+            f"The critical section's J matrix [[J_y, J_xy], [J_xy, J_x]] is singular or not positive "
+            f"definite (J_x = {J_x!r}, J_y = {J_y!r}, J_xy = {J_xy!r}): the section has no lever for the "
+            f"moment transfer of ACI 318-19 §8.4.4.2.3."
+        )
+    m_x = gamma_v_x * M_sc_x
+    m_y = gamma_v_y * M_sc_y
+    g_x = (-m_y * J_x - m_x * J_xy) / det
+    g_y = (m_x * J_y + m_y * J_xy) / det
+    return v_uv + g_x * x + g_y * y
+
+
+def shear_stress_uncoupled(
+    v_uv: float,
+    gamma_v_x: float,
+    M_sc_x: float,
+    gamma_v_y: float,
+    M_sc_y: float,
+    J_x: float,
+    J_y: float,
+    x: float,
+    y: float,
+) -> float:
+    """Factored shear stress v_u at a point, each moment on its own axis — ACI 318-19 R8.4.4.2.3.
+
+    ``v = v_uv + gamma_v_x*M_sc_x*y/J_x - gamma_v_y*M_sc_y*x/J_y``: R8.4.4.2.3
+    applied about each axis and summed, which is :func:`shear_stress_coupled`
+    with J_xy taken as 0. Where the section has a product term (an L at a
+    corner) this field does not give back the moments it is loaded with.
+    ETABS computes this one at corners, where it sets I23 = 0.
+
+    Args:
+        v_uv: Stress without moment transfer, from :func:`direct_shear_stress`
+            (MPa, or psi).
+        gamma_v_x: gamma_v of the moment about x (its b_1 runs along y).
+        M_sc_x: Moment about x at the centroid of the section (N·mm, or lb·in).
+        gamma_v_y: gamma_v of the moment about y (its b_1 runs along x).
+        M_sc_y: Moment about y at the centroid of the section (N·mm, or lb·in).
+        J_x: J_c that pairs with the moment about x (mm⁴, or in⁴).
+        J_y: J_c that pairs with the moment about y (mm⁴, or in⁴).
+        x: The point's coordinate along x, from the centroid (mm, or in).
+        y: The point's coordinate along y, from the centroid (mm, or in).
+
+    Returns:
+        v_u at (x, y), with its sign (MPa, or psi).
+
+    Raises:
+        ValueError: If J_x or J_y is not positive.
+    """
+    return shear_stress_coupled(v_uv, gamma_v_x, M_sc_x, gamma_v_y, M_sc_y, J_x, J_y, 0.0, x, y)
+
+
+def governing_shear_stress(stresses: Sequence[float]) -> float:
+    """v_u of a critical section, the stress of largest magnitude — ACI 318-19 §8.4.4.2.1.
+
+    Chapter 2 defines v_u as the "maximum factored two-way shear stress
+    calculated around the perimeter of a given critical section". The field is
+    linear along each straight side, so its extremes sit at the vertices: pass
+    the stresses there. The largest |v| comes back with its sign, so a side
+    where the stress reverses is not read as a positive one. On a tie the
+    first in the list is kept.
+
+    Args:
+        stresses: v_u at each vertex (MPa, or psi).
+
+    Returns:
+        The governing v_u, signed (MPa, or psi).
+
+    Raises:
+        ValueError: If no stress is given.
+    """
+    if not stresses:
+        raise ValueError("The governing v_u of ACI 318-19 §8.4.4.2.1 needs the stress at one vertex at least.")
+    return max(stresses, key=abs)

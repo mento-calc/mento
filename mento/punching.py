@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
+from itertools import combinations
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal, Mapping, Optional, Tuple
@@ -12,6 +14,7 @@ from mento.column import Column
 from mento.forces import Forces
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
+from mento.punching_perimeter import CriticalPerimeter, build_critical_perimeter
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
 from mento.units import mm, cm, inch, kNm
@@ -642,6 +645,126 @@ class PunchingNode:
     @property
     def id(self) -> int:
         return self._id
+
+    def critical_perimeter(
+        self,
+        offset: Quantity,
+        *,
+        corners: str = "straight",
+        chords: int = 32,
+        edges: Optional[Collection[str]] = None,
+    ) -> CriticalPerimeter:
+        """The perimeter ``offset`` away from the column faces.
+
+        The node's counterpart of a section's ``A_x`` or ``I_y``: the design
+        code passes the parameters and composes its own quantities from the
+        result (``b_o`` and ``J_c``, ``u_1`` and ``W_1``). The node builds the
+        one perimeter it is asked for and never picks among candidates. It
+        runs around the column, not around a capital.
+
+        Args:
+            offset: Distance from the column faces to the perimeter, a length.
+            corners: ``"straight"``, or ``"round"`` for quarter circles of
+                radius ``offset`` around the column corners.
+            chords: Chords per quarter circle, for round corners.
+            edges: The declared free edges the legs run to, by side, such as
+                ``("+x",)``; ``()`` is the closed ring. The declared edges
+                left out still decide
+                :attr:`~mento.punching_perimeter.CriticalPerimeter.fits`.
+                :meth:`free_edge_subsets` lists every choice. Required on a
+                node that declares free edges: which ones the governing
+                section reaches is the design code's rule, and the ring is
+                the longer, unsafe answer. A node with no free edge needs no
+                ``edges``.
+
+        Returns:
+            The perimeter, its lengths in the unit of the column's ``b``.
+
+        Raises:
+            NotImplementedError: For a circular column, or a node with openings,
+                which no perimeter deducts yet.
+            TypeError: For ``edges`` given as a single string.
+            ValueError: For ``edges`` left out on a node that declares free
+                edges, for a side in ``edges`` with no free edge declared on
+                the node, or for all four sides at once.
+        """
+        if self.column.shape != "rectangular":
+            raise NotImplementedError(
+                f"critical_perimeter builds around a rectangular column only; this node's column is "
+                f"{self.column.shape}. The perimeter of a circular column is not written yet."
+            )
+        if self.openings:
+            raise NotImplementedError(
+                "This node has openings, and no critical perimeter deducts them yet: the one built here "
+                "would be longer than the one that resists. Openings arrive in Phase 3 of "
+                "docs/architecture/punching-roadmap.md."
+            )
+        return build_critical_perimeter(
+            self.column.b,
+            self.column.h,
+            offset,
+            corners=corners,
+            chords=chords,
+            edges=self.edges,
+            reach=self._selected_edges(edges),
+        )
+
+    def _selected_edges(self, edges: object) -> Tuple[str, ...]:
+        """The sides in ``edges``, each one a free edge declared on this node.
+
+        Leaving ``edges`` out is the closed ring, which on a node with free
+        edges is longer than the perimeter that resists: the caller has to say
+        which edges the legs reach, ``()`` included.
+        """
+        if edges is None:
+            if self.edges:
+                raise ValueError(
+                    f"This node declares the free edges {tuple(self.edges)}: say which of them the legs of "
+                    f"the perimeter run to, with edges=() for the closed ring. Left out, the ring comes back "
+                    f"longer than the perimeter that resists, so b_o is too large and the stress too low. "
+                    f"free_edge_subsets() lists every choice; which one governs is the design code's rule."
+                )
+            return ()
+        if isinstance(edges, str) or not isinstance(edges, Collection):
+            raise TypeError(f"edges takes a sequence of sides, such as ('+x',), got {edges!r}.")
+        for side in edges:
+            if side not in self.edges:
+                raise ValueError(
+                    f"edges selects among the free edges declared on the node, {tuple(self.edges)}; "
+                    f"{side!r} is not one of them."
+                )
+        return tuple(edges)
+
+    def free_edge_subsets(self) -> Tuple[Tuple[str, ...], ...]:
+        """Every choice of declared free edges that a perimeter's legs can run to.
+
+        From none, the closed ring, to all of them: fewer sides first, each
+        choice in the order ``+x, -x, +y, -y``. Each one is an ``edges`` for
+        :meth:`critical_perimeter`, which refuses only the four sides at once
+        because they leave no perimeter. Which one governs is the design
+        code's rule, not the node's.
+        """
+        sides = tuple(self.edges)
+        return tuple(subset for size in range(len(sides) + 1) for subset in combinations(sides, size))
+
+    def fitting_perimeters(
+        self, offset: Quantity, *, corners: str = "straight", chords: int = 32
+    ) -> Tuple[CriticalPerimeter, ...]:
+        """All contours that fit in the slab at the given offset, in subset order.
+
+        Reaching four edges leaves no line. An empty result means no contour
+        fits. Separate pieces and one-leg contours are retained for inspection.
+        This is a geometric filter only. It neither ranks candidates nor checks
+        resistance. A capital needs separate perimeters at changes of depth.
+        """
+        if self.capital is not None:
+            raise NotImplementedError("A capital needs separate perimeters at changes of depth.")
+        candidates = (
+            self.critical_perimeter(offset, corners=corners, chords=chords, edges=sides)
+            for sides in self.free_edge_subsets()
+            if len(sides) < 4
+        )
+        return tuple(candidate for candidate in candidates if candidate.fits)
 
     def check(self) -> PunchingCheck:
         """Check every load combination and return the governing result.

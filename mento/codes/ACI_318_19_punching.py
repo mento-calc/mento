@@ -124,6 +124,6 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> 
     punching_load(force)
     raise NotImplementedError(
         "The ACI 318-19 punching check is not implemented yet: Phase 2 of "
-        "docs/architecture/punching-roadmap.md. The geometry, the reinforcement and the result type are "
-        "in place; the equations of mento.codes.aci_318_19.equations.punching are not."
+        "docs/architecture/punching-roadmap.md. The elementary equations are available. "
+        "The governing section and the complete resistance check are not implemented."
     )
