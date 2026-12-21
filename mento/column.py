@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -37,6 +38,10 @@ class Column:
                     f"Column {name} must be a length Quantity, got {value!r}. A Column takes shape, b and h "
                     "only: the free edges are declared on the node, PunchingNode(..., edges={...})."
                 )
+            if name == "b" or self.shape == "rectangular":
+                length = value.to("mm").magnitude
+                if not math.isfinite(length) or length <= 0:
+                    raise ValueError(f"Column {name} must be finite and positive, got {value!r}.")
 
     def __repr__(self) -> str:
         shape_str = self.shape.capitalize()

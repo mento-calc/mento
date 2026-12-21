@@ -1,3 +1,4 @@
+from dataclasses import replace
 import inspect
 import math
 from unittest.mock import patch
@@ -124,10 +125,17 @@ class TestColumn:
     def test_repr_circular(self):
         assert repr(Column(shape="circular", b=50 * cm)) == "Column(Circular, d=50.0 cm)"
 
-    def test_default_b_h_zero(self):
-        col = Column(shape="rectangular")
-        assert col.b.to("cm").magnitude == pytest.approx(0)
-        assert col.h.to("cm").magnitude == pytest.approx(0)
+    @pytest.mark.parametrize("shape,side", [("rectangular", "b"), ("rectangular", "h"), ("circular", "b")])
+    @pytest.mark.parametrize("value", [0, -1, math.nan, math.inf, -math.inf])
+    def test_required_dimensions_are_positive_and_finite(self, shape, side, value):
+        dims = {"b": 40 * cm, "h": 50 * cm}
+        dims[side] = value * inch
+        with pytest.raises(ValueError, match=f"Column {side}"):
+            Column(shape=shape, **dims)
+
+    def test_missing_rectangular_height(self):
+        with pytest.raises(ValueError, match="Column h"):
+            Column(shape="rectangular", b=40 * cm)
 
 
 # ---------------------------------------------------------------------------
@@ -871,3 +879,37 @@ class TestEquationStubs:
             n_args = len(inspect.signature(function).parameters)
             with pytest.raises(NotImplementedError, match="punching-roadmap"):
                 function(*([0.0] * n_args))
+
+
+class TestJointReference:
+    def test_relabel(self, slab, col_interior):
+        joint = PunchingForces(label="A", V_z=500 * kN, M_x=30 * kNm, M_y=-10 * kNm)
+        moved = joint.about(100 * mm, -5 * cm)
+        copy = replace(moved, label="B")
+        assert copy.moments_about == moved.moments_about
+        assert copy.M_x.to("kN*m").magnitude == pytest.approx(55)
+        assert copy.M_y.to("kN*m").magnitude == pytest.approx(40)
+        with pytest.raises(ValueError, match="Combination 'B'"):
+            PunchingNode(slab, col_interior, copy)
+
+    def test_cancellation(self, slab, col_interior, f1):
+        back = f1.about(0.1 * cm, 1 * inch).about(0.2 * cm, 0 * mm).about(-0.3 * cm, -25.4 * mm)
+        PunchingNode(slab, col_interior, back)
+        assert back.moments_about == (0 * mm, 0 * mm)
+
+    def test_small_real_displacement(self, slab, col_interior, f1):
+        with pytest.raises(ValueError, match="column centroid"):
+            PunchingNode(slab, col_interior, f1.about(1e-15 * mm, 0 * mm))
+
+    @pytest.mark.parametrize("empty", [[], ()])
+    def test_no_combinations(self, slab, col_interior, empty):
+        with pytest.raises(ValueError, match="at least one PunchingForces"):
+            PunchingNode(slab, col_interior, empty)
+        assert PunchingNode._last_id == 0
+
+    def test_opposite_edges(self, slab, col_interior, f1):
+        edges = {"+x": 0 * cm, "-x": 0 * cm}
+        node = PunchingNode(slab, col_interior, f1, edges=edges)
+        assert node.edges == edges
+        with pytest.raises(NotImplementedError):
+            node.check()

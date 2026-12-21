@@ -416,6 +416,18 @@ def _require_quantity(name: str, value: object, dimension: str, what: str) -> No
         raise ValueError(f"{name} must be finite, got {value!r}.")
 
 
+def _translated_coordinate(origin: Quantity, step: Quantity) -> Quantity:
+    """Round only cancellation noise, in the units of the latest increment."""
+    previous = origin.to(step.units)
+    result: Quantity = step + previous
+    a, b = float(previous.magnitude), float(step.magnitude)
+    # Four representable steps allow for conversion and the preceding addition.
+    # Never round a displacement from zero, however small.
+    if (a < 0 < b or b < 0 < a) and abs(result.magnitude) <= 4 * math.ulp(max(abs(a), abs(b))):
+        return 0 * step.units
+    return result
+
+
 @dataclass(frozen=True, kw_only=True)
 class PunchingForces:
     """The actions the columns apply to the slab at a punching node, for one load combination.
@@ -468,7 +480,13 @@ class PunchingForces:
     V_z: Quantity
     M_x: Quantity = 0 * kNm
     M_y: Quantity = 0 * kNm
-    moments_about: Tuple[Quantity, Quantity] = field(default=(0 * mm, 0 * mm), init=False)
+    # An init field lets dataclasses.replace preserve the reference on relabel.
+    _point: Tuple[Quantity, Quantity] = field(default_factory=lambda: (0 * mm, 0 * mm), repr=False)
+
+    @property
+    def moments_about(self) -> Tuple[Quantity, Quantity]:
+        """Reference of both moments relative to the column centroid."""
+        return self._point
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str):
@@ -500,12 +518,9 @@ class PunchingForces:
         """
         _require_quantity("x", x, "[length]", "a length")
         _require_quantity("y", y, "[length]", "a length")
-        moved = replace(self, M_x=self.M_x - self.V_z * y, M_y=self.M_y + self.V_z * x)
         x_0, y_0 = self.moments_about
-        # The point is not an __init__ field, so replace() resets it to O; set it
-        # the way a frozen dataclass sets a field after construction.
-        object.__setattr__(moved, "moments_about", (x + x_0, y + y_0))
-        return moved
+        point = (_translated_coordinate(x_0, x), _translated_coordinate(y_0, y))
+        return replace(self, M_x=self.M_x - self.V_z * y, M_y=self.M_y + self.V_z * x, _point=point)
 
 
 def _punching_forces(forces: object) -> list[PunchingForces]:
@@ -518,6 +533,8 @@ def _punching_forces(forces: object) -> list[PunchingForces]:
     each critical section itself, and would move them a second time.
     """
     given = list(forces) if isinstance(forces, (list, tuple)) else [forces]
+    if not given:
+        raise ValueError("PunchingNode requires at least one PunchingForces combination.")
     items: list[PunchingForces] = []
     for item in given:
         if isinstance(item, Forces):
