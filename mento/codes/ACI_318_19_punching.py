@@ -6,7 +6,7 @@ once, calls the float equations in
 :class:`~mento.punching_results.PunchingCheck`. It writes nothing back onto the
 node and builds no tables.
 
-Experimental ACI 318-19 check for rectangular supports in nonprestressed
+Experimental ACI 318-19 check for rectangular, circular and regular polygonal supports in nonprestressed
 slabs without shear reinforcement. The CIRSOC entry stays disabled.
 
 CIRSOC 201-25 shares the geometry, and every clause cited in this module carries
@@ -113,7 +113,7 @@ def check_punching_CIRSOC_201_25(node: "PunchingNode", force: "PunchingForces") 
 
 
 def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> PunchingCheck:
-    """Unreinforced two-way shear only. Check the minimum fitting straight
+    """Unreinforced two-way shear only. Check the minimum fitting gross
     perimeter at d/2 (§22.6.4.1). For equal minima retain the highest DCR.
     """
     punching_load(force)
@@ -126,7 +126,9 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "PunchingForces") -> 
     for depth in (node.slab.d_x, node.slab.d_y):
         if not (math.isfinite(h) and 0 < float(depth.to(unit).magnitude) < h):
             raise ValueError("Effective depth in each direction must lie between zero and slab thickness.")
-    if node.openings or node.capital is not None:
+    if node.column.shape == "rectangular" and node.column_model is not None:
+        raise ValueError("Rebuild the node for the new rectangular column without a column_model.")
+    if node.column.shape != "rectangular" or node.openings or node.capital is not None:
         cases = tuple(
             _section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in special_sections(node, unit)
         )
@@ -160,9 +162,11 @@ def _section_check(
     d = geometry.d if geometry else float(node.slab.d_avg.to(L).magnitude)
     if not (math.isfinite(fc) and fc > 0 and (geometry is not None or p.pieces == 1) and p.length > 0):
         raise ValueError("Check needs positive concrete strength and one continuous perimeter.")
-    beta = eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
-    if geometry is not None:
-        beta = eq.side_ratio(*geometry.sides)
+    beta = (
+        eq.side_ratio(*geometry.sides)
+        if geometry
+        else eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
+    )
     alpha = eq.location_factor(4 - len(p.edges_reached))
     capacity = concrete.phi_v * eq.concrete_shear_stress(
         eq.max_concrete_strength_for_two_way_shear(fc, is_imperial=imperial),
@@ -196,7 +200,13 @@ def _section_check(
     jxy = 0.0
     product = d * p.I_xy
     if method == "principal_axes_421_20":
-        angle, jx, jy, gx, gy = eq.corner_axes_421(*eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy), p.vertices)
+        widths = p.vertices
+        if p.arcs:
+            # Project the curved part as well as its end points on the two principal axes.
+            theta = 0.5 * math.atan2(-2 * p.I_xy, p.I_x - p.I_y)
+            a, b = math.cos(theta), math.sin(theta)
+            widths += p.arcs.extrema((a, b)) + p.arcs.extrema((-b, a))
+        angle, jx, jy, gx, gy = eq.corner_axes_421(*eq.polar_moments_plan(d, p.I_x, p.I_y, p.I_xy), widths)
     else:
         angle = 0.0
         if outer_capacity is not None:
@@ -213,8 +223,16 @@ def _section_check(
         gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
     c, s = math.cos(angle), math.sin(angle)
     first, second = mx * c + my * s, -mx * s + my * c
+    points = p.vertices
+    if p.arcs:
+        # Gradient in slab axes. A linear field on a circular quadrant can
+        # attain its maximum or minimum strictly between the end points.
+        def gradient(dx: float, dy: float) -> float:
+            return eq.shear_stress_coupled(0.0, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)
+
+        points += p.arcs.extrema((gradient(1.0, 0.0), gradient(0.0, 1.0)))
     stresses = []
-    for x, y in p.vertices:
+    for x, y in points:
         dx, dy = x - p.x_G, y - p.y_G
         stresses.append(
             eq.shear_stress_coupled(direct, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)
@@ -222,9 +240,16 @@ def _section_check(
     if not all(math.isfinite(v) for v in stresses):
         raise ValueError("Non-finite shear stress.")
     peak = eq.governing_shear_stress(stresses)
-    x, y = p.vertices[stresses.index(peak)]
+    x, y = points[stresses.index(peak)]
     section = PunchingSection(
         method=method,
+        column_model=node.column_model or "rectangular",
+        equivalent_side=geometry.sides[0] * L
+        if geometry and geometry.name == "column" and node.column_model == "equivalent_square"
+        else None,
+        arcs=tuple((p.arcs.radius * L, i * math.pi / 2, (i + 1) * math.pi / 2) for i in p.arcs.indices)
+        if p.arcs
+        else (),
         reference=geometry.name if geometry else ("reinforcement" if outer_capacity is not None else "column"),
         gross_length=p.located_length * L,
         active_openings=geometry.active if geometry else (),
@@ -249,7 +274,7 @@ def _section_check(
         beta=beta,
         direct=direct * S,
         candidate_lengths=tuple(length * L for length in lengths),
-        vertex_stresses=tuple((a * L, b * L, value * S) for (a, b), value in zip(p.vertices, stresses)),
+        vertex_stresses=tuple((a * L, b * L, value * S) for (a, b), value in zip(points, stresses)),
     )
     return PunchingCheck(
         label=force.label,

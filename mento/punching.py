@@ -632,6 +632,10 @@ class PunchingNode:
         :meth:`PunchingForces.about`.
     openings : list[Opening], optional
     capital : Capital, optional
+    column_model : str, optional
+        Choose "equivalent_square" for a circle or regular polygon, or
+        "circular_arc" for an experimental round perimeter on a circle.
+        Give edge distances from the actual support, before conversion.
     corner_method : str, optional
         For a governing L choose "slab_axes_v11" or "principal_axes_421_20".
         The choice applies to all combinations. Closed and U sections use slab axes.
@@ -655,12 +659,20 @@ class PunchingNode:
         capital: Optional[Capital] = None,
         *,
         edges: Optional[Mapping[str, Quantity]] = None,
+        column_model: Literal["equivalent_square", "circular_arc"] | None = None,
         corner_method: Literal["slab_axes_v11", "principal_axes_421_20"] | None = None,
     ) -> None:
         actions = _punching_forces(forces)
         free_edges = _free_edges(edges)
         if corner_method not in (None, "slab_axes_v11", "principal_axes_421_20"):
             raise ValueError("Unknown corner_method. Choose slab_axes_v11 or principal_axes_421_20.")
+        if column_model not in (None, "equivalent_square", "circular_arc"):
+            raise ValueError("Unknown column_model.")
+        if column_model is not None and column.shape == "rectangular":
+            raise ValueError("A rectangular column does not take a column_model.")
+        if column_model == "circular_arc" and column.shape != "circular":
+            raise ValueError("circular_arc requires a circular column.")
+        self._column_model = column_model
         self._corner_method = corner_method
         PunchingNode._last_id += 1
         self._id = PunchingNode._last_id
@@ -676,6 +688,11 @@ class PunchingNode:
     @property
     def id(self) -> int:
         return self._id
+
+    @property
+    def column_model(self) -> str | None:
+        """Explicit support idealization used for circular or polygonal checks."""
+        return self._column_model
 
     @property
     def corner_method(self) -> str | None:
@@ -717,7 +734,7 @@ class PunchingNode:
             The perimeter, its lengths in the unit of the column's ``b``.
 
         Raises:
-            NotImplementedError: For a circular column, or a node with openings,
+            NotImplementedError: For a nonrectangular column, or a node with openings,
                 whose effective perimeters are available via check().
             TypeError: For ``edges`` given as a single string.
             ValueError: For ``edges`` left out on a node that declares free
@@ -727,7 +744,7 @@ class PunchingNode:
         if self.column.shape != "rectangular":
             raise NotImplementedError(
                 f"critical_perimeter builds around a rectangular column only; this node's column is "
-                f"{self.column.shape}. The perimeter of a circular column is not written yet."
+                f"{self.column.shape}. Use check() with column_model and inspect section_checks."
             )
         if self.openings:
             raise NotImplementedError(

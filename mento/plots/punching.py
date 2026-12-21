@@ -32,10 +32,11 @@ def plot_punching_node(self: "PunchingNode") -> None:
     # Slab boundary: a free edge sits at its distance from the column face;
     # a side with none runs on to the edge of the view.
     edges = {side: distance.to("cm").magnitude for side, distance in self.edges.items()}
-    x_slab_max = b_col / 2 + edges["+x"] if "+x" in edges else extent
-    x_slab_min = -(b_col / 2 + edges["-x"]) if "-x" in edges else -extent
-    y_slab_max = h_col / 2 + edges["+y"] if "+y" in edges else extent
-    y_slab_min = -(h_col / 2 + edges["-y"]) if "-y" in edges else -extent
+    face = col.face_distances("cm")
+    x_slab_max = face["+x"] + edges["+x"] if "+x" in edges else extent
+    x_slab_min = -(face["-x"] + edges["-x"]) if "-x" in edges else -extent
+    y_slab_max = face["+y"] + edges["+y"] if "+y" in edges else extent
+    y_slab_min = -(face["-y"] + edges["-y"]) if "-y" in edges else -extent
 
     fig, ax = plt.subplots(figsize=(7, 7))
     ax.set_facecolor("white")
@@ -105,6 +106,10 @@ def plot_punching_node(self: "PunchingNode") -> None:
             edgecolor="black",
             facecolor="#808080",
             zorder=4,
+        )
+    elif col.shape == "regular_polygon":
+        col_patch = mpatches.Polygon(
+            list(col.polygon_vertices("cm")), linewidth=2, edgecolor="black", facecolor="#808080", zorder=4
         )
     else:
         col_patch = mpatches.Circle(

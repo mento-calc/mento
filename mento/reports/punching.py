@@ -137,6 +137,10 @@ def node_data(self: "PunchingNode") -> None:
     else:
         dims = f"$D$={_length(column.b, imperial)}"
 
+    if column.shape == "regular_polygon":
+        dims += f", {column.sides} sides, first vertex on +x"
+    if self.column_model:
+        dims += f", model `{self.column_model}`"
     header = f"**Punching node {self.id}** — {column.shape} column, {dims}."
 
     if self.edges:
@@ -166,6 +170,10 @@ def show_check(result: "PunchingCheck") -> None:
     x, y = p.vertex
     location = ", ".join(p.edges) or "closed"
     status = "above limit" if result.DCR > 1 else "within shear limit"
+    if p.column_model == "circular_arc":
+        _show("**Research only.** Round contour with tangent legs. Moment transfer on arcs needs independent review.")
+    elif p.equivalent_side is not None:
+        _show(f"Equivalent square side {p.equivalent_side:~P.3f}. Free edges remain in their physical positions.")
     if result.section_checks:
         rows = ["| Reference | Gross | Effective | d | DCR |", "|---|---:|---:|---:|---:|"]
         for r in result.section_checks:
@@ -175,7 +183,7 @@ def show_check(result: "PunchingCheck") -> None:
                 )
         _show("\n".join(rows))
     _show(
-        f"**{result.combination or 'unlabelled'}** · `{p.method}` · {location} · {p.reference}\n\n"
+        f"**{result.combination or 'unlabelled'}** · `{p.column_model}` · `{p.method}` · {location} · {p.reference}\n\n"
         f"Perimeter {result.b_0:~P.2f}, effective depth {result.d:~P.2f}, "
         f"net shear {p.V_net:~P.2f}. Signed peak {p.signed_stress:~P.4f} at ({x:~P.2f}, {y:~P.2f}).\n\n"
         f"**DCR {result.DCR:.5f}** ({status}). Design shear strength {result.v_c:~P.4f}. "

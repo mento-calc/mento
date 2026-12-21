@@ -51,6 +51,8 @@ class PunchingSection:
     Stresses are signed. Angle in radians counterclockwise from slab x to
     calculation x. Fractions and J refer to calculation axes. J_xy_slab is the product
     before rotation. active_openings uses 1-based indices in node input order.
+    The circular_arc model is exploratory. A vertex may be a stationary point
+    on a curved segment. Include both arcs and resisting_segments in plots.
     """
 
     method: str
@@ -77,6 +79,12 @@ class PunchingSection:
     pressure_area: Quantity | None = None
     pressure_centroid: tuple[Quantity, Quantity] | None = None
     J_xy_slab: Quantity | None = None
+    column_model: str = "rectangular"
+    equivalent_side: Quantity | None = None
+    # Straight legs are in resisting_segments. For curves, vertex_stresses
+    # includes interior stationary points. Each arc is (radius, start, end)
+    # about the column centre, in counterclockwise radians from +x.
+    arcs: tuple[tuple[Quantity, float, float], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,4 @@
-"""Locate straight sections, then deduct shadows. ACI 318-19 §§8.2.4–5 and 22.6.4."""
+"""Locate critical sections, then deduct shadows. ACI 318-19 §§8.2.4–5 and 22.6.4."""
 
 from __future__ import annotations
 
@@ -37,6 +37,12 @@ def _length(value: Quantity | None, unit: str, *, positive: bool = True) -> floa
     return x
 
 
+def _clearance(node: PunchingNode, v: Void, b: float, h: float) -> float:
+    if node.column.shape == "circular":
+        return v.gap(0.0, 0.0) - b / 2
+    return v.gap(b, h)
+
+
 def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, float]) -> list[Void]:
     holes = []
     for op in node.openings:
@@ -48,7 +54,7 @@ def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, 
             v = Void(x, y, r, r, True)
         else:
             raise ValueError("Unknown opening shape.")
-        if v.gap(b, h) <= 0:
+        if _clearance(node, v, b, h) <= 0:
             raise ValueError("An opening touching or intersecting the column needs a separate model.")
         ext = {"+x": x + v.a, "-x": -x + v.a, "+y": y + v.b, "-y": -y + v.b}
         if any(ext[k] >= bound for k, bound in limits.items()):
@@ -126,15 +132,52 @@ def _candidates(
     return options
 
 
+def _round_sections(
+    node: PunchingNode, unit: str, diameter: float, d: float, limits: dict[str, float]
+) -> list[SectionGeometry]:
+    """Research model with perpendicular end legs. No shadow or step on a curved section."""
+    if node.capital is not None or node.openings:
+        raise NotImplementedError("Use equivalent_square for circular columns with openings or capitals.")
+    radius = (diameter + d) / 2
+    options = [
+        PerimeterFloats.round_section(radius, {k: limits[k] for k in reach}, unit)
+        for reach in node.free_edge_subsets()
+        if all(k in reach or bound >= radius for k, bound in limits.items())
+    ]
+    lengths = tuple(p.length for p in options)
+    return [
+        SectionGeometry("column", d, (diameter, diameter), p, lengths, p.segments, ())
+        for p in options
+        if math.isclose(p.length, min(lengths), rel_tol=1e-12)
+    ]
+
+
 def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
     """Check every thickness level. Locate the minimum gross perimeter before applying §22.6.4.3."""
-    if node.column.shape != "rectangular":
-        raise NotImplementedError("Only rectangular supports are implemented.")
-    b, h = _length(node.column.b, unit), _length(node.column.h, unit)
+    column = node.column
+    b = _length(column.b, unit)
+    h = _length(column.h, unit) if column.shape == "rectangular" else b
     d, thickness = _length(node.slab.d_avg, unit), _length(node.slab.h, unit)
-    limits = {
-        side: (b if side.endswith("x") else h) / 2 + _length(g, unit, positive=False) for side, g in node.edges.items()
-    }
+    face = column.face_distances(unit)
+    limits = {side: face[side] + _length(g, unit, positive=False) for side, g in node.edges.items()}
+    model_sides = (b, h)
+    if column.shape != "rectangular":
+        if node.column_model == "circular_arc" and column.shape == "circular":
+            return _round_sections(node, unit, b, d, limits)
+        if node.column_model != "equivalent_square":
+            raise ValueError("Choose column_model explicitly: equivalent_square or, for a circle, circular_arc.")
+        # ACI 318-19 §22.6.4.1.2. Preserve the physical free edges and column centre.
+        factor = math.pi
+        if column.shape == "regular_polygon":
+            if node.openings or node.capital is not None:
+                raise NotImplementedError("Regular polygons with openings or capitals need separate checks.")
+            n = column.sides
+            assert n is not None
+            factor = n * math.sin(math.tau / n) / 2
+        side = b / 2 * math.sqrt(factor)
+        if any(bound < side / 2 - 1e-12 * b for bound in limits.values()):
+            raise NotImplementedError("The equivalent square extends beyond a free edge.")
+        model_sides = (side, side)
     holes = _holes(node, unit, b, h, limits)
     cap = node.capital
     t = 0.0
@@ -158,7 +201,9 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
         if cap.kind == "drop_panel" and (left + right < cb or down + up < ch):
             raise NotImplementedError("A clipped drop panel needs directional span checks. Check as shear_cap only.")
         levels.append((cap.kind, (left + right, down + up), ((right - left) / 2, (up - down) / 2), d, thickness))
-    levels.insert(0, ("column", (b, h), (0.0, 0.0), d + t, thickness + t))
+    if column.shape != "rectangular" and max(face.values()) >= (model_sides[0] + d + t) / 2:
+        raise NotImplementedError("The equivalent perimeter could cut the actual support. Review geometry separately.")
+    levels.insert(0, ("column", model_sides, (0.0, 0.0), d + t, thickness + t))
     result = []
     for name, sides, shift, depth, h_local in levels:
         options = _candidates(node, unit, sides, shift, limits, depth)
@@ -168,7 +213,8 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
         active = tuple(
             i
             for i, v in enumerate(holes, 1)
-            if min(v.gap(b, h), replace(v, x=v.x - shift[0], y=v.y - shift[1]).gap(*sides)) < 4 * h_local
+            if _clearance(node, v, b, h) < 4 * h_local
+            or (name != "column" and replace(v, x=v.x - shift[0], y=v.y - shift[1]).gap(*sides) < 4 * h_local)
         )
         for p in options:
             if not math.isclose(p.length, min(lengths), rel_tol=1e-12):

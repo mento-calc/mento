@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Collection, Mapping, Optional, Tuple
 
+from mento._geometry.circles import Quadrants, round_contour
 from mento._geometry.contours import OffsetContour, rectangle_offset
 from mento._geometry.edges import FreeEdge
 from mento._geometry.lines import XY, Segment, absolute_moment, line_properties, width
@@ -57,6 +58,39 @@ class PerimeterFloats:
     located_length: float
     enclosed_area: float
     enclosed_centroid: XY
+    arcs: Quadrants | None = None
+
+    @classmethod
+    def round_section(cls, radius: float, stops: dict[str, float], unit: str) -> PerimeterFloats:
+        """Exact round section. Only straight tangent legs appear in segments."""
+        contour = round_contour(radius, stops)
+        t = contour.lines
+        xs, ys = zip(*contour.points)
+        return cls(
+            unit=unit,
+            segments=contour.legs,
+            length=t.length,
+            x_G=t.x_g,
+            y_G=t.y_g,
+            I_x=t.I_x,
+            I_y=t.I_y,
+            I_xy=t.I_xy,
+            Q_xx=t.Q_xx,
+            Q_yy=t.Q_yy,
+            Q_xy=t.Q_xy,
+            proj_x=t.proj_x,
+            proj_y=t.proj_y,
+            width_x=max(xs) - min(xs),
+            width_y=max(ys) - min(ys),
+            vertices=contour.points,
+            pieces=1,
+            edges_reached=tuple(stops),
+            fits=True,
+            located_length=t.length,
+            enclosed_area=contour.area,
+            enclosed_centroid=contour.centroid,
+            arcs=contour.arcs,
+        )
 
     @classmethod
     def of(cls, contour: OffsetContour, unit: str) -> PerimeterFloats:
@@ -91,7 +125,10 @@ class PerimeterFloats:
 
     def W(self, direction: XY, point: XY) -> float:
         """``∫|e| dl``, ``e`` measured along ``direction`` from ``point``; see :meth:`CriticalPerimeter.W`."""
-        return absolute_moment(self.segments, direction, point)
+        if self.arcs is None:
+            return absolute_moment(self.segments, direction, point)
+        straight = absolute_moment(self.segments, direction, point) if self.segments else 0.0
+        return straight + self.arcs.absolute_moment(direction, point)
 
 
 @dataclass(frozen=True)
