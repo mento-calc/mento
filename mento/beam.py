@@ -22,7 +22,6 @@ import math
 
 from mento.compression_detailing import CompressionDetailing
 
-import numpy as np
 import pandas as pd
 from pandas import DataFrame
 
@@ -1115,9 +1114,13 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         else:
             self.set_transverse_rebar(legs // 2, d_b, s_l)
 
+    def _length_unit(self) -> Any:
+        """The unit the bar geometry is worked out in as floats: mm, or inches on an imperial section."""
+        return mm if getattr(self.concrete, "unit_system", "metric") == "metric" else inch
+
     def _len_unit(self) -> Quantity:
         # Base length unit for this section
-        return 1 * mm if getattr(self.concrete, "unit_system", "metric") == "metric" else 1 * inch
+        return 1 * self._length_unit()
 
     def _area_unit(self) -> Quantity:
         L = self._len_unit()
@@ -1210,10 +1213,31 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         not. ``face`` is ``"bot"`` or ``"top"``.
         """
         suffix = "b" if face == "bot" else "t"
-        return tuple(
-            (getattr(self, f"_n{group}_{suffix}", 0), getattr(self, f"_d_b{group}_{suffix}", 0 * self._len_unit()))
-            for group in BAR_GROUPS
-        )
+        groups = []
+        zero: Optional[Quantity] = None
+        for group in BAR_GROUPS:
+            name = f"_d_b{group}_{suffix}"
+            if hasattr(self, name):
+                d_b = getattr(self, name)
+            else:
+                # Built only for a group the section does not have: this runs on every trial layout.
+                zero = d_b = 0 * self._len_unit() if zero is None else zero
+            groups.append((getattr(self, f"_n{group}_{suffix}", 0), d_b))
+        return tuple(groups)
+
+    def _bar_group_floats(self, face: str) -> List[Tuple[float, float]]:
+        """:meth:`_bar_groups` in floats, the diameters in the section's length unit (mm or in).
+
+        A design updates the bars of the section for every layout it tries,
+        so what follows from them is worked out in floats and becomes a
+        quantity once, at the end (ADR-0005). A diameter of ``None`` reads as
+        zero; neither it nor a zero is worth a conversion.
+        """
+        length = self._length_unit()
+        return [
+            (n, 0.0 if d_b is None or d_b.magnitude == 0 else float(d_b.m_as(length)))
+            for n, d_b in self._bar_groups(face)
+        ]
 
     def _face_set_by_hand(self, face: str) -> None:
         """A face given bars is no longer the face the search gave up on.
@@ -1231,19 +1255,13 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
     def _calculate_longitudinal_rebar_area(self) -> None:
         """Calculate total rebar area (robust to None or zero diameters)."""
-        A0 = 0 * self._area_unit()
 
-        def area(n: int, d: Quantity | None) -> Quantity:
-            # Treat None or zero diameter as zero area; works with pint
-            if d is None:
-                return A0
-            mag = getattr(d, "magnitude", None)
-            if mag is not None and mag == 0:
-                return A0
-            return n * (d**2) * np.pi / 4
+        def area(face: str) -> float:
+            return sum(n * d_b**2 for n, d_b in self._bar_group_floats(face)) * math.pi / 4
 
-        self._A_s_bot = sum((area(n, d_b) for n, d_b in self._bar_groups("bot")), A0)
-        self._A_s_top = sum((area(n, d_b) for n, d_b in self._bar_groups("top")), A0)
+        area_unit = self._length_unit() ** 2
+        self._A_s_bot: Quantity = area("bot") * area_unit
+        self._A_s_top: Quantity = area("top") * area_unit
 
     def _layer_clear_spacing(
         self, n_a: int, d_a: Quantity, n_b: int, d_b: Quantity, offset: Optional[Quantity] = None
@@ -1274,21 +1292,38 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             Quantity: Clear spacing for the given layer -- for a layer of one
             bar, the room left beside it.
         """
-        effective_width = self.width - 2 * (self.c_c + self._stirrup_d_b)
+        length = self._length_unit()
+        clear = self._layer_clear_spacing_float(
+            n_a,
+            float(d_a.m_as(length)),
+            n_b,
+            float(d_b.m_as(length)),
+            0.0 if offset is None else float(offset.m_as(length)),
+            *self._layer_room(),
+        )
+        return (clear * length).to(self.width.units)
+
+    def _layer_room(self) -> Tuple[float, Optional[float]]:
+        """The width between the inner faces of the stirrup legs, and the inside diameter
+        of its bends (``None`` with no cage), in the section's length unit (mm or in)."""
+        length = self._length_unit()
+        inner = float(self.c_c.m_as(length)) + float(self._stirrup_d_b.m_as(length))
+        bend, _ = stirrup_bend_inner_diameter(self)
+        return float(self.width.m_as(length)) - 2 * inner, None if bend is None else float(bend.m_as(length))
+
+    @staticmethod
+    def _layer_clear_spacing_float(
+        n_a: float, d_a: float, n_b: float, d_b: float, offset: float, effective_width: float, bend: Optional[float]
+    ) -> float:
+        """:meth:`_layer_clear_spacing` in floats, every length in the same unit.
+
+        ``effective_width`` and ``bend`` are what :meth:`_layer_room` gives.
+        """
         total_bars = n_a + n_b
         if total_bars <= 1:
             return effective_width - max(d_a, d_b)  # Clear space for one bar
-        bend, _ = stirrup_bend_inner_diameter(self)
-        left, right = layer_end_setbacks(
-            None if bend is None else float(bend.to(mm).magnitude),
-            n_a,
-            float(d_a.to(mm).magnitude),
-            n_b,
-            float(d_b.to(mm).magnitude),
-            0.0 if offset is None else float(offset.to(mm).magnitude),
-        )
-        total_bar_width = n_a * d_a + n_b * d_b
-        return (effective_width - (left + right) * mm - total_bar_width) / (total_bars - 1)
+        left, right = layer_end_setbacks(bend, int(n_a), d_a, int(n_b), d_b, offset)
+        return (effective_width - left - right - n_a * d_a - n_b * d_b) / (total_bars - 1)
 
     def _tension_bar_spacing(self, face: str) -> Optional[Tuple[Quantity, Quantity]]:
         """The centre-to-centre spacing of the bars nearest ``face``, and the most the code allows it.
@@ -1330,16 +1365,14 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             return self.width, limit
         return self._layer_clear_spacing(n_a, d_a, n_b, d_b) + max(d_a, d_b), limit
 
-    def _layer_offsets(self, face: str) -> List[Quantity]:
-        """How far behind the stirrup's horizontal branch each layer of ``face`` starts, nearest first.
+    def _layer_offsets(self, groups: List[Tuple[float, float]]) -> List[float]:
+        """How far behind the stirrup's horizontal branch each layer of ``groups`` starts, nearest first.
 
-        :func:`~mento.section_geometry.layer_offsets` on the diameters of the
-        face; ``face`` is ``"bot"`` or ``"top"``.
+        :func:`~mento.section_geometry.layer_offsets` on the diameters of a
+        face as :meth:`_bar_group_floats` gives them, in the same unit.
         """
-        L = self._len_unit()
-        diameters = [float(d_b.to(L).magnitude) if d_b is not None else 0.0 for _, d_b in self._bar_groups(face)]
-        spacing = float(self.settings.layers_spacing.to(L).magnitude)
-        return [offset * L for offset in layer_offsets(diameters, spacing)]
+        spacing = float(self.settings.layers_spacing.m_as(self._length_unit()))
+        return layer_offsets([d_b for _, d_b in groups], spacing)
 
     def _calculate_min_clear_spacing(self) -> None:
         """
@@ -1347,17 +1380,18 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         Every layer is spread evenly between the stirrup legs at its own depth
         (:meth:`_layer_clear_spacing`); the face keeps the tightest of them,
-        which the spacing checks read.
+        which the spacing checks read. A layer with no bars takes no room, and
+        a face with none keeps the whole width between the legs.
         """
-        for face, attribute in (("bot", "_available_s_bot"), ("top", "_available_s_top")):
-            groups = self._bar_groups(face)
+        effective_width, bend = self._layer_room()
+        for face in ("bot", "top"):
+            groups = self._bar_group_floats(face)
             spacings = [
-                self._layer_clear_spacing(n_a, d_a, n_b, d_b, offset if index else None)
-                for index, ((n_a, d_a), (n_b, d_b), offset) in enumerate(
-                    zip(groups[0::2], groups[1::2], self._layer_offsets(face))
-                )
+                self._layer_clear_spacing_float(n_a, d_a, n_b, d_b, offset, effective_width, bend)
+                for (n_a, d_a), (n_b, d_b), offset in zip(groups[0::2], groups[1::2], self._layer_offsets(groups))
+                if n_a + n_b > 0
             ]
-            setattr(self, attribute, min(spacings))
+            setattr(self, f"_available_s_{face}", min(spacings, default=effective_width) * self._length_unit())
 
     def _calculate_long_rebar_centroid(self) -> None:
         """
@@ -1367,17 +1401,13 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         Each bar sits at its layer's offset (:meth:`_layer_offsets`) and half
         its diameter; the centroid weighs them by area.
         """
-        for face, attribute in (("bot", "_bot_rebar_centroid"), ("top", "_top_rebar_centroid")):
-            groups = self._bar_groups(face)
-            offsets = self._layer_offsets(face)
-            total_area = 0 * self._area_unit()
-            moment = 0 * self._area_unit() * self._len_unit()
-            # The setters store a group with no diameter as zero, so every d_b is a length.
-            for index, (n, d_b) in enumerate(groups):
-                area = n * d_b**2 * np.pi / 4.0
-                total_area = total_area + area
-                moment = moment + area * (offsets[index // 2] + d_b / 2)
-            setattr(self, attribute, 0 * mm if total_area.magnitude == 0 else moment / total_area)
+        for face in ("bot", "top"):
+            groups = self._bar_group_floats(face)
+            offsets = self._layer_offsets(groups)
+            # The areas over pi/4, which cancels.
+            total = sum(n * d_b**2 for n, d_b in groups)
+            moment = sum(n * d_b**2 * (offsets[index // 2] + d_b / 2) for index, (n, d_b) in enumerate(groups))
+            setattr(self, f"_{face}_rebar_centroid", (moment / total if total else 0.0) * self._length_unit())
 
     def _update_longitudinal_rebar_attributes(self) -> None:
         """Recalculate attributes dependent on rebar configuration for both top and bottom reinforcing."""
@@ -2126,9 +2156,13 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         beam that is not tension-controlled is one §9.3.3.1 does not allow
         (issue #169). A stirrup that moves the bars can take a round past
         either, which is why both are judged on each round as built. The
-        round kept is re-run (its result is a function of the stirrup it
-        started from), and :meth:`_record_shortfall` makes sure the face
-        that fails says so.
+        round kept is put back as it was (:meth:`_round_snapshot`), and
+        :meth:`_record_shortfall` makes sure the face that fails says so.
+
+        A round is a function of what it starts from (:meth:`_round_start`),
+        so one that would start where the round on the section did is not run:
+        it could only lay the same bars again. That is every second round of
+        a strip or a footing built without stirrups.
 
         A third or fourth layer is the search's last resort, and the stirrup
         decides when it is needed: the starter stirrup of the first round can
@@ -2138,30 +2172,33 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         the rounds that pass, the one with the fewest layers past two is kept -- a
         12.5 cm web goes from 2Ø12 + 2Ø10 + 2Ø10 back to 2Ø16 + 2Ø12.
         """
+        # The first round started from the starter stirrup, with nothing learned.
+        started = self._round_start((0, self._design_start_stirrup(), 0 * cm))
         verdict = self._round_verdict(forces)
         if self._round_done(verdict):
             return
-        # Each round's verdict, with how to put it back: the stirrup it started
-        # from (None: the starter stirrup of the first), the parity of legs its
-        # shear design was held to, and, for a round that only redesigned the
-        # stirrups of the one before, the parity they were held to.
-        # Each also carries what earlier rounds had learned when it began
-        # (_learned), so putting it back lays the bars it laid, and the most
-        # layers a face took (_deepest_layer).
-        rounds: list[
-            Tuple[_Verdict, Optional[Tuple[float, Quantity, Quantity]], Optional[int], Optional[int], Any, int]
-        ] = [(verdict, None, None, None, (frozenset(), None), self._deepest_layer())]
+        # Each round's verdict, the section as it left it and the most layers a
+        # face took (_deepest_layer).
+        rounds: list[Tuple[_Verdict, Dict[str, Any], int]] = []
+
+        def keep(verdict: _Verdict) -> None:
+            rounds.append((verdict, self._round_snapshot(), self._deepest_layer()))
+
+        keep(verdict)
         # A state is the bars and stirrups with what the rounds have learned:
         # the same bars under a new cap on min_bars_per_face are a new start.
         seen = {(self._design_state(), self._learned())}
         for _ in range(self._DESIGN_ROUNDS):
             start = (self._stirrup_n, self._stirrup_d_b, self._stirrup_s_l)
-            learned = self._learned()
+            key = self._round_start(start)
+            if key == started:
+                break
+            started = key
             self._redesign_from(start, forces)
             verdict = self._round_verdict(forces)
             if self._round_done(verdict):
                 return
-            rounds.append((verdict, start, None, None, learned, self._deepest_layer()))
+            keep(verdict)
             state = (self._design_state(), self._learned())
             if state in seen:
                 break
@@ -2182,24 +2219,25 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
             start = (start_legs // 2 if start_legs % 2 == 0 else start_legs / 2, self._stirrup_d_b, self._stirrup_s_l)
             # First the stirrups alone, on the bars the section has -- those
             # of the last round recorded: the cage of the other count can take
-            # them as they are. A candidate like any round, put back by
-            # redoing that round and then these stirrups.
-            base = rounds[-1]
+            # them as they are. A candidate like any round.
             self._design_shear_with_parity(forces, parity)
             verdict = self._round_verdict(forces)
             if self._round_done(verdict):
                 return
-            rounds.append((verdict, base[1], base[2], parity, base[4], self._deepest_layer()))
+            keep(verdict)
             # Then as many rounds as the first parity had: the stirrup the
             # shear design picks for the other count moves the bars again. Each
             # redesigns the flexure, so the section ends on a round recorded.
             for _ in range(self._DESIGN_ROUNDS):
-                learned = self._learned()
+                key = self._round_start(start, parity)
+                if key == started:
+                    break
+                started = key
                 self._redesign_from(start, forces, parity=parity)
                 verdict = self._round_verdict(forces)
                 if self._round_done(verdict):
                     return
-                rounds.append((verdict, start, parity, None, learned, self._deepest_layer()))
+                keep(verdict)
                 state = (self._design_state(), self._learned())
                 if state in seen:
                     break
@@ -2208,7 +2246,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         last = len(rounds) - 1
 
         def distance(i: int) -> Tuple[bool, bool, bool, bool, float, int]:
-            verdict, layers = rounds[i][0], rounds[i][5]
+            verdict, _, layers = rounds[i]
             if verdict.passes:
                 # It carries the loads and its cage is left to detail: the
                 # first round that did, ahead of any that does not pass.
@@ -2237,12 +2275,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         closest = min(range(len(rounds)), key=distance)
         if closest != last:
-            _, start, parity, shear_parity, learned, _layers = rounds[closest]
-            self._restore_learned(learned)
-            held = {
-                key: value for key, value in (("parity", parity), ("shear_parity", shear_parity)) if value is not None
-            }
-            self._redesign_from(start, forces, **held)
+            self._restore_round(rounds[closest][1])
         self._record_shortfall(forces)
 
     def _deepest_layer(self) -> int:
@@ -2300,8 +2333,8 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         n_min = int(row.get("n_legs_min", 0) or 0) if row is not None else 0
         return n_min % 2 == 1 and leg_count(self) > 0
 
-    def _design_shear_with_parity(self, forces: list[Forces], parity: int) -> None:
-        """The stirrups alone, on the bars as they are, held to even (0) or odd (1) counts of legs."""
+    def _design_shear_with_parity(self, forces: list[Forces], parity: Optional[int]) -> None:
+        """The stirrups alone, on the bars as they are, held to even (0) or odd (1) counts of legs, or to neither."""
         self._leg_parity = parity
         try:
             self.design_shear(forces)
@@ -2325,14 +2358,36 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         return verdict
 
     def _learned(self) -> Tuple[frozenset, Optional[int]]:
-        """What earlier rounds of this design have learned from failed cages, to put a round back with."""
+        """What earlier rounds of this design have learned from failed cages (:meth:`_learn_from_failed_cage`)."""
         return frozenset(getattr(self, "_symmetric_rejected", set())), getattr(self, "_min_face_bars_cap", None)
 
-    def _restore_learned(self, learned: Tuple[frozenset, Optional[int]]) -> None:
-        """Put back what a round began with (see :meth:`_learned`), inside a ``design()`` only."""
-        if hasattr(self, "_symmetric_rejected"):
-            self._symmetric_rejected = set(learned[0])
-            self._min_face_bars_cap = learned[1]
+    def _round_start(self, stirrup: Tuple[float, Quantity, Quantity], parity: Optional[int] = None) -> tuple:
+        """All a design round starting now from ``stirrup`` depends on: two that share it lay the same bars.
+
+        The stirrup ``(n_stirrups, d_b, s_l)``, the parity of legs the round is
+        held to and what the rounds before it learned. The forces and the
+        section are the same all through one ``design()``.
+        """
+        n, d_b, s_l = stirrup
+        return float(n), round(float(d_b.m_as(mm)), 6), round(float(s_l.m_as(mm)), 6), parity, self._learned()
+
+    def _round_snapshot(self) -> Dict[str, Any]:
+        """The section as a design round left it, to put back with :meth:`_restore_round`.
+
+        Every attribute, since a round leaves more than bars: the options of
+        each face, the faces short or not fitting, the last checks. Containers
+        are copied one level, because the next rounds add to some in place;
+        what they hold is replaced and never changed.
+        """
+        return {
+            name: value.copy() if isinstance(value, (dict, list, set)) else value
+            for name, value in self.__dict__.items()
+        }
+
+    def _restore_round(self, snapshot: Dict[str, Any]) -> None:
+        """Put the section back as :meth:`_round_snapshot` took it. For once: the containers are not copied again."""
+        self.__dict__.clear()
+        self.__dict__.update(snapshot)
 
     def _learn_from_failed_cage(self) -> None:
         """What a round whose cage cannot be detailed tells the rounds after it, within one ``design()``.
@@ -2374,33 +2429,20 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
     def _redesign_from(
         self,
-        stirrup: Optional[Tuple[float, Quantity, Quantity]],
+        stirrup: Tuple[float, Quantity, Quantity],
         forces: list[Forces],
         parity: Optional[int] = None,
-        shear_parity: Optional[int] = None,
     ) -> None:
         """One design round: the flexure at the depth of ``stirrup``, then the stirrups for its bars.
 
-        ``stirrup`` is ``(n_stirrups, d_b, s_l)`` to put on the section first,
-        or ``None`` for the starter stirrup a first design assumes.
+        ``stirrup`` is ``(n_stirrups, d_b, s_l)`` to put on the section first.
         ``parity`` holds the shear design of the round to even (0) or odd (1)
-        counts of legs (see :meth:`_settle_design`); ``shear_parity``, given,
-        then redesigns the stirrups alone on those bars, held to that parity --
-        the round that only tried the other count of legs.
+        counts of legs (see :meth:`_settle_design`).
         """
-        if stirrup is None:
-            self._reset_for_design()
-        else:
-            self._set_stirrups(*stirrup)
-            self._reset_longitudinal_for_design()
+        self._set_stirrups(*stirrup)
+        self._reset_longitudinal_for_design()
         self._design_flexure(forces)
-        self._leg_parity = parity
-        try:
-            self.design_shear(forces)
-        finally:
-            self._leg_parity = None
-        if shear_parity is not None:
-            self._design_shear_with_parity(forces, shear_parity)
+        self._design_shear_with_parity(forces, parity)
 
     def _record_shortfall(self, forces: list[Forces]) -> None:
         """Make a design that ends short of a moment say so, on the face that is short.
