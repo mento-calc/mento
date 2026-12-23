@@ -501,9 +501,10 @@ def _scripted_rounds(
 ) -> Tuple[RectangularBeam, List[Any], List[Forces]]:
     """A beam whose design rounds return ``verdicts`` in turn, each a state of its own.
 
-    ``_redesign_from`` only records the stirrup it was asked to start from:
-    the rounds are what the verdicts say, so the choice of the closest is the
-    only thing left to test.
+    ``_redesign_from`` only records the stirrup it was asked to start from and
+    leaves another one, 1 cm further apart: the rounds are what the verdicts
+    say, so the choice of the closest is the only thing left to test. Round
+    ``i`` leaves the stirrups at ``9 + i`` cm, which tells the round put back.
     """
     from mento.beam import _Verdict
 
@@ -513,7 +514,12 @@ def _scripted_rounds(
     started: List[Any] = []
     states = iter(range(100))
     monkeypatch.setattr(RectangularBeam, "_flexure_verdict", lambda self, f, faces: queue.pop(0))
-    monkeypatch.setattr(RectangularBeam, "_redesign_from", lambda self, stirrup, f: started.append(stirrup))
+
+    def redesign(self: RectangularBeam, stirrup: Any, f: List[Forces]) -> None:
+        started.append(stirrup)
+        self._stirrup_s_l = self._stirrup_s_l + 1 * cm
+
+    monkeypatch.setattr(RectangularBeam, "_redesign_from", redesign)
     monkeypatch.setattr(RectangularBeam, "_design_state", lambda self: (next(states),))
     monkeypatch.setattr(RectangularBeam, "_record_shortfall", lambda self, f: None)
     monkeypatch.setattr(RectangularBeam, "_DESIGN_ROUNDS", len(verdicts) - 1)
@@ -527,7 +533,7 @@ def test_the_closest_round_is_one_within_the_limits_before_a_stronger_one(monkey
     Round 0 is the strongest, DCR 0.95, but not tension-controlled; round 1
     fits and is within the limits, DCR 1.10; round 2 is DCR 1.05 but its top
     bars leave no room for the vibrator. Round 1 is the closest: the design
-    goes back to it, rebuilding it from the stirrup it started from.
+    goes back to it, without designing it again.
     """
     beam, started, forces = _scripted_rounds(
         monkeypatch,
@@ -538,10 +544,8 @@ def test_the_closest_round_is_one_within_the_limits_before_a_stronger_one(monkey
         ],
     )
     beam._settle_design(forces)
-    # Two rounds redesigned, then the go-back to round 1, which started from
-    # the stirrup round 0 left.
-    assert len(started) == 3
-    assert started[2] == started[0]
+    assert len(started) == 2
+    assert beam._stirrup_s_l.to("cm").magnitude == pytest.approx(10)
 
 
 def test_among_rounds_within_the_limits_the_smallest_DCR_is_the_closest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -551,8 +555,8 @@ def test_among_rounds_within_the_limits_the_smallest_DCR_is_the_closest(monkeypa
         [{"DCR": 1.05, "clean": True}, {"DCR": 1.20, "clean": True}],
     )
     beam._settle_design(forces)
-    # One round redesigned, then the go-back to round 0: the starter stirrup.
-    assert started[-1] is None and len(started) == 2
+    assert len(started) == 1
+    assert beam._stirrup_s_l.to("cm").magnitude == pytest.approx(9)
 
 
 def test_a_slab_whose_shear_puts_its_stirrups_on_and_off_ends_saying_so() -> None:
