@@ -240,6 +240,7 @@ def test_all_exports_in_all() -> None:
         "BeamSummary",
         "OneWaySlabSummary",
         "Column",
+        "WallSupport",
         "RectangularColumn",
         "CircularColumn",
         "ColumnShearCheck",

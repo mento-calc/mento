@@ -1,6 +1,7 @@
 # Punching shear — module roadmap
 
-Status: **accepted** (2026-09-06); Phase 1 done the same day. Supersedes the eight-phase
+Status: **accepted** (2026-09-06); Phase 1 done the same day, the geometry of Phase 3 on
+2026-12-26, ahead of the equations. Supersedes the eight-phase
 plan drafted in August 2026, which was written against the pre-migration architecture and
 is no longer buildable as written.
 
@@ -34,10 +35,12 @@ So the phase *content* survives; the file layout and the return types do not.
 
 ## 1. What exists today
 
-Geometry, reinforcement and containers — no design-code calculation anywhere yet.
+Geometry, reinforcement, containers and critical sections — no design-code calculation
+anywhere yet.
 
 - `mento/column.py` — `Column(shape, position, b, h, edge_distance_x, edge_distance_y)`,
-  with validation that edge/corner columns declare their edge distances.
+  with validation that edge/corner columns declare their edge distances; and
+  `WallSupport(kind, b, l)`, the end or the outer corner of a long wall.
 - `mento/punching.py` — `PunchingSlab`, `Opening`, `Capital`, `PunchingNode`.
   `PunchingNode.check()` and `.design()` raise `NotImplementedError`.
 - `mento/plots/punching.py` — `plot_punching_node`, a plan view of column, capital,
@@ -46,7 +49,12 @@ Geometry, reinforcement and containers — no design-code calculation anywhere y
   (§3), added by Phase 1.
 - All five names exported lazily from `mento/__init__.py`.
 - `Forces` carries `M_x` alongside `M_y`, `V_z`, `N_x`.
-- **`shapely` is not a dependency yet.**
+- `mento/punching_geometry.py` — the contours in plain floats: offsets of rectangular and
+  circular columns, free edges, wall ends and corners, opening shadows, and the
+  properties (`b_0`, centroid, `J_x`, `J_y`, `J_xy`) of what is left.
+- `PunchingNode.critical_section(offset, around=..., ...)` puts them together for the
+  node, and `section_depth(around)` gives the depth that goes with each section.
+- `shapely` is a dependency, imported with the punching modules and not by `import mento`.
 
 Since Phase 1 (§5), `PunchingSlab` also carries the top reinforcement and derives `d` and
 ρ from it — §2 is the record of why.
@@ -290,11 +298,9 @@ perimeter, unlike flexure, where each face envelopes its quantities independentl
 
 Two boundary consequences to plan for:
 
-- **`shapely` enters at Phase 3, not Phase 2.** The perimeter geometry for an
-  unobstructed column is closed-form; shapely earns its place when openings and capitals
-  start clipping the perimeter. It must be imported from `punching.py` (geometry), not
-  from `codes/*/equations/` (floats), so the perimeter arrives at the equations as a
-  length and a section modulus, already computed.
+- **`shapely` stays in the geometry.** It is imported from `punching.py` and
+  `punching_geometry.py`, not from `codes/*/equations/` (floats), so the perimeter arrives
+  at the equations as a length and a section modulus, already computed.
 - **The registry gains optional punching hooks**, the way it already carries optional
   wall hooks (`check_shear_wall = None`), so a code with no punching implementation says
   so by name instead of failing obscurely.
@@ -335,11 +341,11 @@ clause-cited signatures that raise.
 
 **What is left is the arithmetic**, recreated from the validated Calcpad sheet:
 
-1. The critical section — `b_0` and the section property `J_c` — for the three column
-   positions, rectangular and circular. This is geometry, so it lives in `punching.py`
-   and reaches the equations as numbers; only the `d/2` offset itself is a clause.
+1. ~~The critical section~~ — done with the geometry below: `node.critical_section(d/2)`.
+   Only the `d/2` offset itself is a clause.
 2. `v_c` from §22.6.5.2, least of the three expressions, with `λ_s` (§22.5.5.1.3) and
-   `α_s` (§22.6.5.3).
+   `α_s` (§22.6.5.3). The section follows the edge distances of the column, not its
+   `position`, and the two can disagree: `α_s` has to come from the contour that governs.
 3. `γ_v` from §8.4.4.2.2 and the combined stress at the critical point from §8.4.4.2.3,
    biaxial.
 4. The `PunchingCheck` assembled from them, and the report tables in `reports/punching.py`.
@@ -348,16 +354,32 @@ clause-cited signatures that raise.
 `test_architecture_boundaries.py` green — which means the equations import no units and
 the code layer builds no tables.
 
-### Phase 3 — Capital and openings (shapely enters)
+### Phase 3 — Capital, openings and walls
 
-Capital first — two perimeters, at d/2 from the capital edge and at d/2 from the column
-face with the reduced *d*, governing one controls — then openings: the proximity rule
-(ACI ≤ 10h, EN ≤ 6d), tangents from the column centroid, arc subtraction, and the shifted
-centroid a clipped perimeter produces. That centroid shift is the piece of this module
-most likely to be wrong silently, so it gets its own tests, separate from any check.
+**Geometry done 2026-12-26**, on Juan Pablo Romaris's `Punching_ACI` branch, for the three
+column positions, rectangular and circular:
 
-*Exit:* a distant opening changes nothing; a large near opening reduces `b_o` by a
-hand-verified amount; the modified-centroid function is tested on its own.
+- **Capital** — two sections: next to the column with the slab's *d* plus the depth of the
+  capital, and past the edge of the capital with the slab's own *d*. The first one exists
+  only while it stays inside the capital; `critical_section` raises when it does not.
+- **Openings** — tangents from the column centroid, the shadow taken out, and the shifted
+  centroid of what is left. `opening_reach` is the proximity rule and comes from the code:
+  4h in ACI 318-19 and CIRSOC 201-25 §22.6.4.3 (10h was ACI 318-14), 6d in EN 1992-1-1
+  §6.4.2(3). It is measured from the support, or from the capital for the section around it.
+- **Free edges** — the closed contour and the ones open towards each free edge are compared
+  after the openings, and the shortest one is returned.
+- **Walls** — the load of a long wall concentrates at its end, or at the outer vertex of a
+  corner, and the section goes around that place only, entering a stretch `l` of each face.
+
+*Exit met.* A distant opening changes nothing, a near one reduces `b_0` by a hand-worked
+amount, and the centroid has its own tests (`tests/elements/test_punching_section.py`).
+
+**What is left** is in the checkers, which still refuse capitals, openings and walls:
+
+- **How much of a wall counts.** `WallSupport.l` has no default. The rule asked for is the
+  one Jiménez Montoya gives; it has to be read from the book before it becomes code.
+- EN 1992-1-1 §6.4.2(3) replaces the longer side of an opening by √(l1·l2) before drawing
+  its tangents (figure 6.14). `Opening` does not do it yet.
 
 ### Phase 4 — Shear reinforcement design
 

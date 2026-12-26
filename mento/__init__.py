@@ -72,6 +72,7 @@ __all__ = [
     "BeamSummary",
     "OneWaySlabSummary",
     "Column",
+    "WallSupport",
     "RectangularColumn",
     "CircularColumn",
     "ColumnShearCheck",
@@ -116,7 +117,7 @@ if TYPE_CHECKING:
     from mento.cage_detailing import CageDetailingError
     from mento.compression_detailing import CompressionDetailing, CompressionFaceDetail
     from mento.codes import ACI_318_19_beam, EN_1992_2004_beam
-    from mento.column import Column
+    from mento.column import Column, WallSupport
     from mento.column_results import ColumnShearCheck
     from mento.column_section import CircularColumn, RectangularColumn
     from mento.design_results import DesignNotRunError, RebarOption, StirrupOption
@@ -167,6 +168,7 @@ def __getattr__(name: str) -> object:
         "BeamSummary": "beam_summary",
         "OneWaySlabSummary": "slab_summary",
         "Column": "column",
+        "WallSupport": "column",
         "RectangularColumn": "column_section",
         "CircularColumn": "column_section",
         "ColumnShearCheck": "column_results",

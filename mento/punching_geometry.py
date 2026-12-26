@@ -7,13 +7,15 @@ The caller defines the perimeter and supplies the effective depth.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import asin, atan2, cos, hypot, isclose, isfinite, pi, sin, ulp
+from math import asin, atan2, cos, hypot, inf, isclose, isfinite, pi, sin, ulp
 from typing import List, Literal, Sequence, Tuple
 from shapely import line_merge
-from shapely.geometry import LineString, MultiLineString, Polygon, box
+from shapely.affinity import rotate
+from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
 XY = Tuple[float, float]
 Segment = Tuple[XY, XY]
+Shape = Literal["rectangular", "circular"]
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,31 @@ def section_properties(segments: Sequence[Segment], d: float, parts: int = 1) ->
     )
 
 
+def _check_column(c_x: float, c_y: float, column_shape: Shape) -> None:
+    """Refuse plan dimensions that describe no column."""
+    if not all(isfinite(value) and value > 0 for value in (c_x, c_y)):
+        raise ValueError("Column dimensions must be finite and positive.")
+    if column_shape not in ("rectangular", "circular"):
+        raise ValueError("Column shape must be 'rectangular' or 'circular'.")
+    if column_shape == "circular" and c_x != c_y:
+        raise ValueError("A circular column has one diameter: c_x and c_y must be equal.")
+
+
+def _circle(radius: float, quad_segs: int) -> LineString:
+    """A closed polygonal circle whose four axis points are exact.
+
+    A contour that reaches a free edge is opened at those points, so they
+    cannot carry the roundoff of a sine.
+    """
+    coords: List[XY] = []
+    for quadrant, (c, s) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
+        coords.append((radius * c, radius * s))
+        for i in range(1, quad_segs):
+            angle = (quadrant + i / quad_segs) * pi / 2
+            coords.append((radius * cos(angle), radius * sin(angle)))
+    return LineString([*coords, coords[0]])
+
+
 def column_offset_perimeter(
     c_x: float,
     c_y: float,
@@ -144,15 +171,17 @@ def column_offset_perimeter(
     *,
     corner_style: Literal["sharp", "round"] = "sharp",
     quad_segs: int = 32,
+    column_shape: Shape = "rectangular",
 ) -> LineString:
-    """Offset a rectangular column centered at the origin.
+    """Offset a column centered at the origin.
 
     All lengths use the same unit. The result is a closed contour,
     without cuts for slab edges or openings.
     Rounded corners use quad_segs straight segments per quarter circle.
+    A circular column takes its diameter as c_x and c_y; its contour is a
+    circle whatever the corner style.
     """
-    if not all(isfinite(value) and value > 0 for value in (c_x, c_y)):
-        raise ValueError("Column dimensions must be finite and positive.")
+    _check_column(c_x, c_y, column_shape)
 
     if not isfinite(offset) or offset < 0:
         raise ValueError("Offset must be finite and nonnegative.")
@@ -162,6 +191,9 @@ def column_offset_perimeter(
 
     if isinstance(quad_segs, bool) or not isinstance(quad_segs, int) or quad_segs < 1:
         raise ValueError("quad_segs must be a positive integer.")
+
+    if column_shape == "circular":
+        return _circle(c_x / 2 + offset, quad_segs)
 
     column = box(-c_x / 2, -c_y / 2, c_x / 2, c_y / 2)
 
@@ -248,8 +280,9 @@ def candidate_fits_length_limit(
     face_gap_y: float | None = None,
     corner_style: Literal["sharp", "round"] = "sharp",
     quad_segs: int = 32,
+    column_shape: Shape = "rectangular",
 ) -> bool:
-    """Check a rectangular candidate's length before building its contour.
+    """Check a candidate's length before building its contour.
 
     Selected edges are parallel to the column faces, at most one per axis.
     Gaps are measured from column faces; None means no edge on that axis
@@ -257,8 +290,7 @@ def candidate_fits_length_limit(
     No length limit is applied when max_length is None. This does not
     check whether a candidate fits the slab or is admissible under a code.
     """
-    if not all(isfinite(value) and value > 0 for value in (c_x, c_y)):
-        raise ValueError("Column dimensions must be finite and positive.")
+    _check_column(c_x, c_y, column_shape)
 
     if not isfinite(offset) or offset < 0:
         raise ValueError("Offset must be finite and nonnegative.")
@@ -275,6 +307,15 @@ def candidate_fits_length_limit(
 
     if isinstance(quad_segs, bool) or not isinstance(quad_segs, int) or quad_segs < 1:
         raise ValueError("quad_segs must be a positive integer.")
+
+    if column_shape == "circular":
+        # A circle is a point offset by its radius: one rule serves both shapes.
+        radius = c_x / 2
+        c_x = c_y = 0.0
+        offset += radius
+        face_gap_x = None if face_gap_x is None else face_gap_x + radius
+        face_gap_y = None if face_gap_y is None else face_gap_y + radius
+        corner_style = "round"
 
     corner_length = 2 * offset
     if corner_style == "round":
@@ -303,15 +344,20 @@ def edge_perimeter_candidate(
     *,
     corner_style: Literal["sharp", "round"] = "sharp",
     quad_segs: int = 32,
+    column_shape: Shape = "rectangular",
 ) -> PunchingPerimeterCandidate:
     """Build an open contour reaching one free slab edge.
 
-    The rectangular column is centered at the origin. The edge must be
-    horizontal or vertical, outside or on a column face, and long enough
-    to contain both contour endpoints. All coordinates use the same unit.
+    The column is centered at the origin. The edge must be horizontal or
+    vertical, outside or on a column face, and long enough to contain both
+    contour endpoints. All coordinates use the same unit. The two legs run
+    square to the edge: from the column face, or from the axis of a
+    circular column, where the arc is already square to it.
     Other slab edges, openings and candidate selection are handled later.
     """
-    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
+    closed = column_offset_perimeter(
+        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs, column_shape=column_shape
+    )
 
     if len(edge) != 2 or any(len(point) != 2 for point in edge):
         raise ValueError("An edge needs two 2D endpoints.")
@@ -331,12 +377,13 @@ def edge_perimeter_candidate(
     if abs(edge_coordinate) < half_size:
         raise ValueError("The edge cannot cross the column interior.")
 
-    # Open the closed offset at the column face, not at the actual edge.
+    # Open the closed offset where its straight legs start, not at the edge.
+    start = 0.0 if column_shape == "circular" else half_size
     sign = 1 if edge_coordinate > 0 else -1
     xmin, ymin, xmax, ymax = closed.bounds
     margin = max(c_x, c_y, offset)
     limits = [xmin - margin, ymin - margin, xmax + margin, ymax + margin]
-    limits[axis + 2 if sign > 0 else axis] = sign * half_size
+    limits[axis + 2 if sign > 0 else axis] = sign * start
     if not all(isfinite(value) for value in limits):
         raise ValueError("Geometry exceeds the finite numeric range.")
 
@@ -367,15 +414,18 @@ def corner_perimeter_candidate(
     *,
     corner_style: Literal["sharp", "round"] = "sharp",
     quad_segs: int = 32,
+    column_shape: Shape = "rectangular",
 ) -> PunchingPerimeterCandidate:
     """Build an open contour reaching two adjacent free slab edges.
 
-    The rectangular column is centered at the origin. The edges must
-    share a corner endpoint and lie outside or on the column faces.
+    The column is centered at the origin. The edges must share a corner
+    endpoint and lie outside or on the column faces.
     Each edge must contain its contour endpoint. All lengths use the
     same unit. Other boundaries, openings and selection are not handled.
     """
-    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
+    closed = column_offset_perimeter(
+        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs, column_shape=column_shape
+    )
     edges = (vertical_edge, horizontal_edge)
     faces = []
 
@@ -391,18 +441,19 @@ def corner_perimeter_candidate(
         half_size = (c_x, c_y)[axis] / 2
         if abs(coordinate) < half_size:
             raise ValueError("Edges cannot cross the column interior.")
-        faces.append(half_size if coordinate > 0 else -half_size)
+        start = 0.0 if column_shape == "circular" else half_size
+        faces.append((start if coordinate > 0 else -start, coordinate > 0))
 
     corner = (vertical_edge[0][0], horizontal_edge[0][1])
     if corner not in vertical_edge or corner not in horizontal_edge:
         raise ValueError("The edges must share their corner endpoint.")
 
-    # Open the offset at both column faces, before extending its ends.
+    # Open the offset where both straight legs start, before extending them.
     xmin, ymin, xmax, ymax = closed.bounds
     margin = max(c_x, c_y, offset)
     limits = [xmin - margin, ymin - margin, xmax + margin, ymax + margin]
-    for axis, face in enumerate(faces):
-        limits[axis + 2 if face > 0 else axis] = face
+    for axis, (face, positive) in enumerate(faces):
+        limits[axis + 2 if positive else axis] = face
     if not all(isfinite(value) for value in limits):
         raise ValueError("Geometry exceeds the finite numeric range.")
 
@@ -413,7 +464,7 @@ def corner_perimeter_candidate(
     # Each end reaches a different edge; preserve the opposite corner.
     coords = [list(point) for point in opened.coords]
     for axis, edge in enumerate(edges):
-        ends = [i for i in (0, -1) if coords[i][axis] == faces[axis]]
+        ends = [i for i in (0, -1) if coords[i][axis] == faces[axis][0]]
         if len(ends) != 1:
             raise ValueError("Could not identify the end facing each edge.")
         point = coords[ends[0]]
@@ -457,17 +508,20 @@ def rectangular_slab_perimeter_candidates(
     corner_style: Literal["sharp", "round"] = "sharp",
     quad_segs: int = 32,
     max_length: float | None = None,
+    column_shape: Shape = "rectangular",
 ) -> List[PunchingPerimeterCandidate]:
     """Generate closed, one-edge and adjacent-edge punching candidates.
 
-    Both column and slab are axis-aligned rectangles; the column is
-    centered at the origin and fully inside/on the slab. All slab edges
-    are free, with no holes. Lengths use one common unit.
+    The slab is an axis-aligned rectangle and so is the column, unless it is
+    circular; the column is centered at the origin and fully inside/on the
+    slab. All slab edges are free, with no holes. Lengths use one common unit.
     No length limit is inferred. This does not select a governing section.
     Opposite-edge and three/four-edge configurations are not generated.
     An empty list means no supported candidate passed, not a safe design.
     """
-    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
+    closed = column_offset_perimeter(
+        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs, column_shape=column_shape
+    )
     interior = PunchingPerimeterCandidate(perimeter=closed)
     interior_fits = candidate_fits_slab(interior, slab_outline)
 
@@ -500,6 +554,7 @@ def rectangular_slab_perimeter_candidates(
             face_gap_y=gap_y,
             corner_style=corner_style,
             quad_segs=quad_segs,
+            column_shape=column_shape,
         ):
             continue
 
@@ -525,6 +580,7 @@ def rectangular_slab_perimeter_candidates(
                 horizontal,
                 corner_style=corner_style,
                 quad_segs=quad_segs,
+                column_shape=column_shape,
             )
         else:
             edge = vertical if vertical is not None else horizontal
@@ -536,6 +592,7 @@ def rectangular_slab_perimeter_candidates(
                 edge,
                 corner_style=corner_style,
                 quad_segs=quad_segs,
+                column_shape=column_shape,
             )
 
         if candidate_fits_slab(candidate, slab_outline):
@@ -690,3 +747,145 @@ def subtract_opening_shadow(
     reduced = perimeter.difference(shadow)
     merged = line_merge(reduced)
     return LineString() if merged.is_empty else merged
+
+
+def perimeter_candidates_near_edges(
+    c_x: float,
+    c_y: float,
+    offset: float,
+    *,
+    edge_x: float | None = None,
+    edge_y: float | None = None,
+    corner_style: Literal["sharp", "round"] = "sharp",
+    quad_segs: int = 32,
+    column_shape: Shape = "rectangular",
+) -> List[PunchingPerimeterCandidate]:
+    """Generate the contours of a column with free edges at +x and/or +y.
+
+    edge_x and edge_y are the coordinates of those edges, None where the
+    slab goes on. The column is centered at the origin; lengths use one unit.
+    The slab is closed far away only so the generator has an outline to work
+    in, and no contour reaching those sides is returned.
+    """
+    _check_column(c_x, c_y, column_shape)
+    if not isfinite(offset) or offset < 0:
+        raise ValueError("Offset must be finite and nonnegative.")
+    # Two lengths typed in different units can miss each other by a few ulps, and a
+    # column flush with its edge would then stick out of the slab.
+    if edge_x is not None and isclose(edge_x, c_x / 2, rel_tol=1e-9):
+        edge_x = c_x / 2
+    if edge_y is not None and isclose(edge_y, c_y / 2, rel_tol=1e-9):
+        edge_y = c_y / 2
+
+    far = 10 * (c_x + c_y + offset)
+    slab = box(-far, -far, far if edge_x is None else edge_x, far if edge_y is None else edge_y)
+    candidates = rectangular_slab_perimeter_candidates(
+        c_x,
+        c_y,
+        offset,
+        slab,
+        corner_style=corner_style,
+        quad_segs=quad_segs,
+        column_shape=column_shape,
+    )
+
+    def is_free(edge: Segment) -> bool:
+        (x1, y1), (x2, y2) = edge
+        return (edge_x is not None and x1 == x2 == edge_x) or (edge_y is not None and y1 == y2 == edge_y)
+
+    return [candidate for candidate in candidates if all(is_free(edge) for edge in candidate.reached_edges)]
+
+
+def wall_end_perimeter(
+    thickness: float,
+    length: float,
+    offset: float,
+    *,
+    corner_style: Literal["sharp", "round"] = "sharp",
+    quad_segs: int = 32,
+) -> LineString:
+    """Build the open contour around the end of a long wall.
+
+    The wall runs towards -x. length is the stretch of wall that takes part,
+    measured from its end; the contour covers that stretch of both faces and
+    turns around the end. The origin is the center of the loaded rectangle,
+    length by thickness. How long that stretch is belongs to the design rule,
+    not to this function.
+    """
+    reach = thickness + offset
+    back_face: Segment = ((-length / 2, -reach), (-length / 2, reach))
+    return edge_perimeter_candidate(
+        length, thickness, offset, back_face, corner_style=corner_style, quad_segs=quad_segs
+    ).perimeter
+
+
+def wall_corner_perimeter(
+    length: float,
+    offset: float,
+    *,
+    corner_style: Literal["sharp", "round"] = "sharp",
+    quad_segs: int = 32,
+) -> LineString:
+    """Build the open contour around the outer corner of two long walls.
+
+    The walls run towards -x and -y from their outer vertex. length is the
+    stretch of each outer face that takes part, measured from the vertex.
+    The origin is the center of the length by length square whose +x, +y
+    corner is that vertex. The wall thickness does not enter.
+    """
+    inner, reach = -length / 2, length + offset
+    return corner_perimeter_candidate(
+        length,
+        length,
+        offset,
+        ((inner, inner), (inner, reach)),
+        ((inner, inner), (reach, inner)),
+        corner_style=corner_style,
+        quad_segs=quad_segs,
+    ).perimeter
+
+
+def plan_outline(
+    shape: Shape,
+    x: float,
+    y: float,
+    b: float,
+    h: float,
+    *,
+    rotation: float = 0.0,
+) -> Polygon:
+    """Return the area a column, a capital or an opening covers in plan.
+
+    (x, y) is its center and rotation is in radians, counterclockwise. A
+    circle takes its diameter as b. Lengths use one common unit.
+    """
+    if shape == "circular":
+        return Point(x, y).buffer(b / 2, quad_segs=64)
+    return rotate(box(x - b / 2, y - h / 2, x + b / 2, y + h / 2), rotation, use_radians=True)
+
+
+def shortest_perimeter(
+    candidates: Sequence[PunchingPerimeterCandidate],
+    shadows: Sequence[XY] = (),
+) -> LineString | MultiLineString:
+    """Return the shortest candidate once the opening shadows are taken out.
+
+    shadows are (start, end) angles seen from the origin. Between contours
+    of equal length the one that reaches more free edges is returned: its
+    centroid is the farthest from the column.
+    """
+    if not candidates:
+        raise ValueError("No contour fits the slab around this support.")
+    best: LineString | MultiLineString = LineString()
+    best_length, best_edges = inf, 0
+    for candidate in candidates:
+        perimeter = candidate.perimeter
+        for start, end in shadows:
+            perimeter = subtract_opening_shadow(perimeter, start, end)
+        edges = len(candidate.reached_edges)
+        same = isclose(perimeter.length, best_length, rel_tol=1e-9)
+        if (edges > best_edges) if same else (perimeter.length < best_length):
+            best, best_length, best_edges = perimeter, perimeter.length, edges
+    if best.is_empty:
+        raise ValueError("The openings leave no critical perimeter around this support.")
+    return best

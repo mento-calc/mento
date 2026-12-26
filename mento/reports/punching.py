@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from IPython.display import Markdown, display
+from mento.column import Column, WallSupport
 from mento.units import Quantity
 
 if TYPE_CHECKING:
@@ -117,29 +118,38 @@ def _forces_label(self: "PunchingNode") -> str:
     return "\n".join(rows) if rows else "- no forces"
 
 
+def _support_label(support: Column | WallSupport, imperial: bool) -> str:
+    """What the slab sits on: its shape, its size and the free edges next to it."""
+    if isinstance(support, WallSupport):
+        return (
+            f"{support.kind} of a long wall, $b$={_length(support.b, imperial)}, "
+            f"$l$={_length(support.l, imperial)} of each face."
+        )
+
+    if support.shape == "rectangular":
+        dims = f"$b$={_length(support.b, imperial)}, $h$={_length(support.h, imperial)}"
+    else:
+        dims = f"$D$={_length(support.b, imperial)}"
+    label = f"{support.position} {support.shape} column, {dims}."
+
+    edges = []
+    if support.edge_distance_x is not None:
+        edges.append(f"$x$={_length(support.edge_distance_x, imperial)}")
+    if support.edge_distance_y is not None:
+        edges.append(f"$y$={_length(support.edge_distance_y, imperial)}")
+    if edges:
+        label += " Distance to free edge: " + ", ".join(edges) + "."
+    return label
+
+
 def node_data(self: "PunchingNode") -> None:
-    """The slab, the column it sits on, and the forces at the node.
+    """The slab, the column or wall it sits on, and the forces at the node.
 
     The view a user reaches for at the REPL: a slab on its own does not know
     its column, and checking the geometry you just typed means seeing both.
     """
     imperial = self.slab.unit_system == "imperial"
-    column = self.column
-
-    if column.shape == "rectangular":
-        dims = f"$b$={_length(column.b, imperial)}, $h$={_length(column.h, imperial)}"
-    else:
-        dims = f"$D$={_length(column.b, imperial)}"
-
-    header = f"**Punching node {self.id}** — {column.position} {column.shape} column, {dims}."
-
-    edges = []
-    if column.edge_distance_x is not None:
-        edges.append(f"$x$={_length(column.edge_distance_x, imperial)}")
-    if column.edge_distance_y is not None:
-        edges.append(f"$y$={_length(column.edge_distance_y, imperial)}")
-    if edges:
-        header += " Distance to free edge: " + ", ".join(edges) + "."
+    header = f"**Punching node {self.id}** — {_support_label(self.column, imperial)}"
 
     if self.capital is not None:
         cap = self.capital

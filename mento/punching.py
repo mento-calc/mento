@@ -1,28 +1,34 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, Optional, Tuple
+
+from shapely.affinity import translate
+from shapely.geometry import LineString, Polygon
 
 from mento.units import Quantity
 
 from mento.codes.registry import design_code
-from mento.column import Column
+from mento.column import Column, WallSupport
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
-from mento.units import mm, cm, inch, deg
 from mento.punching_geometry import (
+    PunchingPerimeterCandidate,
     PunchingSectionProperties,
     circular_opening_shadow_angles,
-    column_offset_perimeter,
+    perimeter_candidates_near_edges,
+    plan_outline,
     rectangular_opening_shadow_angles,
     section_properties,
     segments_of,
+    shortest_perimeter,
+    wall_corner_perimeter,
+    wall_end_perimeter,
 )
-from mento.units import ureg
-
+from mento.units import cm, deg, inch, mm, ureg
 
 if TYPE_CHECKING:
     from mento.forces import Forces
@@ -33,6 +39,10 @@ if TYPE_CHECKING:
 #: which is the estimate the class has always used.
 _BAR_ESTIMATE_METRIC = 16 * mm
 _BAR_ESTIMATE_IMPERIAL = 0.625 * inch  # ~#5 bar
+
+
+def _mm(length: Quantity) -> float:
+    return float(length.to(mm).magnitude)
 
 
 @dataclass
@@ -435,6 +445,18 @@ class Opening:
 
         raise ValueError(f"Unsupported opening shape: {self.shape!r}")
 
+    def outline(self) -> Polygon:
+        """The area the opening takes out of the slab in plan, in millimetres."""
+        size = self.b if self.shape == "rectangular" else self.diameter
+        return plan_outline(
+            self.shape,
+            float(self.x.to(mm).magnitude),
+            float(self.y.to(mm).magnitude),
+            float(size.to(mm).magnitude),
+            float(self.h.to(mm).magnitude),
+            rotation=float(self.rotation.to(ureg.radian).magnitude),
+        )
+
 
 @dataclass
 class Capital:
@@ -459,12 +481,12 @@ class Capital:
 
 class PunchingNode:
     """
-    Associates a PunchingSlab with a Column and one or more Forces objects.
+    Associates a PunchingSlab with its support and one or more Forces objects.
 
     Parameters
     ----------
     slab : PunchingSlab
-    column : Column
+    column : Column or WallSupport
     forces : Forces or list[Forces]
     openings : list[Opening], optional
     capital : Capital, optional
@@ -475,7 +497,7 @@ class PunchingNode:
     def __init__(
         self,
         slab: PunchingSlab,
-        column: Column,
+        column: Column | WallSupport,
         forces: Forces | list[Forces],
         openings: Optional[list[Opening]] = None,
         capital: Optional[Capital] = None,
@@ -547,50 +569,201 @@ class PunchingNode:
         op = f", openings={n_openings}" if n_openings else ""
         return f"PunchingNode(id={self._id}, {self.column!r}, forces={n_forces}{op}{cap})"
 
-    def interior_section_properties(
+    # ------------------------------------------------------------------
+    # Critical section — geometry only, no design code
+    # ------------------------------------------------------------------
+
+    def _check_around(self, around: str) -> None:
+        """Refuse a place this node has no section around."""
+        if around not in ("support", "capital"):
+            raise ValueError(f"around must be 'support' or 'capital', got {around!r}")
+        if around == "capital" and self.capital is None:
+            raise ValueError("This node has no capital to go around.")
+
+    def section_depth(self, around: Literal["support", "capital"] = "support") -> Quantity:
+        """Effective depth of the section around the support or around its capital.
+
+        Next to a support with a capital the slab is thicker by the capital's
+        own depth; past the edge of the capital it is the slab's.
+        """
+        self._check_around(around)
+        if around == "support" and self.capital is not None:
+            depth: Quantity = self.slab.d_avg + self.capital.thickness
+            return depth
+        return self.slab.d_avg
+
+    def critical_section(
         self,
         offset: Quantity,
         *,
+        around: Literal["support", "capital"] = "support",
         corner_style: Literal["sharp", "round"] = "sharp",
         quad_segs: int = 32,
+        opening_reach: Optional[Quantity] = None,
     ) -> PunchingSectionProperties:
-        """Build an unobstructed interior section using the node's current data.
+        """The critical section at a distance from the support, as the node is now.
 
-        The column must be rectangular, with no declared free edges, openings
-        or capital. Offset is an explicit length, not a design-code default.
-        Use slab.d_avg as the effective depth. Return plain floats: lengths
-        in mm, area in mm**2 and J properties in mm**4.
-        This geometric helper does not run or store a punching check.
+        It is the shortest contour at that distance: closed, or open towards
+        the free edges the column declares, whichever leaves less perimeter
+        once the shadows of the openings are taken out. The edges are the ones
+        with an ``edge_distance``, whatever the column's ``position`` says. A
+        wall has one contour, around its end or its corner, and declares no
+        free edge.
+
+        Where the section goes, how its corners turn and which openings count
+        are rules of a design code, so all three are arguments. This does not
+        run or store a punching check.
+
+        Args:
+            offset: distance from the face of the support, or from the edge of
+                the capital, to the contour.
+            around: ``"support"`` for the section next to the column or wall,
+                ``"capital"`` for the one past the edge of the capital. A node
+                with a capital has both, each with its :meth:`section_depth`.
+            corner_style: ``"sharp"`` for straight sides, ``"round"`` for arcs.
+            quad_segs: straight segments per quarter circle.
+            opening_reach: openings farther than this from the support or the
+                capital are left out. ``None`` counts them all.
+
+        Returns:
+            Plain floats: lengths in mm, area in mm², J in mm⁴. Coordinates
+            start where those of the openings do, the axis of the column, so
+            ``x_g`` and ``y_g`` are the eccentricity of the section.
+
+        Raises:
+            ValueError: around a support whose contour leaves its capital. The
+                slab is not that deep there, and only the section around the
+                capital applies.
         """
-        if self.column.shape != "rectangular":
-            raise NotImplementedError("Only rectangular columns are supported by this method.")
-
-        if (
-            self.column.position != "interior"
-            or self.column.edge_distance_x is not None
-            or self.column.edge_distance_y is not None
-        ):
-            raise NotImplementedError("This method requires an interior column without declared free edges.")
-
-        if self.openings:
-            raise NotImplementedError("Openings are not integrated into this method yet.")
-
-        if self.capital is not None:
-            raise NotImplementedError("Capitals are not integrated into this method yet.")
-
         if not isinstance(offset, Quantity) or not offset.check("[length]"):
             raise TypeError("offset must be a length Quantity.")
+        self._check_around(around)
+        if opening_reach is not None:
+            if not isinstance(opening_reach, Quantity) or not opening_reach.check("[length]"):
+                raise TypeError("opening_reach must be a length Quantity.")
+            if not _mm(opening_reach) >= 0:
+                raise ValueError("opening_reach must be greater than or equal to zero.")
 
-        perimeter = column_offset_perimeter(
-            c_x=float(self.column.b.to(mm).magnitude),
-            c_y=float(self.column.h.to(mm).magnitude),
-            offset=float(offset.to(mm).magnitude),
-            corner_style=corner_style,
-            quad_segs=quad_segs,
-        )
+        distance = _mm(offset)
+        if isinstance(self.column, WallSupport):
+            origin, candidates = self._wall_contour(self.column, distance, corner_style, quad_segs)
+        else:
+            origin = (0.0, 0.0)
+            candidates = self._column_contours(self.column, distance, around, corner_style, quad_segs)
 
+        shadows = self._opening_shadows(origin, around, opening_reach)
+        perimeter = translate(shortest_perimeter(candidates, shadows), *origin)
         return section_properties(
             segments=segments_of(perimeter),
-            d=float(self.slab.d_avg.to(mm).magnitude),
-            parts=1,
+            d=_mm(self.section_depth(around)),
+            parts=1 if isinstance(perimeter, LineString) else len(perimeter.geoms),
         )
+
+    def _wall_contour(
+        self,
+        wall: WallSupport,
+        offset: float,
+        corner_style: Literal["sharp", "round"],
+        quad_segs: int,
+    ) -> Tuple[Tuple[float, float], list[PunchingPerimeterCandidate]]:
+        """The one contour of a wall, and the center it is drawn from."""
+        if self.capital is not None:
+            raise NotImplementedError("A capital on the end or the corner of a wall is not supported.")
+        length = _mm(wall.l)
+        if wall.kind == "end":
+            origin = (-length / 2, 0.0)
+            contour = wall_end_perimeter(_mm(wall.b), length, offset, corner_style=corner_style, quad_segs=quad_segs)
+        else:
+            origin = (-length / 2, -length / 2)
+            contour = wall_corner_perimeter(length, offset, corner_style=corner_style, quad_segs=quad_segs)
+        return origin, [PunchingPerimeterCandidate(perimeter=contour)]
+
+    def _column_contours(
+        self,
+        column: Column,
+        offset: float,
+        around: Literal["support", "capital"],
+        corner_style: Literal["sharp", "round"],
+        quad_segs: int,
+    ) -> list[PunchingPerimeterCandidate]:
+        """The closed and open contours of a column or its capital, seen from the column axis."""
+        edge_x = None if column.edge_distance_x is None else _mm(column.edge_distance_x)
+        edge_y = None if column.edge_distance_y is None else _mm(column.edge_distance_y)
+        x = y = 0.0
+        c_x, c_y = self._column_size(column)
+        shape = column.shape
+        capital = self._capital_bounds(column) if self.capital is not None else None
+        if around == "capital" and capital is not None:
+            xmin, ymin, xmax, ymax = capital.bounds
+            x, y, c_x, c_y, shape = (xmin + xmax) / 2, (ymin + ymax) / 2, xmax - xmin, ymax - ymin, "rectangular"
+
+        candidates = perimeter_candidates_near_edges(
+            c_x,
+            c_y,
+            offset,
+            edge_x=None if edge_x is None else edge_x - x,
+            edge_y=None if edge_y is None else edge_y - y,
+            corner_style=corner_style,
+            quad_segs=quad_segs,
+            column_shape=shape,
+        )
+        placed = [replace(item, perimeter=translate(item.perimeter, x, y)) for item in candidates]
+        if around == "support" and capital is not None:
+            inside = capital.buffer(1e-6)
+            placed = [item for item in placed if inside.covers(item.perimeter)]
+            if not placed:
+                raise ValueError(
+                    "The section around the column leaves the capital, where the slab is thinner: "
+                    "only the section around the capital applies."
+                )
+        return placed
+
+    @staticmethod
+    def _column_size(column: Column) -> Tuple[float, float]:
+        b = _mm(column.b)
+        return b, b if column.shape == "circular" else _mm(column.h)
+
+    def _capital_bounds(self, column: Column) -> Polygon:
+        """The capital in plan, cut at the free edges of the slab."""
+        assert self.capital is not None
+        half_x, half_y = _mm(self.capital.b) / 2, _mm(self.capital.h) / 2
+        c_x, c_y = self._column_size(column)
+        # The margin is for one size typed in two units, which differ by a few ulps.
+        if 2 * half_x < c_x * (1 - 1e-9) or 2 * half_y < c_y * (1 - 1e-9):
+            raise ValueError("The capital must cover the column.")
+        xmax = half_x if column.edge_distance_x is None else min(half_x, _mm(column.edge_distance_x))
+        ymax = half_y if column.edge_distance_y is None else min(half_y, _mm(column.edge_distance_y))
+        return plan_outline("rectangular", (xmax - half_x) / 2, (ymax - half_y) / 2, xmax + half_x, ymax + half_y)
+
+    def _support_outline(self) -> Polygon:
+        """The loaded area in plan. At a wall corner, the stretch of both walls."""
+        if isinstance(self.column, WallSupport):
+            b, length = _mm(self.column.b), _mm(self.column.l)
+            if self.column.kind == "end":
+                return plan_outline("rectangular", -length / 2, 0.0, length, b)
+            b = min(b, length)
+            along_x = plan_outline("rectangular", -length / 2, -b / 2, length, b)
+            return along_x.union(plan_outline("rectangular", -b / 2, -length / 2, b, length))
+        return plan_outline(self.column.shape, 0.0, 0.0, *self._column_size(self.column))
+
+    def _opening_shadows(
+        self,
+        origin: Tuple[float, float],
+        around: Literal["support", "capital"],
+        reach: Optional[Quantity],
+    ) -> list[Tuple[float, float]]:
+        """The angles hidden by the openings near enough to count, seen from the origin."""
+        support = self._support_outline()
+        area = support
+        if around == "capital" and isinstance(self.column, Column):
+            area = self._capital_bounds(self.column)
+        shadows = []
+        for number, opening in enumerate(self.openings, start=1):
+            outline = opening.outline()
+            if outline.intersection(support).area > 1e-6 * support.area:
+                raise ValueError(f"Opening {number} overlaps the support.")
+            seen = replace(opening, x=opening.x - origin[0] * mm, y=opening.y - origin[1] * mm)
+            angles = seen.shadow_angles()
+            if reach is None or outline.distance(area) <= _mm(reach):
+                shadows.append(angles)
+        return shadows

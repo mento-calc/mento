@@ -111,6 +111,14 @@ mento.punching module
    :undoc-members:
    :show-inheritance:
 
+mento.punching\_geometry module
+-------------------------------
+
+.. automodule:: mento.punching_geometry
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 mento.rebar module
 ------------------
 

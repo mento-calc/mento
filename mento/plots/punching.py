@@ -10,29 +10,46 @@ A module function taking the node, the same shape the design-code modules use.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.transforms import Affine2D
 
+from mento.column import WallSupport
+
 if TYPE_CHECKING:
     from mento.punching import PunchingNode
 
 
-def plot_punching_node(self: "PunchingNode") -> None:
-    """Basic plan-view plot: column, capital, openings, free edges. No critical perimeter yet."""
-    d = self.slab.d_avg.to("cm").magnitude
-    col = self.column
+def _wall_rectangles(wall: WallSupport, extent: float) -> list[tuple[float, float, float, float]]:
+    """The walls in plan as (x, y, width, height) in cm, cut at the edge of the drawing.
 
-    b_col = col.b.to("cm").magnitude
-    h_col = col.h.to("cm").magnitude if col.shape == "rectangular" else b_col
+    An end faces +x; a corner has its outer vertex at the origin and its walls
+    towards -x and -y.
+    """
+    b = wall.b.to("cm").magnitude
+    if wall.kind == "end":
+        return [(-extent, -b / 2, extent, b)]
+    return [(-extent, -b, extent, b), (-b, -extent, b, extent - b)]
+
+
+def plot_punching_node(self: "PunchingNode") -> None:
+    """Basic plan-view plot: column or wall, capital, openings, free edges. No critical perimeter yet."""
+    d = self.slab.d_avg.to("cm").magnitude
+    support = self.column
+    col = None if isinstance(support, WallSupport) else support
+
+    b_col = support.b.to("cm").magnitude
+    h_col = col.h.to("cm").magnitude if col is not None and col.shape == "rectangular" else b_col
 
     extent = max(5 * d, 3 * max(b_col, h_col), 30)
 
     # Slab boundary (clipped by free edges where present)
-    x_slab_max = col.edge_distance_x.to("cm").magnitude if col.edge_distance_x is not None else extent
-    y_slab_max = col.edge_distance_y.to("cm").magnitude if col.edge_distance_y is not None else extent
+    edge_x = None if col is None else col.edge_distance_x
+    edge_y = None if col is None else col.edge_distance_y
+    x_slab_max = edge_x.to("cm").magnitude if edge_x is not None else extent
+    y_slab_max = edge_y.to("cm").magnitude if edge_y is not None else extent
     x_slab_min = -extent
     y_slab_min = -extent
 
@@ -53,7 +70,7 @@ def plot_punching_node(self: "PunchingNode") -> None:
     # Free edge lines — dark blue, drawn only along the slab boundary
     _EDGE_COLOR = "#003399"
     _EDGE_LW = 2.5
-    if col.position in ("edge", "corner"):
+    if edge_x is not None:
         ax.plot(
             [x_slab_max, x_slab_max],
             [y_slab_min, y_slab_max],
@@ -63,13 +80,14 @@ def plot_punching_node(self: "PunchingNode") -> None:
             label="Free edge",
             zorder=6,
         )
-    if col.position == "corner":
+    if edge_y is not None:
         ax.plot(
             [x_slab_min, x_slab_max],
             [y_slab_max, y_slab_max],
             color=_EDGE_COLOR,
             linewidth=_EDGE_LW,
             solid_capstyle="butt",
+            label="Free edge" if edge_x is None else None,
             zorder=6,
         )
 
@@ -95,28 +113,23 @@ def plot_punching_node(self: "PunchingNode") -> None:
             )
             ax.add_patch(cap_patch)
 
-    # Column — medium gray (lighter than old #404040, darker than slab)
-    col_patch: mpatches.Patch
-    if col.shape == "rectangular":
-        col_patch = mpatches.Rectangle(
-            (-b_col / 2, -h_col / 2),
-            b_col,
-            h_col,
-            linewidth=2,
-            edgecolor="black",
-            facecolor="#808080",
-            zorder=4,
-        )
+    # Column or walls — medium gray (lighter than old #404040, darker than slab)
+    style: dict[str, Any] = {"linewidth": 2, "edgecolor": "black", "facecolor": "#808080", "zorder": 4}
+    patches: list[mpatches.Patch]
+    if isinstance(support, WallSupport):
+        patches = [
+            mpatches.Rectangle((x, y), width, height, **style)
+            for x, y, width, height in _wall_rectangles(support, extent)
+        ]
+        title = f"{support.kind.capitalize()} of Wall"
     else:
-        col_patch = mpatches.Circle(
-            (0, 0),
-            b_col / 2,
-            linewidth=2,
-            edgecolor="black",
-            facecolor="#808080",
-            zorder=4,
-        )
-    ax.add_patch(col_patch)
+        if support.shape == "rectangular":
+            patches = [mpatches.Rectangle((-b_col / 2, -h_col / 2), b_col, h_col, **style)]
+        else:
+            patches = [mpatches.Circle((0, 0), b_col / 2, **style)]
+        title = f"{support.position.capitalize()} {support.shape.capitalize()} Column"
+    for patch in patches:
+        ax.add_patch(patch)
 
     # Openings — white fill + border + diagonal X (no hatch)
     _OP_COLOR = "#009431"
@@ -198,7 +211,7 @@ def plot_punching_node(self: "PunchingNode") -> None:
     ax.set_aspect("equal")
     ax.set_xlabel("x [cm]")
     ax.set_ylabel("y [cm]")
-    ax.set_title(f"Punching Node — {col.position.capitalize()} {col.shape.capitalize()} Column")
+    ax.set_title(f"Punching Node — {title}")
     ax.grid(True, alpha=0.3, zorder=0)
 
     handles, labels = ax.get_legend_handles_labels()

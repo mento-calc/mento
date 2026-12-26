@@ -807,7 +807,7 @@ def test_opening_circular_shadow_converts_units_and_diameter() -> None:
     assert angles == pytest.approx((-math.pi / 6, math.pi / 6))
 
 
-def test_node_interior_section_properties(
+def test_node_critical_section_interior(
     bare_slab: PunchingSlab,
     f1: Forces,
 ) -> None:
@@ -827,7 +827,7 @@ def test_node_interior_section_properties(
         forces=f1,
     )
 
-    result = node.interior_section_properties(offset=10 * cm)
+    result = node.critical_section(offset=10 * cm)
 
     # Critical contour: 500 x 700 mm. Effective depth: 200 mm.
     assert result.b_0 == pytest.approx(2400.0)
@@ -873,7 +873,7 @@ def test_node_properties_normalize_length_units(
         d_y=(210 * mm).to(unit),
     )
 
-    result = node.interior_section_properties((10 * cm).to(unit))
+    result = node.critical_section((10 * cm).to(unit))
 
     assert result.b_0 == pytest.approx(2400.0)
     assert result.A_c == pytest.approx(480_000.0)
@@ -887,7 +887,7 @@ def test_node_properties_pass_rounding_options(
     interior_geometry_node: PunchingNode,
     quad_segs: int,
 ) -> None:
-    result = interior_geometry_node.interior_section_properties(
+    result = interior_geometry_node.critical_section(
         10 * cm,
         corner_style="round",
         quad_segs=quad_segs,
@@ -903,7 +903,7 @@ def test_node_properties_pass_rounding_options(
 def test_node_properties_accept_zero_offset(
     interior_geometry_node: PunchingNode,
 ) -> None:
-    result = interior_geometry_node.interior_section_properties(0 * mm)
+    result = interior_geometry_node.critical_section(0 * mm)
 
     assert result.b_0 == pytest.approx(1600.0)
     assert result.extents == pytest.approx((300.0, 500.0))
@@ -915,7 +915,7 @@ def test_node_properties_reject_invalid_offset_type(
     offset: object,
 ) -> None:
     with pytest.raises(TypeError, match="offset must be a length Quantity"):
-        interior_geometry_node.interior_section_properties(
+        interior_geometry_node.critical_section(
             offset,  # type: ignore[arg-type]
         )
 
@@ -929,102 +929,23 @@ def test_node_properties_forward_invalid_offset_value(
     value: float,
 ) -> None:
     with pytest.raises(ValueError, match="Offset must be finite and nonnegative"):
-        interior_geometry_node.interior_section_properties(value * cm)
-
-
-@pytest.mark.parametrize(
-    "column",
-    [
-        Column(
-            shape="circular",
-            position="interior",
-            b=30 * cm,
-        ),
-        Column(
-            shape="rectangular",
-            position="edge",
-            b=30 * cm,
-            h=50 * cm,
-            edge_distance_x=20 * cm,
-        ),
-        Column(
-            shape="rectangular",
-            position="corner",
-            b=30 * cm,
-            h=50 * cm,
-            edge_distance_x=20 * cm,
-            edge_distance_y=30 * cm,
-        ),
-        Column(
-            shape="rectangular",
-            position="interior",
-            b=30 * cm,
-            h=50 * cm,
-            edge_distance_x=20 * cm,
-        ),
-        Column(
-            shape="rectangular",
-            position="interior",
-            b=30 * cm,
-            h=50 * cm,
-            edge_distance_y=30 * cm,
-        ),
-    ],
-)
-def test_node_properties_reject_unsupported_columns(
-    interior_geometry_node: PunchingNode,
-    column: Column,
-) -> None:
-    interior_geometry_node.column = column
-
-    with pytest.raises(NotImplementedError):
-        interior_geometry_node.interior_section_properties(10 * cm)
-
-
-def test_node_properties_reject_openings(
-    interior_geometry_node: PunchingNode,
-) -> None:
-    interior_geometry_node.openings = [
-        Opening(
-            shape="rectangular",
-            x=60 * cm,
-            y=0 * cm,
-            b=20 * cm,
-            h=20 * cm,
-        ),
-    ]
-
-    with pytest.raises(NotImplementedError, match="Openings"):
-        interior_geometry_node.interior_section_properties(10 * cm)
-
-
-def test_node_properties_reject_capital(
-    interior_geometry_node: PunchingNode,
-) -> None:
-    interior_geometry_node.capital = Capital(
-        b=100 * cm,
-        h=100 * cm,
-        thickness=10 * cm,
-    )
-
-    with pytest.raises(NotImplementedError, match="Capitals"):
-        interior_geometry_node.interior_section_properties(10 * cm)
+        interior_geometry_node.critical_section(value * cm)
 
 
 def test_node_properties_read_current_dimensions_and_depth(
     interior_geometry_node: PunchingNode,
 ) -> None:
     node = interior_geometry_node
-    first = node.interior_section_properties(10 * cm)
+    first = node.critical_section(10 * cm)
 
     node.column.b = 40 * cm
-    second = node.interior_section_properties(10 * cm)
+    second = node.critical_section(10 * cm)
 
     assert second.b_0 == pytest.approx(2600.0)
     assert second.A_c == pytest.approx(520_000.0)
 
     node.slab.set_effective_depth(d_x=210 * mm, d_y=210 * mm)
-    third = node.interior_section_properties(10 * cm)
+    third = node.critical_section(10 * cm)
 
     assert third.b_0 == pytest.approx(2600.0)
     assert third.A_c == pytest.approx(546_000.0)
@@ -1041,7 +962,7 @@ def test_node_geometry_does_not_mark_node_checked(
     node = interior_geometry_node
     node.forces = []  # Geometry does not require a load combination.
 
-    node.interior_section_properties(10 * cm)
+    node.critical_section(10 * cm)
 
     with pytest.raises(PunchingCheckNotRunError):
         _ = node.punching_checks
@@ -1051,7 +972,7 @@ def test_node_properties_forward_invalid_corner_style(
     interior_geometry_node: PunchingNode,
 ) -> None:
     with pytest.raises(ValueError, match="Corner style"):
-        interior_geometry_node.interior_section_properties(
+        interior_geometry_node.critical_section(
             10 * cm,
             corner_style="other",  # type: ignore[arg-type]
         )

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mento.column import WallSupport
 from mento.punching_results import PunchingCheck
 
 if TYPE_CHECKING:
@@ -92,6 +93,11 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
       the portion of b_o enclosed by the lines projected from the column
       centroid tangent to the opening is ineffective.
     """
+    if isinstance(node.column, WallSupport):
+        raise NotImplementedError(
+            "The check at the end or the corner of a wall is not implemented yet; see "
+            "docs/architecture/punching-roadmap.md. Its section is: PunchingNode.critical_section()."
+        )
     if node.capital is not None:
         raise NotImplementedError(
             "A capital changes which critical perimeters have to be checked; that arrives in Phase 3 "

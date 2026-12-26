@@ -12,6 +12,18 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+### Added
+
+- **The critical section of a punching node.** `PunchingNode.critical_section(offset)`
+  returns its length, area, centroid and `J_x`, `J_y`, `J_xy` for rectangular and circular
+  columns, interior, edge or corner: the contour is closed or runs to the free edges,
+  whichever is shorter. It takes the shadow of the openings out, and goes around the
+  support or around its capital, each with the depth `section_depth()` gives. `check()`
+  and `design()` are still not implemented for punching.
+- `WallSupport`: the end or the outer corner of a long wall as a punching support.
+- `Opening(rotation=...)` turns a rectangular opening, in the section and in `plot()`.
+- mento now depends on `shapely`. `import mento` does not load it.
+
 ### Changed
 
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
