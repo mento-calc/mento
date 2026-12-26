@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Literal, Optional, Tuple
 
 from shapely.affinity import translate
 from shapely.geometry import LineString, Polygon
@@ -16,6 +16,7 @@ from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
 from mento.punching_geometry import (
+    NodeSection,
     PunchingPerimeterCandidate,
     PunchingSectionProperties,
     circular_opening_shadow_angles,
@@ -510,6 +511,7 @@ class PunchingNode:
         self.openings = openings if openings is not None else []
         self.capital = capital
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
+        self._checked_forces: Tuple[Forces, ...] = ()
         self._punching_checked = False
 
     @property
@@ -530,7 +532,9 @@ class PunchingNode:
             raise ValueError("check() requires at least one Forces object.")
         code = design_code(self.slab.concrete)
         checker = code.requires("check_punching")
-        self._punching_checks = tuple(checker(self, force) for force in self.forces)
+        forces = tuple(self.forces)
+        self._punching_checks = tuple(checker(self, force) for force in forces)
+        self._checked_forces = forces
         self._punching_checked = True
         return envelope_punching(self._punching_checks)
 
@@ -556,6 +560,22 @@ class PunchingNode:
     def data(self) -> None:
         """Show the node's slab, column and forces as Markdown."""
         return punching_reports.node_data(self)
+
+    @property
+    def results(self) -> None:
+        """Show the node's data and, once ``check()`` has run, the combination that governs."""
+        punching_reports.node_data(self)
+        if self._punching_checked:
+            punching_reports.node_results(self)
+        return None
+
+    def results_detailed(self, force: Optional[Forces] = None) -> None:
+        """Print one combination section by section: the one that governs, or ``force``."""
+        punching_reports.node_results_detailed(self, force)
+
+    def results_detailed_doc(self, force: Optional[Forces] = None) -> None:
+        """The same as a Word document, saved in the working directory."""
+        punching_reports.node_results_detailed_doc(self, force)
 
     def __repr__(self) -> str:
         n_forces = len(self.forces)
@@ -638,26 +658,97 @@ class PunchingNode:
         if not isinstance(offset, Quantity) or not offset.check("[length]"):
             raise TypeError("offset must be a length Quantity.")
         self._check_around(around)
+        section = self._node_section(_mm(offset), around, corner_style, quad_segs, opening_reach)
+        if section is None:
+            raise ValueError(
+                "The section around the column leaves the capital, where the slab is thinner: "
+                "only the section around the capital applies."
+            )
+        return section.properties
+
+    def critical_sections(
+        self,
+        offset: Callable[[float], float],
+        *,
+        corner_style: Literal["sharp", "round"] = "sharp",
+        quad_segs: int = 32,
+        opening_reach: Optional[Quantity] = None,
+    ) -> Tuple[NodeSection, ...]:
+        """Every section a check has to look at, as the node is now.
+
+        One around the support. With a capital there are two, the one around
+        the support first, unless it leaves the capital: past its edge the
+        slab is thinner and only the section around the capital applies.
+
+        Args:
+            offset: distance from the support, or from the edge of the capital,
+                for an effective depth. Floats in mm. Each section has its own
+                depth and so its own distance.
+            corner_style, quad_segs, opening_reach: as in :meth:`critical_section`.
+
+        Returns:
+            Plain floats in mm, coordinates from the axis of the column.
+        """
+        places: Tuple[Literal["support", "capital"], ...] = ("support", "capital")
+        found = []
+        for around in places if self.capital is not None else places[:1]:
+            distance = offset(_mm(self.section_depth(around)))
+            section = self._node_section(distance, around, corner_style, quad_segs, opening_reach)
+            if section is not None:
+                found.append(section)
+        return tuple(found)
+
+    def _node_section(
+        self,
+        offset: float,
+        around: Literal["support", "capital"],
+        corner_style: Literal["sharp", "round"],
+        quad_segs: int,
+        opening_reach: Optional[Quantity],
+    ) -> Optional[NodeSection]:
+        """The governing contour in one place, or ``None`` where it leaves the capital."""
         if opening_reach is not None:
             if not isinstance(opening_reach, Quantity) or not opening_reach.check("[length]"):
                 raise TypeError("opening_reach must be a length Quantity.")
             if not _mm(opening_reach) >= 0:
                 raise ValueError("opening_reach must be greater than or equal to zero.")
 
-        distance = _mm(offset)
         if isinstance(self.column, WallSupport):
-            origin, candidates = self._wall_contour(self.column, distance, corner_style, quad_segs)
+            origin, candidates = self._wall_contour(self.column, offset, corner_style, quad_segs)
         else:
             origin = (0.0, 0.0)
-            candidates = self._column_contours(self.column, distance, around, corner_style, quad_segs)
+            candidates = self._column_contours(self.column, offset, around, corner_style, quad_segs)
+            if not candidates:
+                return None
 
         shadows = self._opening_shadows(origin, around, opening_reach)
-        perimeter = translate(shortest_perimeter(candidates, shadows), *origin)
-        return section_properties(
-            segments=segments_of(perimeter),
-            d=_mm(self.section_depth(around)),
-            parts=1 if isinstance(perimeter, LineString) else len(perimeter.geoms),
+        contour, left = shortest_perimeter(candidates, shadows)
+        xmin, ymin, xmax, ymax = contour.perimeter.bounds
+        perimeter = translate(left, *origin)
+        d = _mm(self.section_depth(around))
+        return NodeSection(
+            around=around,
+            offset=offset,
+            d=d,
+            properties=section_properties(
+                segments=segments_of(perimeter),
+                d=d,
+                parts=1 if isinstance(perimeter, LineString) else len(perimeter.geoms),
+            ),
+            widths=(xmax - xmin, ymax - ymin),
+            loaded=self._loaded_sides(around),
+            free_edges=len(contour.reached_edges),
         )
+
+    def _loaded_sides(self, around: Literal["support", "capital"]) -> Tuple[float, float]:
+        """Sides along x and y of the area the slab sits on."""
+        if around == "capital" and isinstance(self.column, Column):
+            xmin, ymin, xmax, ymax = self._capital_bounds(self.column).bounds
+            return xmax - xmin, ymax - ymin
+        if isinstance(self.column, WallSupport):
+            length = _mm(self.column.l)
+            return (length, _mm(self.column.b)) if self.column.kind == "end" else (length, length)
+        return self._column_size(self.column)
 
     def _wall_contour(
         self,
@@ -686,7 +777,10 @@ class PunchingNode:
         corner_style: Literal["sharp", "round"],
         quad_segs: int,
     ) -> list[PunchingPerimeterCandidate]:
-        """The closed and open contours of a column or its capital, seen from the column axis."""
+        """The closed and open contours of a column or its capital, seen from the column axis.
+
+        Empty when every contour around the column leaves its capital.
+        """
         edge_x = None if column.edge_distance_x is None else _mm(column.edge_distance_x)
         edge_y = None if column.edge_distance_y is None else _mm(column.edge_distance_y)
         x = y = 0.0
@@ -711,11 +805,6 @@ class PunchingNode:
         if around == "support" and capital is not None:
             inside = capital.buffer(1e-6)
             placed = [item for item in placed if inside.covers(item.perimeter)]
-            if not placed:
-                raise ValueError(
-                    "The section around the column leaves the capital, where the slab is thinner: "
-                    "only the section around the capital applies."
-                )
         return placed
 
     @staticmethod

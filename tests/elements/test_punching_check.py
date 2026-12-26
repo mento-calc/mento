@@ -1,0 +1,406 @@
+"""What the ACI/CIRSOC punching check does around its equations.
+
+The equations of ``mento.codes.aci_318_19.equations.punching`` are not written
+yet, so every test here puts round numbers in their place. **None of them is the
+code's**: they are there to see which section is checked, what each equation is
+handed and what becomes of its answer. Lengths in mm unless the name says so.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import matplotlib.pyplot as plt
+import pytest
+
+from mento import (
+    Capital,
+    Column,
+    Concrete_ACI_318_19,
+    Concrete_CIRSOC_201_25,
+    Forces,
+    MPa,
+    Opening,
+    PunchingNode,
+    PunchingSlab,
+    SteelBar,
+    WallSupport,
+    inch,
+    kN,
+    kNm,
+    mm,
+    psi,
+    set_language,
+)
+from mento.codes.aci_318_19.equations import punching as eq
+from mento.i18n import ES
+from mento.punching_results import PunchingCheck, envelope_punching
+from mento.reports import punching as reports
+from mento.units import lbf
+
+#: The stand-in resistance, before φ = 0.75.
+V_C = 2.0
+
+
+@pytest.fixture
+def handed(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[Any, ...]]]:
+    """Stand-ins for the seven equations, and the arguments each one was handed."""
+    calls: dict[str, list[tuple[Any, ...]]] = {}
+
+    def stand_in(name: str, answer: Any) -> None:
+        def equation(*args: Any) -> Any:
+            calls.setdefault(name, []).append(args)
+            return answer(*args)
+
+        monkeypatch.setattr(eq, name, equation)
+
+    stand_in("critical_section_offset", lambda d: d / 2)
+    stand_in("size_effect_factor", lambda d, imperial: 1.0)
+    stand_in("location_factor", lambda position: {"interior": 4.0, "edge": 3.0, "corner": 2.0}[position])
+    stand_in("concrete_shear_stress", lambda *args: V_C)
+    stand_in("moment_fraction_by_flexure", lambda b_1, b_2: b_1 / (b_1 + b_2))
+    stand_in("moment_fraction_by_shear", lambda gamma_f: 1 - gamma_f)
+    stand_in(
+        "shear_stress",
+        lambda V, b_0, d, g_x, M_x, c_x, J_x, g_y, M_y, c_y, J_y: (
+            V / (b_0 * d) + g_x * M_x * c_x / J_x + g_y * M_y * c_y / J_y
+        ),
+    )
+    return calls
+
+
+def force(V: float = 480, M_x: float = 0, M_y: float = 0, label: str = "1.2D+1.6L") -> Forces:
+    return Forces(label=label, V_z=V * kN, M_x=M_x * kNm, M_y=M_y * kNm)
+
+
+def node(support: Column | WallSupport, *forces: Forces, concrete: Any = None, **options: Any) -> PunchingNode:
+    """A 250 mm slab with d = 200 mm in both directions."""
+    slab = PunchingSlab(
+        concrete=concrete or Concrete_ACI_318_19(name="C30", f_c=30 * MPa),
+        steel_bar=SteelBar(name="ADN 420", f_y=420 * MPa),
+        h=250 * mm,
+        c_c=20 * mm,
+    )
+    slab.set_effective_depth(d_x=200 * mm, d_y=200 * mm)
+    return PunchingNode(slab, support, list(forces) or [force()], **options)
+
+
+def column(position: str = "interior", **edges: float) -> Column:
+    return Column(
+        shape="rectangular",
+        position=position,  # type: ignore[arg-type]
+        b=300 * mm,
+        h=500 * mm,
+        **{name: value * mm for name, value in edges.items()},  # type: ignore[arg-type]
+    )
+
+
+def in_mm(value: Any) -> float:
+    return float(value.to("mm").magnitude)
+
+
+# --- One section -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("concrete", [Concrete_ACI_318_19, Concrete_CIRSOC_201_25])
+def test_a_centred_load(handed: dict[str, Any], concrete: Any) -> None:
+    """480 kN over 2400 x 200 mm is 1 MPa, against 0.75 x 2."""
+    check = node(column(), concrete=concrete(name="H30", f_c=30 * MPa)).check()
+    assert in_mm(check.b_0) == pytest.approx(2400)
+    assert check.v_u.to("MPa").magnitude == pytest.approx(1.0)
+    assert check.v_c.to("MPa").magnitude == pytest.approx(1.5)
+    assert check.DCR == pytest.approx(1 / 1.5)
+    assert len(check.sections) == 1
+    assert check.section.free_edges == 0
+
+
+def test_what_the_resistance_is_handed(handed: dict[str, Any]) -> None:
+    node(column()).check()
+    f_c, beta, alpha_s, d, b_0, lambda_s, lambda_factor, imperial = handed["concrete_shear_stress"][0]
+    assert (f_c, beta, alpha_s) == pytest.approx((30, 500 / 300, 4.0))
+    assert (d, b_0, lambda_s, lambda_factor) == pytest.approx((200, 2400, 1.0, 1.0))
+    assert imperial is False
+
+
+def test_a_circular_column_has_beta_one(handed: dict[str, Any]) -> None:
+    check = node(Column(shape="circular", position="interior", b=400 * mm)).check()
+    assert check.section.factor("beta").value == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(("moment", "side"), [("M_y", (1, 0)), ("M_x", (0, 1))])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_positive_moment_loads_the_positive_side(
+    handed: dict[str, Any], moment: str, side: tuple[int, int], sign: int
+) -> None:
+    """My > 0 loads the +x side and Mx > 0 the +y side, by the same amount the other one loses."""
+    check = node(column(), force(**{moment: sign * 60})).check()
+    point = check.section.critical_point
+    loaded = in_mm(point.x) * side[0] + in_mm(point.y) * side[1]
+    assert loaded * sign == pytest.approx(250 * side[0] + 350 * side[1])
+    stresses = [p.v.to("MPa").magnitude for line in check.section.contour for p in line]
+    assert max(stresses) - 1 == pytest.approx(1 - min(stresses))
+    assert max(stresses) > 1
+
+
+def test_the_two_moments_add_at_one_corner(handed: dict[str, Any]) -> None:
+    check = node(column(), force(M_x=30, M_y=40)).check()
+    point = check.section.critical_point
+    assert (in_mm(point.x), in_mm(point.y)) == pytest.approx((250, 350))
+    J_x, J_y = 36_866_666_666.67, 22_333_333_333.33
+    gamma_v_x, gamma_v_y = 500 / 1200, 700 / 1200
+    expected = 1 + gamma_v_x * 30e6 * 350 / J_x + gamma_v_y * 40e6 * 250 / J_y
+    assert check.v_u.to("MPa").magnitude == pytest.approx(expected)
+
+
+def test_the_span_of_each_moment(handed: dict[str, Any]) -> None:
+    """b_1 is the width along y for M_x and along x for M_y."""
+    node(column()).check()
+    assert handed["moment_fraction_by_flexure"][0] == pytest.approx((700, 500))
+    assert handed["moment_fraction_by_flexure"][1] == pytest.approx((500, 700))
+
+
+def test_the_largest_stress_may_be_the_reversed_one(handed: dict[str, Any]) -> None:
+    """The centroid of an edge section sits by its inner side, so the side at the edge has the long arm.
+
+    A moment that loads the inner side unloads the other one by more than it adds.
+    """
+    support = column("edge", edge_distance_x=150)
+    check = node(support, force(V=10, M_y=-60)).check()
+    stresses = [p.v.to("MPa").magnitude for line in check.section.contour for p in line]
+    assert abs(min(stresses)) > max(stresses)
+    assert check.v_u.to("MPa").magnitude == pytest.approx(-min(stresses))
+
+
+# --- Free edges --------------------------------------------------------------
+
+
+def test_the_moment_goes_to_the_centroid_of_an_edge_section(handed: dict[str, Any]) -> None:
+    """Flush with +x: legs of 400, 700 and 400, so x_g = 150 - 400 + 2*400*200/1500 = -143.33.
+
+    480 kN on the axis of the column turn 480 * 0.14333 = 68.8 kNm towards the edge.
+    """
+    support = column("edge", edge_distance_x=150)
+    check = node(support, force(M_y=-90, M_x=20)).check()
+    section = check.section
+    assert section.free_edges == 1
+    assert in_mm(section.x_g) == pytest.approx(-143.333, abs=1e-3)
+    assert section.M_y.to("kN*m").magnitude == pytest.approx(-90 + 68.8)
+    assert section.M_x.to("kN*m").magnitude == pytest.approx(20)
+    assert handed["location_factor"] == [("edge",)]
+
+
+def test_the_location_comes_from_the_contour_and_not_from_the_label(handed: dict[str, Any]) -> None:
+    """Two metres to the edge: the section closes around the column whatever it was called."""
+    node(column("edge", edge_distance_x=2000)).check()
+    assert handed["location_factor"] == [("interior",)]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        dict(support=column("corner", edge_distance_x=150, edge_distance_y=250)),
+        dict(
+            support=column(),
+            openings=[Opening(shape="rectangular", x=400 * mm, y=300 * mm, b=100 * mm, h=100 * mm)],
+        ),
+    ],
+    ids=["corner", "opening off the axes"],
+)
+def test_a_section_without_an_axis_of_symmetry_is_refused(handed: dict[str, Any], case: dict[str, Any]) -> None:
+    """The stress equation has no J_xy, and leaving it out is on the unsafe side of some corners."""
+    support = case.pop("support")
+    with pytest.raises(NotImplementedError, match="J_xy"):
+        node(support, **case).check()
+
+
+def test_a_wall_is_refused(handed: dict[str, Any]) -> None:
+    with pytest.raises(NotImplementedError, match="corner of a wall"):
+        node(WallSupport(kind="end", b=250 * mm, l=250 * mm)).check()
+
+
+# --- Openings ----------------------------------------------------------------
+
+
+def opening(x: float) -> Opening:
+    return Opening(shape="rectangular", x=x * mm, y=0 * mm, b=200 * mm, h=200 * mm)
+
+
+def test_an_opening_takes_perimeter_out_and_moves_the_centroid(handed: dict[str, Any]) -> None:
+    """Near face at x = 400 and 200 wide: the tangents leave 2*250*100/400 = 125 out of the +x side."""
+    check = node(column(), openings=[opening(500)]).check()
+    section = check.section
+    assert in_mm(section.b_0) == pytest.approx(2400 - 125)
+    assert in_mm(section.x_g) == pytest.approx(-125 * 250 / 2275)
+    assert section.M_y.to("kN*m").magnitude == pytest.approx(480 * 0.125 * 250 / 2275)
+    # The widths that split the moment are the ones of the whole contour.
+    assert (in_mm(section.b_x), in_mm(section.b_y)) == pytest.approx((500, 700))
+
+
+def test_two_openings_leave_two_lines(handed: dict[str, Any]) -> None:
+    check = node(column(), openings=[opening(500), opening(-500)]).check()
+    assert len(check.section.contour) == 2
+    assert in_mm(check.section.x_g) == pytest.approx(0, abs=1e-9)
+
+
+@pytest.mark.parametrize(("gap", "counts"), [(999, True), (1001, False)])
+def test_an_opening_counts_within_four_thicknesses(handed: dict[str, Any], gap: float, counts: bool) -> None:
+    """4h = 1000 mm from the face at x = 150 to the near face of the opening."""
+    check = node(column(), openings=[opening(150 + gap + 100)]).check()
+    assert (in_mm(check.b_0) < 2399) is counts
+
+
+# --- Capital -----------------------------------------------------------------
+
+
+def test_a_capital_gives_two_sections_with_their_own_depth(handed: dict[str, Any]) -> None:
+    """Around the column d = 350 and the offset 175; around the 900 x 1000 capital, 200 and 100."""
+    capital = Capital(b=900 * mm, h=1000 * mm, thickness=150 * mm)
+    check = node(column(), capital=capital).check()
+    inner, outer = check.sections
+    assert (inner.around, outer.around) == ("support", "capital")
+    assert (in_mm(inner.d), in_mm(inner.offset)) == pytest.approx((350, 175))
+    assert (in_mm(outer.d), in_mm(outer.offset)) == pytest.approx((200, 100))
+    assert in_mm(inner.b_0) == pytest.approx(2 * (650 + 850))
+    assert in_mm(outer.b_0) == pytest.approx(2 * (1100 + 1200))
+    assert inner.factor("beta").value == pytest.approx(500 / 300)
+    assert outer.factor("beta").value == pytest.approx(1000 / 900)
+    assert check.section is outer
+    assert check.DCR == pytest.approx(480e3 / (4600 * 200) / 1.5)
+
+
+def test_a_small_capital_leaves_only_its_own_section(handed: dict[str, Any]) -> None:
+    """Past 175 mm from the column there is no capital left, so there is no section inside it."""
+    capital = Capital(b=600 * mm, h=800 * mm, thickness=150 * mm)
+    check = node(column(), capital=capital).check()
+    assert [section.around for section in check.sections] == ["capital"]
+
+
+# --- Units, forces and envelope ----------------------------------------------
+
+
+def test_inches_give_the_same_connection(handed: dict[str, Any]) -> None:
+    slab = PunchingSlab(
+        concrete=Concrete_ACI_318_19(name="4 ksi", f_c=4000 * psi),
+        steel_bar=SteelBar(name="Gr. 60", f_y=60000 * psi),
+        h=9 * inch,
+        c_c=0.75 * inch,
+    )
+    slab.set_effective_depth(d_x=8 * inch, d_y=8 * inch)
+    support = Column(shape="rectangular", position="interior", b=12 * inch, h=16 * inch)
+    combination = Forces(label="U", V_z=88_000 * lbf, M_y=100_000 * lbf * inch)
+    check = PunchingNode(slab, support, combination).check()
+
+    f_c, _, _, d, b_0, _, _, imperial = handed["concrete_shear_stress"][0]
+    assert (f_c, d, b_0) == pytest.approx((4000, 8, 88))
+    assert imperial is True
+    # b_x = 20, b_y = 24: J_y = 8*(20**3/6 + 24*20**2/2) + 8**3*20/6.
+    J_y = 8 * (20**3 / 6 + 24 * 20**2 / 2) + 8**3 * 20 / 6
+    assert check.section.J_y.to("inch**4").magnitude == pytest.approx(J_y)
+    expected = 88_000 / (88 * 8) + (24 / 44) * 100_000 * 10 / J_y
+    assert check.v_u.to("psi").magnitude == pytest.approx(expected)
+
+
+def test_a_negative_load_is_refused(handed: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="positive magnitude"):
+        node(column(), force(V=-480)).check()
+
+
+def test_the_envelope_keeps_the_sections_of_its_combination(handed: dict[str, Any]) -> None:
+    case = node(column(), force(480, label="a"), force(400, M_y=200, label="b"))
+    envelope = case.check()
+    first, second = case.punching_checks
+    assert envelope.label == "envelope"
+    assert envelope.DCR == second.DCR > first.DCR
+    assert envelope.sections is second.sections
+
+
+def test_a_check_with_no_section_is_refused() -> None:
+    with pytest.raises(ValueError, match="at least one critical section"):
+        PunchingCheck.from_sections("a", [])
+
+
+def test_an_unknown_factor_is_named(handed: dict[str, Any]) -> None:
+    section = node(column()).check().section
+    with pytest.raises(KeyError, match="gamma_v_y"):
+        section.factor("rho")
+
+
+# --- What the node shows -----------------------------------------------------
+
+
+@pytest.fixture
+def checked(handed: dict[str, Any]) -> PunchingNode:
+    capital = Capital(b=900 * mm, h=1000 * mm, thickness=150 * mm)
+    case = node(column(), force(label="a"), force(400, M_x=20, M_y=300, label="b"), capital=capital)
+    case.check()
+    return case
+
+
+def test_results_name_the_governing_combination(checked: PunchingNode, capsys: pytest.CaptureFixture[str]) -> None:
+    shown: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reports, "_show", shown.append)
+        checked.results
+    assert "combination b" in shown[-1]
+    assert "Around the support" in shown[-1] and "Around the capital" in shown[-1]
+
+
+def test_results_before_a_check_show_only_the_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(reports, "_show", shown.append)
+    node(column()).results
+    assert not any("combination" in text for text in shown)
+    assert any("Forces" in text for text in shown)
+
+
+def test_the_detailed_tables(checked: PunchingNode, capsys: pytest.CaptureFixture[str]) -> None:
+    checked.results_detailed()
+    out = capsys.readouterr().out
+    assert "===== PUNCHING DETAILED RESULTS =====" in out
+    assert "§8.4.4.2.2" in out and "Øvc" in out
+    combination, check = reports.combination(checked)
+    assert combination.label == "b"
+    table = reports.strength_table(checked, check.section)
+    assert table["Value"][-1] == round(check.DCR, 3)
+
+
+def test_one_combination_can_be_asked_for(checked: PunchingNode) -> None:
+    first = checked.forces[0]
+    assert reports.combination(checked, first)[1] is checked.punching_checks[0]
+    with pytest.raises(ValueError, match="No results found"):
+        reports.combination(checked, force())
+
+
+def test_the_report_speaks_spanish(checked: PunchingNode, capsys: pytest.CaptureFixture[str]) -> None:
+    labels: list[Any] = ["Around the support", "Around the capital", "Punching shear check", "Punching node {id}"]
+    combination, check = reports.combination(checked)
+    tables = [reports.forces_table(checked, combination)]
+    for section in check.sections:
+        tables += [reports.section_table(checked, section), reports.strength_table(checked, section)]
+    for table in tables:
+        labels += [*table.keys(), *next(iter(table.values()))]
+    assert sorted({label for label in labels if label not in ES}) == []
+    set_language("es")
+    try:
+        checked.results_detailed()
+    finally:
+        set_language("en")
+    assert "RESULTADOS DETALLADOS DE PUNZONADO" in capsys.readouterr().out
+
+
+def test_the_word_document(checked: PunchingNode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docx import Document
+
+    monkeypatch.chdir(tmp_path)
+    checked.results_detailed_doc()
+    (path,) = tmp_path.glob("Punching node *.docx")
+    assert len(Document(str(path)).tables) == 5
+
+
+def test_the_plot_adds_the_sections_once_checked(checked: PunchingNode, monkeypatch: pytest.MonkeyPatch) -> None:
+    labels: list[str] = []
+    monkeypatch.setattr(plt, "show", lambda: labels.extend(plt.gca().get_legend_handles_labels()[1]))
+    checked.plot()
+    assert labels.count("Critical section") == 1
+    assert f"DCR {envelope_punching(checked.punching_checks).DCR:.2f}" in labels

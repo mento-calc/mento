@@ -81,6 +81,10 @@ class DesignCode:
     #: threshold_share, capacity, max, required_clause.
     column_shear_symbols: Dict[str, Any] = field(default_factory=dict)
 
+    #: What this code calls the quantities of a punching check. Keys: load,
+    #: perimeter, demand, capacity.
+    punching_symbols: Dict[str, str] = field(default_factory=dict)
+
     #: Presentation the code owns: the symbols it names its quantities with and
     #: the unit rows of its summary tables. Not a calculation, but it is
     #: per-code, so a new code must be able to supply it without editing a

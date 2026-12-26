@@ -1,7 +1,7 @@
 # Punching shear — module roadmap
 
 Status: **accepted** (2026-09-06); Phase 1 done the same day, the geometry of Phase 3 on
-2026-12-26, ahead of the equations. Supersedes the eight-phase
+2026-12-26, ahead of the equations, and the checker around those of ACI the same day. Supersedes the eight-phase
 plan drafted in August 2026, which was written against the pre-migration architecture and
 is no longer buildable as written.
 
@@ -284,14 +284,14 @@ Preconditions already enforced by the checkers, so Phase 2 is only equations:
 
 - **A force with no `V_z` is refused, naming `V_z`** (§2bis). Checking at zero load
   would report a DCR of 0.00, which reads as a pass.
-- **A capital or an opening is refused** until Phase 3. Ignoring either is not
+- **EN refuses a capital or an opening** until Phase 5. Ignoring either is not
   conservative — it is wrong in the unsafe direction for an opening and the safe one
   for a capital, with nothing on the result to say which.
 - **EN refuses a slab with no declared ρ**, naming `set_rebar_x()` / `set_rebar_y()`.
   ACI does not, and must not: its `v_c` never reads ρ.
 
 `PunchingCheck` carries `label`, `b_0`, `d`, `v_u`, `v_c` and `DCR` — the intersection
-both codes report — with `v_c` being the resistance its own `DCR` was formed from, the
+both codes report — and `sections`, one `PunchingSectionCheck` per critical section, with `v_c` being the resistance its own `DCR` was formed from, the
 same contract `ShearCheck` keeps. Its envelope *is* one of the combinations rather than
 a mixture of several: punching is a single stress against a single resistance on one
 perimeter, unlike flexure, where each face envelopes its quantities independently.
@@ -339,16 +339,33 @@ Two things Phase 2 inherits from it:
 hooks, `node.check()`, the preconditions, and both `equations/punching.py` modules as
 clause-cited signatures that raise.
 
-**What is left is the arithmetic**, recreated from the validated Calcpad sheet:
+**Everything around the equations landed 2026-12-26**, and is tested with round numbers in
+their place (`tests/elements/test_punching_check.py`):
 
-1. ~~The critical section~~ — done with the geometry below: `node.critical_section(d/2)`.
-   Only the `d/2` offset itself is a clause.
-2. `v_c` from §22.6.5.2, least of the three expressions, with `λ_s` (§22.5.5.1.3) and
-   `α_s` (§22.6.5.3). The section follows the edge distances of the column, not its
-   `position`, and the two can disagree: `α_s` has to come from the contour that governs.
-3. `γ_v` from §8.4.4.2.2 and the combined stress at the critical point from §8.4.4.2.3,
-   biaxial.
-4. The `PunchingCheck` assembled from them, and the report tables in `reports/punching.py`.
+- `node.critical_sections(offset)` gives every section a check looks at, with its depth, the
+  widths that split the moment, the sides of the loaded area and how many free edges it runs
+  to. `α_s` comes from that count and not from the column's `position`: the two can disagree.
+- `check_punching_ACI_318_19` hands the seven equations their arguments, carries the moments
+  from the axis of the column to the centroid of the section (`M − V·e`), asks for the
+  stress at every vertex and keeps the worst section. It takes capitals and openings (4h).
+- `PunchingSectionCheck` holds the contour with its stresses, the centroid, J, the moments at
+  the centroid and the factors with their clause. `node.results`, `results_detailed()` and
+  `results_detailed_doc()` show it, and `plot()` draws the sections.
+- The signs of `M_x` and `M_y` are in `docs/source/user_guide/local_axes.rst`.
+
+**What is left is the arithmetic**: the seven functions of
+`codes/aci_318_19/equations/punching.py`, by Juan Pablo Romaris. Three things to settle with
+them, because their signatures leave no room for it:
+
+1. **`shear_stress` has no `J_xy`.** A corner section, or one with an opening off the axes,
+   has no axis of symmetry, and two separate `γ_v·M·c/J` terms do not balance the moments
+   there. The checker refuses those sections until this is settled.
+2. **`concrete_shear_stress` takes no coefficients**, so it cannot tell ACI 318-19 from
+   CIRSOC 201-25 in rows (b) and (c) of Table 22.6.5.2. They have to come from the registry.
+3. **It returns the least of the three rows** and a report wants the three.
+
+In `shear_stress`, `c_x` and `c_y` are the arms of the moments *about* x and y, which run
+along y and x: that is how the checker passes them.
 
 *Exit:* a CRSI / ACI worked example within the suite's usual tolerance; a biaxial case;
 `test_architecture_boundaries.py` green — which means the equations import no units and
@@ -374,7 +391,7 @@ column positions, rectangular and circular:
 *Exit met.* A distant opening changes nothing, a near one reduces `b_0` by a hand-worked
 amount, and the centroid has its own tests (`tests/elements/test_punching_section.py`).
 
-**What is left** is in the checkers, which still refuse capitals, openings and walls:
+**What is left** is in the checkers. Both refuse walls, and EN also capitals and openings:
 
 - **How much of a wall counts.** `WallSupport.l` has no default. The rule asked for is the
   one Jiménez Montoya gives; it has to be read from the book before it becomes code.

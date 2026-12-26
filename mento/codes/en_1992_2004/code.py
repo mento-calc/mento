@@ -232,6 +232,7 @@ EN_1992_2004 = register(
         wall_mesh_spacing_clauses={"h": "§9.6.3(2)", "v": "§9.6.2(3)"},
         wall_summary_columns={"rho_h": "ρh", "rho_v": "ρv", "shear_demand": "VEd,max", "shear_capacity": "VRd"},
         check_punching=check_punching_EN_1992_2004,
+        punching_symbols={"load": "VEd", "perimeter": "u1", "demand": "vEd", "capacity": "vRd,c"},
         # One-way shear of a column: §6.2 with no §9.2.2(5) minimum (§9.5.3 is the column's).
         check_column_shear=check_column_shear_EN_1992_2004,
         column_shear_symbols={

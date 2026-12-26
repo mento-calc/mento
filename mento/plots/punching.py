@@ -17,6 +17,7 @@ import matplotlib.patches as mpatches
 from matplotlib.transforms import Affine2D
 
 from mento.column import WallSupport
+from mento.punching_results import envelope_punching
 
 if TYPE_CHECKING:
     from mento.punching import PunchingNode
@@ -34,8 +35,40 @@ def _wall_rectangles(wall: WallSupport, extent: float) -> list[tuple[float, floa
     return [(-extent, -b, extent, b), (-b, -extent, b, extent - b)]
 
 
+def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
+    """The sections of the governing combination, the one that governs in red, as they were checked."""
+    check = envelope_punching(node.punching_checks)
+    for section in check.sections:
+        governs = section is check.section
+        for number, line in enumerate(section.contour):
+            ax.plot(
+                [point.x.to("cm").magnitude for point in line],
+                [point.y.to("cm").magnitude for point in line],
+                color="#c00000" if governs else "#7f7f7f",
+                linewidth=2 if governs else 1.5,
+                linestyle="--",
+                label="Critical section" if governs and number == 0 else None,
+                zorder=7,
+            )
+    point = check.section.critical_point
+    ax.plot(
+        point.x.to("cm").magnitude,
+        point.y.to("cm").magnitude,
+        marker="o",
+        markersize=7,
+        color="#c00000",
+        linestyle="none",
+        label=f"DCR {check.section.DCR:.2f}",
+        zorder=8,
+    )
+
+
 def plot_punching_node(self: "PunchingNode") -> None:
-    """Basic plan-view plot: column or wall, capital, openings, free edges. No critical perimeter yet."""
+    """Plan view: column or wall, capital, openings and free edges.
+
+    Once ``check()`` has run, also the critical sections of the combination
+    that governs, with the point of the largest stress.
+    """
     d = self.slab.d_avg.to("cm").magnitude
     support = self.column
     col = None if isinstance(support, WallSupport) else support
@@ -205,6 +238,9 @@ def plot_punching_node(self: "PunchingNode") -> None:
                 linewidth=1.2,
                 zorder=6,
             )
+
+    if self._punching_checked:
+        _draw_critical_sections(self, ax)
 
     ax.set_xlim(-extent * 1.1, extent * 1.1)
     ax.set_ylim(-extent * 1.1, extent * 1.1)

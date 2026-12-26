@@ -115,8 +115,10 @@ so it reads a different subset of the same ``Forces`` object:
        in EN 1992-1-1 §6.4 — so it is named after the symbol you are reading in the
        clause. Enter it as a positive magnitude.
    * - ``M_x``, ``M_y``
-     - The **unbalanced moments** transferred to the slab, about its two in-plane axes.
-       Biaxial transfer is the normal case at a corner column, so both are read.
+     - The **unbalanced moments** transferred to the slab, about its two in-plane axes
+       and taken at the axis of the column. Biaxial transfer is the normal case at a
+       corner column, so both are read. **A positive** ``M_y`` **loads the +x side of the
+       column, and a positive** ``M_x`` **the +y side**; see below.
    * - ``N_x``
      - **Not used.** The column's axial force is usually where ``V_z`` comes from, but
        that is a modelling step, not the demand itself; see below.
@@ -126,6 +128,34 @@ one — both codes allow the load acting *inside* the control perimeter to be de
 (EN 1992-1-1 §6.4.3(3) writes it ``V_Ed,red``), and at an edge or corner column the two
 are not the same number anyway. mento takes ``V_z`` as the design punching load you have
 already worked out, whichever way you worked it out.
+
+The signs of the two moments
+****************************
+
+The free edges of a slab are always at +x and +y (``edge_distance_x`` and
+``edge_distance_y`` of the :class:`~mento.column.Column`), and which side a moment loads
+decides the check there. Each sign is defined by that side:
+
+- ``M_y > 0`` adds punching stress on the **+x** side of the column and takes it off the
+  −x side.
+- ``M_x > 0`` adds it on the **+y** side and takes it off the −y side.
+
+Gravity load on an edge column with its free edge at +x bends the slab over the inner
+face, so its ``M_y`` is **negative**. Entering it as positive loads the wrong side and is
+not conservative. The pair does not follow the right-hand rule, so compare the side
+loaded, not the sign, with what your program prints.
+
+Give both at the **axis of the column**, not at the centroid of the critical section. The
+two are different points at an edge or a corner column and beside an opening, and the check
+carries the moments there itself, with the eccentricity of ``V_z``:
+
+.. math::
+
+   M_{x,g} = M_x - V \, y_g \qquad M_{y,g} = M_y - V \, x_g
+
+where :math:`(x_g, y_g)` is the centroid of the section measured from the axis of the
+column. :class:`~mento.punching_results.PunchingSectionCheck` reports the moments at the
+centroid and that position.
 
 Note that ``M_x`` means something different here than on a member, where a moment about
 the longitudinal axis is torsion. At a punching node there is no longitudinal axis, and

@@ -691,15 +691,17 @@ class TestPunchingCheckWiring:
         with pytest.raises(NotImplementedError, match="Phase 2"):
             node.check()
 
-    def test_a_capital_is_refused_until_phase_3(self, slab, col_interior, f1):
+    def test_en_refuses_a_capital(self, conc_en, steel, col_interior, f1):
+        slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
-        node = PunchingNode(slab=slab, column=col_interior, forces=f1, capital=cap)
+        node = PunchingNode(slab=slab_en, column=col_interior, forces=f1, capital=cap)
         with pytest.raises(NotImplementedError, match="Phase 3"):
             node.check()
 
-    def test_an_opening_is_refused_until_phase_3(self, slab, col_interior, f1):
+    def test_en_refuses_an_opening(self, conc_en, steel, col_interior, f1):
+        slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
         op = Opening(shape="rectangular", x=60 * cm, y=0 * cm, b=40 * cm, h=40 * cm)
-        node = PunchingNode(slab=slab, column=col_interior, forces=f1, openings=[op])
+        node = PunchingNode(slab=slab_en, column=col_interior, forces=f1, openings=[op])
         with pytest.raises(NotImplementedError, match="Phase 3"):
             node.check()
 

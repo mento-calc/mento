@@ -984,3 +984,39 @@ ES.update(
         "No": "No",
     }
 )
+
+# The report of a punching node (mento/reports/punching.py) and its plan view.
+ES.update(
+    {
+        "===== PUNCHING DETAILED RESULTS =====": "===== RESULTADOS DETALLADOS DE PUNZONADO =====",
+        "Punching shear check": "Verificación a punzonado",
+        "Punching node {id}": "Nudo de punzonado {id}",
+        "Around the support": "Alrededor del apoyo",
+        "Around the capital": "Alrededor del capitel",
+        "Punching load": "Carga de punzonado",
+        "Moment that loads the +y side": "Momento que carga el lado +y",
+        "Moment that loads the +x side": "Momento que carga el lado +x",
+        "Critical section": "Sección crítica",
+        "Distance from the face": "Distancia a la cara",
+        "Perimeter": "Perímetro",
+        "Width along x": "Ancho según x",
+        "Width along y": "Ancho según y",
+        "Free edges it runs to": "Bordes libres a los que llega",
+        "Centroid from the column axis, x": "Centro respecto del eje de la columna, x",
+        "Centroid from the column axis, y": "Centro respecto del eje de la columna, y",
+        "Inertia for Mx": "Inercia para Mx",
+        "Inertia for My": "Inercia para My",
+        "Punching strength": "Resistencia al punzonado",
+        "Mx at the centroid of the section": "Mx en el centro de la sección",
+        "My at the centroid of the section": "My en el centro de la sección",
+        "Long to short side of the loaded area": "Lado mayor sobre lado menor del área cargada",
+        "Location of the column": "Ubicación de la columna",
+        "Size effect factor": "Factor de efecto de tamaño",
+        "Concrete shear stress": "Tensión de corte del hormigón",
+        "Share of Mx carried by shear": "Fracción de Mx que va por corte",
+        "Share of My carried by shear": "Fracción de My que va por corte",
+        "Largest shear stress": "Mayor tensión de corte",
+        "Where it is": "Dónde ocurre",
+        "Shear stress capacity": "Tensión de corte resistente",
+    }
+)

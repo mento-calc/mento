@@ -6,7 +6,7 @@ The caller defines the perimeter and supplies the effective depth.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import asin, atan2, cos, hypot, inf, isclose, isfinite, pi, sin, ulp
 from typing import List, Literal, Sequence, Tuple
 from shapely import line_merge
@@ -64,6 +64,85 @@ class PunchingSectionProperties:
         xs = [p[0] for p in self.vertices]
         ys = [p[1] for p in self.vertices]
         return (max(xs) - min(xs), max(ys) - min(ys))
+
+    def scaled(self, factor: float) -> "PunchingSectionProperties":
+        """The same section with every length multiplied by ``factor``."""
+
+        def xy(point: XY) -> XY:
+            return (point[0] * factor, point[1] * factor)
+
+        return PunchingSectionProperties(
+            b_0=self.b_0 * factor,
+            A_c=self.A_c * factor**2,
+            x_g=self.x_g * factor,
+            y_g=self.y_g * factor,
+            J_x_plan=self.J_x_plan * factor**4,
+            J_y_plan=self.J_y_plan * factor**4,
+            dJ_x=self.dJ_x * factor**4,
+            dJ_y=self.dJ_y * factor**4,
+            J_x=self.J_x * factor**4,
+            J_y=self.J_y * factor**4,
+            J_xy=self.J_xy * factor**4,
+            vertices=tuple(xy(point) for point in self.vertices),
+            segments=tuple((xy(a), xy(b)) for a, b in self.segments),
+            parts=self.parts,
+        )
+
+    def moments_at_centroid(self, V: float, M_x: float, M_y: float) -> XY:
+        """``(M_x, M_y)`` carried from the axis of the column to the centroid of the section.
+
+        ``V`` acts on the axis of the column, the origin of the coordinates, so
+        about a centroid at ``(x_g, y_g)`` it turns with the arms ``-y_g`` and
+        ``-x_g``. Statics, the same for every design code. A positive ``M_y``
+        loads the +x side of the section and a positive ``M_x`` its +y side.
+        """
+        return (M_x - V * self.y_g, M_y - V * self.x_g)
+
+    @property
+    def lines(self) -> Tuple[Tuple[XY, ...], ...]:
+        """The contour as polylines, one for each part the openings leave."""
+        found: List[List[XY]] = []
+        for a, b in self.segments:
+            if found and found[-1][-1] == a:
+                found[-1].append(b)
+            else:
+                found.append([a, b])
+        return tuple(tuple(line) for line in found)
+
+
+@dataclass(frozen=True)
+class NodeSection:
+    """One critical section of a node, with what a design code asks about it.
+
+    Plain floats in the units of ``properties``: ``PunchingNode`` gives mm.
+
+    ``widths`` are the overall widths of the contour along x and y before the
+    openings take their shadow out: an opening makes a stretch ineffective, it
+    does not make the section narrower. ``loaded`` are the sides along x and y
+    of the area the slab sits on, the column or the capital cut at the free
+    edges; a circle gives its diameter twice. ``free_edges`` counts the free
+    edges the contour runs to: 0 when the slab goes on all around it, 1 or 2
+    when it ends at them, whatever the ``position`` declared for the column.
+    """
+
+    around: Literal["support", "capital"]
+    offset: float
+    d: float
+    properties: PunchingSectionProperties
+    widths: XY
+    loaded: XY
+    free_edges: int
+
+    def scaled(self, factor: float) -> "NodeSection":
+        """The same section with every length multiplied by ``factor``."""
+        return replace(
+            self,
+            offset=self.offset * factor,
+            d=self.d * factor,
+            properties=self.properties.scaled(factor),
+            widths=(self.widths[0] * factor, self.widths[1] * factor),
+            loaded=(self.loaded[0] * factor, self.loaded[1] * factor),
+        )
 
 
 def section_properties(segments: Sequence[Segment], d: float, parts: int = 1) -> PunchingSectionProperties:
@@ -867,8 +946,8 @@ def plan_outline(
 def shortest_perimeter(
     candidates: Sequence[PunchingPerimeterCandidate],
     shadows: Sequence[XY] = (),
-) -> LineString | MultiLineString:
-    """Return the shortest candidate once the opening shadows are taken out.
+) -> Tuple[PunchingPerimeterCandidate, LineString | MultiLineString]:
+    """The shortest candidate once the opening shadows are taken out, and what is left of it.
 
     shadows are (start, end) angles seen from the origin. Between contours
     of equal length the one that reaches more free edges is returned: its
@@ -876,16 +955,15 @@ def shortest_perimeter(
     """
     if not candidates:
         raise ValueError("No contour fits the slab around this support.")
-    best: LineString | MultiLineString = LineString()
-    best_length, best_edges = inf, 0
+    best, left, best_length = candidates[0], LineString(), inf
     for candidate in candidates:
         perimeter = candidate.perimeter
         for start, end in shadows:
             perimeter = subtract_opening_shadow(perimeter, start, end)
-        edges = len(candidate.reached_edges)
         same = isclose(perimeter.length, best_length, rel_tol=1e-9)
-        if (edges > best_edges) if same else (perimeter.length < best_length):
-            best, best_length, best_edges = perimeter, perimeter.length, edges
-    if best.is_empty:
+        more_edges = len(candidate.reached_edges) > len(best.reached_edges)
+        if more_edges if same else perimeter.length < best_length:
+            best, left, best_length = candidate, perimeter, perimeter.length
+    if left.is_empty:
         raise ValueError("The openings leave no critical perimeter around this support.")
-    return best
+    return best, left

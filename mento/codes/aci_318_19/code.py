@@ -503,6 +503,7 @@ _COMMON = dict(
     wall_summary_columns={"rho_h": "ρt", "rho_v": "ρl", "shear_demand": "Vu,max", "shear_capacity": "ØVn"},
     # Two-way shear. `design_punching` is Phase 4; requires() names the code.
     check_punching=check_punching_ACI_318_19,
+    punching_symbols={"load": "Vu", "perimeter": "bo", "demand": "vu", "capacity": "Øvc"},
     # One-way shear of a column: §10.6.2.1, §10.6.2.2 and Table 10.7.6.5.2, the
     # same clauses in both; the spacing caps come from ``stirrup_spacing_caps``.
     check_column_shear=check_column_shear_ACI_318_19,

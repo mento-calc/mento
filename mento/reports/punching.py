@@ -3,22 +3,38 @@
 The punching counterpart to :mod:`mento.reports.views` and
 :mod:`mento.reports.walls`: turning what a user typed into something they can
 read back. ``PunchingSlab.data`` and ``PunchingNode.data`` delegate here so the
-elements never import IPython (ADR-0004).
+elements never import IPython (ADR-0004). The results are read from the
+:class:`~mento.punching_results.PunchingCheck` of one combination: the one that
+governs, or the one asked for. Nothing here computes a stress.
 
-Only the *inputs* are rendered for now — the check that would fill a results
-view lands in Phase 2.
+The labels of the result tables are English and go through the catalog of
+:mod:`mento.i18n` when printed or written; the symbols are the design code's own
+(``DesignCode.punching_symbols``).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+import pandas as pd
 from IPython.display import Markdown, display
+
+from mento._version import __version__ as MENTO_VERSION
+from mento.codes.registry import design_code
 from mento.column import Column, WallSupport
-from mento.units import Quantity
+from mento.i18n import get_language, translate
+from mento.precompute import shown, unit_label
+from mento.punching_results import governing_check
+from mento.results import DocumentBuilder, Formatter, TablePrinter
+from mento.units import Quantity, cm, inch
 
 if TYPE_CHECKING:
+    from mento.forces import Forces
     from mento.punching import PunchingNode, PunchingSlab
+    from mento.punching_results import PunchingCheck, PunchingSectionCheck
+
+Table = Dict[str, List[Any]]
+Row = Tuple[str, str, Any, str]
 
 
 def _show(markdown: str) -> None:
@@ -164,3 +180,170 @@ def node_data(self: "PunchingNode") -> None:
     slab_data(self.slab)
     _show("Forces:\n\n" + _forces_label(self))
     return None
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+
+
+def combination(node: "PunchingNode", force: Optional["Forces"] = None) -> Tuple["Forces", "PunchingCheck"]:
+    """The combination a report describes and its check.
+
+    ``force`` picks one of those checked; without it, the one that governs,
+    as :func:`~mento.punching_results.governing_check` picks it.
+    """
+    checks = node.punching_checks
+    forces = node._checked_forces
+    if force is None:
+        governing = governing_check(checks)
+        index = next(k for k, check in enumerate(checks) if check is governing)
+    else:
+        found = [k for k, checked in enumerate(forces) if checked is force or checked.id == force.id]
+        if not found:
+            raise ValueError(f"No results found for Forces object with ID {force.id}.")
+        index = found[0]
+    return forces[index], checks[index]
+
+
+def _symbols(node: "PunchingNode") -> Dict[str, str]:
+    return design_code(node.slab.concrete).punching_symbols
+
+
+def _table(title: str, rows: List[Row]) -> Table:
+    return {
+        title: [row[0] for row in rows],
+        "Variable": [row[1] for row in rows],
+        "Value": [row[2] for row in rows],
+        "Unit": [row[3] for row in rows],
+    }
+
+
+def _place(section: "PunchingSectionCheck") -> str:
+    """Where a section runs, as a title: a key of the i18n catalog."""
+    return "Around the capital" if section.around == "capital" else "Around the support"
+
+
+def _stress(value: Quantity, imperial: bool) -> float:
+    """A punching stress: a whole psi, or a hundredth of a MPa."""
+    return float(shown(value, "stress", imperial, 0 if imperial else 2))
+
+
+def _shown_inertia(value: Quantity, imperial: bool) -> float:
+    return float(round(value.to(inch**4 if imperial else cm**4).magnitude, 0))
+
+
+def forces_table(node: "PunchingNode", force: "Forces") -> Table:
+    """The combination as it was given, at the axis of the column."""
+    imperial = node.slab.concrete.is_imperial
+    moment = unit_label("moment", imperial)
+    return _table(
+        "Design forces",
+        [
+            (
+                "Punching load",
+                _symbols(node)["load"],
+                shown(force.V_z, "force", imperial, 2),
+                unit_label("force", imperial),
+            ),
+            ("Moment that loads the +y side", "Mx", shown(force.M_x, "moment", imperial, 2), moment),
+            ("Moment that loads the +x side", "My", shown(force.M_y, "moment", imperial, 2), moment),
+        ],
+    )
+
+
+def section_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Table:
+    """Where one critical section runs and its properties."""
+    imperial = node.slab.concrete.is_imperial
+    length = unit_label("length", imperial)
+    inertia = "in⁴" if imperial else "cm⁴"
+
+    def size(name: str, symbol: str, value: Quantity) -> Row:
+        return (name, symbol, shown(value, "length", imperial, 2), length)
+
+    return _table(
+        "Critical section",
+        [
+            size("Distance from the face", "", section.offset),
+            size("Effective height", "d", section.d),
+            size("Perimeter", _symbols(node)["perimeter"], section.b_0),
+            size("Width along x", "bx", section.b_x),
+            size("Width along y", "by", section.b_y),
+            ("Free edges it runs to", "", section.free_edges, ""),
+            size("Centroid from the column axis, x", "xg", section.x_g),
+            size("Centroid from the column axis, y", "yg", section.y_g),
+            ("Inertia for Mx", "Jx", _shown_inertia(section.J_x, imperial), inertia),
+            ("Inertia for My", "Jy", _shown_inertia(section.J_y, imperial), inertia),
+        ],
+    )
+
+
+def strength_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Table:
+    """The demand and the resistance of one critical section, ending on its DCR."""
+    imperial = node.slab.concrete.is_imperial
+    symbols = _symbols(node)
+    stress = unit_label("stress", imperial)
+    moment = unit_label("moment", imperial)
+    point = section.critical_point
+    x, y = (f"{shown(value, 'length', imperial, 1):.1f}" for value in (point.x, point.y))
+    rows: List[Row] = [
+        ("Mx at the centroid of the section", "Mx", shown(section.M_x, "moment", imperial, 2), moment),
+        ("My at the centroid of the section", "My", shown(section.M_y, "moment", imperial, 2), moment),
+    ]
+    for factor in section.factors:
+        if isinstance(factor.value, Quantity):
+            value, unit = _stress(factor.value, imperial), stress
+        else:
+            value, unit = round(factor.value, 3), ""
+        rows.append((factor.name, f"{factor.symbol} ({factor.clause})", value, unit))
+    rows += [
+        ("Largest shear stress", symbols["demand"], _stress(section.v_u, imperial), stress),
+        ("Where it is", "(x, y)", f"({x}, {y})", unit_label("length", imperial)),
+        ("Shear stress capacity", symbols["capacity"], _stress(section.v_c, imperial), stress),
+        ("Demand Capacity Ratio", "DCR", round(section.DCR, 3), "✅" if section.DCR <= 1 else "❌"),
+    ]
+    return _table("Punching strength", rows)
+
+
+def node_results(node: "PunchingNode") -> None:
+    """The governing combination in Markdown, one line per critical section."""
+    force, check = combination(node)
+    imperial = node.slab.concrete.is_imperial
+    symbols, unit = _symbols(node), unit_label("stress", imperial)
+    formatter = Formatter()
+    lines = [f"Punching, combination {force.label or 'unlabelled'}:", ""]
+    for section in check.sections:
+        lines.append(
+            f"- {_place(section)}, {symbols['perimeter']} = {_length(section.b_0, imperial)}: "
+            f"{symbols['demand']} = {_stress(section.v_u, imperial):g} {unit}, "
+            f"{symbols['capacity']} = {_stress(section.v_c, imperial):g} {unit} → "
+            f"{formatter.DCR(round(section.DCR, 3))}"
+        )
+    _show("\n".join(lines))
+
+
+def node_results_detailed(node: "PunchingNode", force: Optional["Forces"] = None) -> None:
+    """One combination, section by section, as console tables."""
+    force, check = combination(node, force)
+    language = get_language()
+    print(translate("===== PUNCHING DETAILED RESULTS =====", language))
+    TablePrinter("FORCES", language).print_table_data(forces_table(node, force), headers="keys")
+    for section in check.sections:
+        title = _place(section)
+        TablePrinter(title, language).print_table_data(section_table(node, section), headers="keys")
+        TablePrinter(title, language).print_table_data(strength_table(node, section), headers="keys")
+
+
+def node_results_detailed_doc(node: "PunchingNode", force: Optional["Forces"] = None) -> None:
+    """The same as a Word document, saved in the working directory."""
+    force, check = combination(node, force)
+    code = node.slab.concrete.design_code
+    doc = DocumentBuilder(title="Punching shear check", language=get_language())
+    doc.add_heading("Punching node {id}", level=1, id=node.id)
+    doc.add_text("Made with mento {version}. Design code: {design_code}", version=MENTO_VERSION, design_code=code)
+    doc.add_table_data(pd.DataFrame(forces_table(node, force)))
+    for section in check.sections:
+        doc.add_heading(_place(section), level=2)
+        doc.add_table_data(pd.DataFrame(section_table(node, section)))
+        doc.add_table_dcr(pd.DataFrame(strength_table(node, section)))
+    doc.save(f"Punching node {node.id} check {code}.docx")

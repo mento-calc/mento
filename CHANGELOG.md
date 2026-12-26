@@ -18,14 +18,21 @@ from the release history and are summaries rather than complete lists.
   returns its length, area, centroid and `J_x`, `J_y`, `J_xy` for rectangular and circular
   columns, interior, edge or corner: the contour is closed or runs to the free edges,
   whichever is shorter. It takes the shadow of the openings out, and goes around the
-  support or around its capital, each with the depth `section_depth()` gives. `check()`
-  and `design()` are still not implemented for punching.
+  support or around its capital, each with the depth `section_depth()` gives.
+  `critical_sections()` returns all the ones a check looks at. `check()` and `design()` are
+  still not implemented for punching: the equations are missing.
+- `PunchingCheck.sections`: each critical section with its contour, the stress at every
+  vertex, its centroid, `J` and the moments there. `PunchingNode.results`,
+  `results_detailed()` and `results_detailed_doc()` show them, in English or Spanish, and
+  `plot()` draws them.
 - `WallSupport`: the end or the outer corner of a long wall as a punching support.
 - `Opening(rotation=...)` turns a rectangular opening, in the section and in `plot()`.
 - mento now depends on `shapely`. `import mento` does not load it.
 
 ### Changed
 
+- The signs of `M_x` and `M_y` at a punching node are defined by the side they load: `M_y > 0`
+  the +x side, `M_x > 0` the +y side. See "Coordinate System" in the user guide.
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
   function calls of 1.7.0: a design round that would start where the one before it did is
   now skipped, the closest round is put back instead of designed again, and the area,
