@@ -223,7 +223,8 @@ def combination(node: "PunchingNode", force: Optional["Forces"] = None) -> Tuple
         governing = governing_check(checks)
         index = next(k for k, check in enumerate(checks) if check is governing)
     else:
-        found = [k for k, checked in enumerate(forces) if checked is force or checked.id == force.id]
+        # The node may hold equal forces in place of the ones it was checked with, in the same order.
+        found = [k for k, pair in enumerate(zip(forces, node.forces)) if any(one is force for one in pair)]
         if not found:
             raise ValueError(f"No results found for Forces object with ID {force.id}.")
         index = found[0]

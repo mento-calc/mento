@@ -856,8 +856,8 @@ class PunchingNode:
             rows: count only the first ``rows``; all of them by default.
             corner_style: ``"straight"`` for sides at the offset past the
                 outermost legs along x and y, joined by straight lines;
-                ``"round"`` for a contour at the offset from every leg. The
-                first one is shorter.
+                ``"round"`` for a contour at the offset from every leg, which
+                is longer before the openings are taken out.
             quad_segs, opening_reach: as in :meth:`critical_section`.
         """
         layout = self.reinforcement_layout(opening_reach=opening_reach)

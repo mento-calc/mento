@@ -117,6 +117,20 @@ def test_the_default_width_leaves_the_cover_of_a_flush_edge() -> None:
     assert sorted({x for x, y in layout.rows[0] if y > 300}) == pytest.approx([-150, -12.5, 125])
 
 
+def test_a_round_off_does_not_lose_the_strips_of_a_flush_edge() -> None:
+    """12.2 in of column, 0.7 of cover and #0.3 legs: the last line lands exactly on its limit."""
+    slab = PunchingSlab(
+        concrete=Concrete_ACI_318_19(name="C30", f_c=30 * MPa),
+        steel_bar=SteelBar(name="ADN 420", f_y=420 * MPa),
+        h=10 * inch,
+        c_c=0.7 * inch,
+    )
+    support = Column(shape="rectangular", position="edge", b=12.2 * inch, h=20 * inch, edge_distance_x=6.1 * inch)
+    rebar = StirrupStrips(d_b=0.3 * inch, s_0=3 * inch, s=4 * inch, n=3, legs_x=2, legs_y=2)
+    case = PunchingNode(slab, support, Forces(label="U", V_z=500 * kN), reinforcement=rebar)
+    assert [len(row) for row in case.reinforcement_layout().rows] == [6, 6, 6]
+
+
 def test_an_edge_further_away_cuts_the_rails_there() -> None:
     """A stud at x = 330 with 20 of cover and half a Ø10 needs the edge at 355."""
     for edge, legs in ((355, [4, 4, 3, 3]), (354, [4, 3, 3, 3])):
@@ -391,6 +405,9 @@ def test_lines_that_would_overlap_are_refused() -> None:
     with pytest.raises(ValueError, match="width_x is too narrow"):
         node(column(), studs(width_x=19 * mm)).reinforcement_layout()
     assert node(column(), studs(width_x=20 * mm)).reinforcement_layout().rows
+    speck = Column(shape="rectangular", position="interior", b=20 * mm, h=20 * mm)
+    with pytest.raises(ValueError, match="s is too small"):
+        node(speck, grid(d_b=10 * mm, s_0=1 * mm, s=10 * mm)).reinforcement_layout()
     # One rail has no width, whatever is declared.
     node(column(), studs(rails_x=1, width_x=700 * mm)).reinforcement_layout()
 

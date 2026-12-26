@@ -310,7 +310,9 @@ def _spread(count: int, width: Optional[Quantity], side: float, last: float) -> 
     if count == 1:
         return [0.0]
     low, high = (-side, min(side, last)) if width is None else (-_mm(width) / 2, _mm(width) / 2)
-    return [low + (high - low) * i / (count - 1) for i in range(count)]
+    pitch = (high - low) / (count - 1)
+    # The outer two exactly where they were asked for: a round-off would put one past the cover.
+    return [low, *(low + pitch * i for i in range(1, count - 1)), high]
 
 
 def _place_strips(rebar: Union[StudRails, StirrupStrips], half: XY, fits: Fits, last: XY) -> _Placed:
@@ -364,6 +366,8 @@ def _place_grid(rebar: StirrupGrid, half: XY, fits: Fits) -> _Placed:
     for side in half:
         first = side + s_0
         parts = max(1, ceil(2 * first / s - 1e-6))
+        if 2 * first / parts < _mm(rebar.d_b):
+            raise ValueError("s is too small for this column: the legs of two lines of the grid would overlap.")
         outside = [first + k * s for k in range(1, n)]
         inside = [-first + 2 * first * i / parts for i in range(parts + 1)]
         lines.append([-x for x in reversed(outside)] + inside + outside)

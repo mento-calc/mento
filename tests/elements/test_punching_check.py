@@ -428,6 +428,9 @@ def test_one_combination_can_be_asked_for(checked: PunchingNode) -> None:
     assert reports.combination(checked, first)[1] is checked.punching_checks[0]
     with pytest.raises(ValueError, match="No results found"):
         reports.combination(checked, force())
+    # Equal forces in place of the checked ones leave the results standing.
+    checked.forces = [force(label="a"), force(400, M_x=20, M_y=300, label="b")]
+    assert reports.combination(checked, checked.forces[1])[1] is checked.punching_checks[1]
 
 
 def test_the_report_speaks_spanish(checked: PunchingNode, capsys: pytest.CaptureFixture[str]) -> None:
