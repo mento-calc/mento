@@ -15,6 +15,7 @@ from shapely.geometry import LineString, MultiLineString, Polygon, box
 XY = Tuple[float, float]
 Segment = Tuple[XY, XY]
 
+
 @dataclass(frozen=True)
 class PunchingPerimeterCandidate:
     """A candidate contour and its reached free slab edges.
@@ -26,6 +27,7 @@ class PunchingPerimeterCandidate:
 
     perimeter: LineString | MultiLineString
     reached_edges: Tuple[Segment, ...] = ()
+
 
 @dataclass(frozen=True)
 class PunchingSectionProperties:
@@ -134,6 +136,7 @@ def section_properties(segments: Sequence[Segment], d: float, parts: int = 1) ->
         parts=parts,
     )
 
+
 def column_offset_perimeter(
     c_x: float,
     c_y: float,
@@ -170,6 +173,7 @@ def column_offset_perimeter(
 
     return LineString(expanded.exterior.coords)
 
+
 def segments_of(perimeter: LineString | MultiLineString) -> List[Segment]:
     """Extract 2D segments without closing or joining separate lines."""
     lines: Sequence[LineString]
@@ -197,6 +201,7 @@ def segments_of(perimeter: LineString | MultiLineString) -> List[Segment]:
                 segments.append((a, b))
 
     return segments
+
 
 def clip_perimeter_to_slab(
     perimeter: LineString | MultiLineString,
@@ -231,6 +236,7 @@ def clip_perimeter_to_slab(
     merged = line_merge(clipped)
 
     return LineString() if merged.is_empty else merged
+
 
 def candidate_fits_length_limit(
     c_x: float,
@@ -286,11 +292,8 @@ def candidate_fits_length_limit(
     if not isfinite(length):
         raise ValueError("Candidate length exceeds the finite numeric range.")
 
-    return (
-        max_length is None
-        or length <= max_length
-        or isclose(length, max_length, rel_tol=1e-12, abs_tol=0.0)
-    )
+    return max_length is None or length <= max_length or isclose(length, max_length, rel_tol=1e-12, abs_tol=0.0)
+
 
 def edge_perimeter_candidate(
     c_x: float,
@@ -308,9 +311,7 @@ def edge_perimeter_candidate(
     to contain both contour endpoints. All coordinates use the same unit.
     Other slab edges, openings and candidate selection are handled later.
     """
-    closed = column_offset_perimeter(
-        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs
-    )
+    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
 
     if len(edge) != 2 or any(len(point) != 2 for point in edge):
         raise ValueError("An edge needs two 2D endpoints.")
@@ -356,6 +357,7 @@ def edge_perimeter_candidate(
         reached_edges=(edge,),
     )
 
+
 def corner_perimeter_candidate(
     c_x: float,
     c_y: float,
@@ -373,9 +375,7 @@ def corner_perimeter_candidate(
     Each edge must contain its contour endpoint. All lengths use the
     same unit. Other boundaries, openings and selection are not handled.
     """
-    closed = column_offset_perimeter(
-        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs
-    )
+    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
     edges = (vertical_edge, horizontal_edge)
     faces = []
 
@@ -427,6 +427,7 @@ def corner_perimeter_candidate(
         reached_edges=edges,
     )
 
+
 def candidate_fits_slab(
     candidate: PunchingPerimeterCandidate,
     slab_outline: Polygon,
@@ -444,10 +445,8 @@ def candidate_fits_slab(
     if perimeter.is_empty or not perimeter.equals(clipped):
         return False
 
-    return all(
-        slab_outline.boundary.covers(LineString(edge))
-        for edge in candidate.reached_edges
-    )
+    return all(slab_outline.boundary.covers(LineString(edge)) for edge in candidate.reached_edges)
+
 
 def rectangular_slab_perimeter_candidates(
     c_x: float,
@@ -468,9 +467,7 @@ def rectangular_slab_perimeter_candidates(
     Opposite-edge and three/four-edge configurations are not generated.
     An empty list means no supported candidate passed, not a safe design.
     """
-    closed = column_offset_perimeter(
-        c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs
-    )
+    closed = column_offset_perimeter(c_x, c_y, offset, corner_style=corner_style, quad_segs=quad_segs)
     interior = PunchingPerimeterCandidate(perimeter=closed)
     interior_fits = candidate_fits_slab(interior, slab_outline)
 
@@ -495,7 +492,9 @@ def rectangular_slab_perimeter_candidates(
         gap_x = None if vertical is None else abs(vertical[0][0]) - c_x / 2
         gap_y = None if horizontal is None else abs(horizontal[0][1]) - c_y / 2
         if not candidate_fits_length_limit(
-            c_x, c_y, offset,
+            c_x,
+            c_y,
+            offset,
             max_length=max_length,
             face_gap_x=gap_x,
             face_gap_y=gap_y,
@@ -519,21 +518,31 @@ def rectangular_slab_perimeter_candidates(
             continue
         elif vertical is not None and horizontal is not None:
             candidate = corner_perimeter_candidate(
-                c_x, c_y, offset, vertical, horizontal,
-                corner_style=corner_style, quad_segs=quad_segs,
+                c_x,
+                c_y,
+                offset,
+                vertical,
+                horizontal,
+                corner_style=corner_style,
+                quad_segs=quad_segs,
             )
         else:
             edge = vertical if vertical is not None else horizontal
             assert edge is not None
             candidate = edge_perimeter_candidate(
-                c_x, c_y, offset, edge,
-                corner_style=corner_style, quad_segs=quad_segs,
+                c_x,
+                c_y,
+                offset,
+                edge,
+                corner_style=corner_style,
+                quad_segs=quad_segs,
             )
 
         if candidate_fits_slab(candidate, slab_outline):
             candidates.append(candidate)
 
     return candidates
+
 
 def rectangular_opening_shadow_angles(
     x: float,
@@ -569,11 +578,7 @@ def rectangular_opening_shadow_angles(
     xmin, xmax = local_x - b / 2, local_x + b / 2
     ymin, ymax = local_y - h / 2, local_y + h / 2
 
-    if (
-        not all(isfinite(value) for value in (xmin, xmax, ymin, ymax))
-        or not xmin < xmax
-        or not ymin < ymax
-    ):
+    if not all(isfinite(value) for value in (xmin, xmax, ymin, ymax)) or not xmin < xmax or not ymin < ymax:
         raise ValueError("Opening bounds cannot be represented at this numeric scale.")
 
     # Allow for floating-point roundoff when testing contact with the origin.
@@ -583,9 +588,7 @@ def rectangular_opening_shadow_angles(
 
     local_reference = atan2(local_y, local_x)
     relative_angles = [
-        (atan2(py, px) - local_reference + pi) % (2 * pi) - pi
-        for px in (xmin, xmax)
-        for py in (ymin, ymax)
+        (atan2(py, px) - local_reference + pi) % (2 * pi) - pi for px in (xmin, xmax) for py in (ymin, ymax)
     ]
     global_reference = atan2(y, x)
     start = global_reference + min(relative_angles)
@@ -593,6 +596,7 @@ def rectangular_opening_shadow_angles(
     if not 0 < end - start < pi:
         raise ValueError("Opening tangents cannot be resolved at this numeric scale.")
     return start, end
+
 
 def circular_opening_shadow_angles(
     x: float,
@@ -630,6 +634,7 @@ def circular_opening_shadow_angles(
     if not 0 < end - start < pi:
         raise ValueError("Opening tangents cannot be resolved at this numeric scale.")
     return start, end
+
 
 def subtract_opening_shadow(
     perimeter: LineString | MultiLineString,
@@ -671,12 +676,14 @@ def subtract_opening_shadow(
     # The middle point keeps both outer chords beyond the enclosing circle,
     # even when the angular width approaches pi.
     middle = start + width / 2
-    shadow = Polygon([
-        (0.0, 0.0),
-        (reach * cos(start), reach * sin(start)),
-        (reach * cos(middle), reach * sin(middle)),
-        (reach * cos(end), reach * sin(end)),
-    ])
+    shadow = Polygon(
+        [
+            (0.0, 0.0),
+            (reach * cos(start), reach * sin(start)),
+            (reach * cos(middle), reach * sin(middle)),
+            (reach * cos(end), reach * sin(end)),
+        ]
+    )
     if not shadow.is_valid:
         raise ValueError("The shadow polygon could not be constructed.")
 

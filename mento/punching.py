@@ -435,6 +435,7 @@ class Opening:
 
         raise ValueError(f"Unsupported opening shape: {self.shape!r}")
 
+
 @dataclass
 class Capital:
     """
@@ -562,28 +563,20 @@ class PunchingNode:
         This geometric helper does not run or store a punching check.
         """
         if self.column.shape != "rectangular":
-            raise NotImplementedError(
-                "Only rectangular columns are supported by this method."
-            )
+            raise NotImplementedError("Only rectangular columns are supported by this method.")
 
         if (
             self.column.position != "interior"
             or self.column.edge_distance_x is not None
             or self.column.edge_distance_y is not None
         ):
-            raise NotImplementedError(
-                "This method requires an interior column without declared free edges."
-            )
+            raise NotImplementedError("This method requires an interior column without declared free edges.")
 
         if self.openings:
-            raise NotImplementedError(
-                "Openings are not integrated into this method yet."
-            )
+            raise NotImplementedError("Openings are not integrated into this method yet.")
 
         if self.capital is not None:
-            raise NotImplementedError(
-                "Capitals are not integrated into this method yet."
-            )
+            raise NotImplementedError("Capitals are not integrated into this method yet.")
 
         if not isinstance(offset, Quantity) or not offset.check("[length]"):
             raise TypeError("offset must be a length Quantity.")

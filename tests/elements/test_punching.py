@@ -763,6 +763,7 @@ class TestEquationStubs:
             with pytest.raises(NotImplementedError, match="punching-roadmap"):
                 function(*([0.0] * n_args))
 
+
 def test_opening_rotation_defaults_to_zero() -> None:
     opening = Opening(
         shape="rectangular",
@@ -790,6 +791,7 @@ def test_opening_rotation_is_passed_to_geometry() -> None:
     expected = math.atan2(20.0, 30.0)
     assert angles == pytest.approx((-expected, expected))
 
+
 def test_opening_circular_shadow_converts_units_and_diameter() -> None:
     opening = Opening(
         shape="circular",
@@ -803,6 +805,7 @@ def test_opening_circular_shadow_converts_units_and_diameter() -> None:
     # Center distance: 400 mm. Radius: 200 mm.
     # Half-angle: 30 degrees.
     assert angles == pytest.approx((-math.pi / 6, math.pi / 6))
+
 
 def test_node_interior_section_properties(
     bare_slab: PunchingSlab,
@@ -839,9 +842,11 @@ def test_node_interior_section_properties(
     assert result.parts == 1
     assert len(result.segments) == 4
 
+
 @pytest.fixture
 def interior_geometry_node(
-    bare_slab: PunchingSlab, f1: Forces,
+    bare_slab: PunchingSlab,
+    f1: Forces,
 ) -> PunchingNode:
     bare_slab.set_effective_depth(d_x=190 * mm, d_y=210 * mm)
 
@@ -854,9 +859,11 @@ def interior_geometry_node(
 
     return PunchingNode(slab=bare_slab, column=column, forces=f1)
 
+
 @pytest.mark.parametrize("unit", ["mm", "cm", "inch"])
 def test_node_properties_normalize_length_units(
-    interior_geometry_node: PunchingNode, unit: str,
+    interior_geometry_node: PunchingNode,
+    unit: str,
 ) -> None:
     node = interior_geometry_node
     node.column.b = (30 * cm).to(unit)
@@ -877,7 +884,8 @@ def test_node_properties_normalize_length_units(
 
 @pytest.mark.parametrize("quad_segs", [1, 8, 32])
 def test_node_properties_pass_rounding_options(
-    interior_geometry_node: PunchingNode, quad_segs: int,
+    interior_geometry_node: PunchingNode,
+    quad_segs: int,
 ) -> None:
     result = interior_geometry_node.interior_section_properties(
         10 * cm,
@@ -885,10 +893,7 @@ def test_node_properties_pass_rounding_options(
         quad_segs=quad_segs,
     )
 
-    expected = (
-        1600.0
-        + 8 * quad_segs * 100.0 * math.sin(math.pi / (4 * quad_segs))
-    )
+    expected = 1600.0 + 8 * quad_segs * 100.0 * math.sin(math.pi / (4 * quad_segs))
 
     assert result.b_0 == pytest.approx(expected)
     assert result.A_c == pytest.approx(expected * 200.0)
@@ -906,7 +911,8 @@ def test_node_properties_accept_zero_offset(
 
 @pytest.mark.parametrize("offset", [100.0, None, 1 * MPa])
 def test_node_properties_reject_invalid_offset_type(
-    interior_geometry_node: PunchingNode, offset: object,
+    interior_geometry_node: PunchingNode,
+    offset: object,
 ) -> None:
     with pytest.raises(TypeError, match="offset must be a length Quantity"):
         interior_geometry_node.interior_section_properties(
@@ -919,7 +925,8 @@ def test_node_properties_reject_invalid_offset_type(
     [-1.0, float("nan"), float("inf"), float("-inf")],
 )
 def test_node_properties_forward_invalid_offset_value(
-    interior_geometry_node: PunchingNode, value: float,
+    interior_geometry_node: PunchingNode,
+    value: float,
 ) -> None:
     with pytest.raises(ValueError, match="Offset must be finite and nonnegative"):
         interior_geometry_node.interior_section_properties(value * cm)
@@ -965,7 +972,8 @@ def test_node_properties_forward_invalid_offset_value(
     ],
 )
 def test_node_properties_reject_unsupported_columns(
-    interior_geometry_node: PunchingNode, column: Column,
+    interior_geometry_node: PunchingNode,
+    column: Column,
 ) -> None:
     interior_geometry_node.column = column
 

@@ -21,6 +21,7 @@ from mento.punching_geometry import (
     Segment,
 )
 
+
 def test_interior_rectangular_section() -> None:
     # All lengths in mm.
     # Column: 300 x 500; effective depth: 200.
@@ -62,9 +63,7 @@ def test_interior_rectangular_section() -> None:
 
 
 def test_column_offset_sharp() -> None:
-    perimeter = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp"
-    )
+    perimeter = column_offset_perimeter(c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp")
     segments = segments_of(perimeter)
     result = section_properties(segments, d=200.0)
 
@@ -78,10 +77,14 @@ def test_column_offset_sharp() -> None:
     assert result.J_y == pytest.approx(22_333_333_333.3333)
     assert result.J_xy == pytest.approx(0.0)
 
+
 def test_column_offset_round() -> None:
     perimeter = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0,
-        corner_style="round", quad_segs=32,
+        c_x=300.0,
+        c_y=500.0,
+        offset=100.0,
+        corner_style="round",
+        quad_segs=32,
     )
     segments = segments_of(perimeter)
     result = section_properties(segments, d=200.0)
@@ -96,25 +99,31 @@ def test_column_offset_round() -> None:
     assert (result.x_g, result.y_g) == pytest.approx((0.0, 0.0), abs=1e-10)
     assert result.extents == pytest.approx((500.0, 700.0))
 
+
 def test_round_offset_convergence() -> None:
     coarse = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0,
-        corner_style="round", quad_segs=32,
+        c_x=300.0,
+        c_y=500.0,
+        offset=100.0,
+        corner_style="round",
+        quad_segs=32,
     )
     fine = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0,
-        corner_style="round", quad_segs=64,
+        c_x=300.0,
+        c_y=500.0,
+        offset=100.0,
+        corner_style="round",
+        quad_segs=64,
     )
     exact_b_0 = 2 * (300.0 + 500.0) + 2 * pi * 100.0
 
     assert coarse.length < fine.length < exact_b_0
     assert fine.length == pytest.approx(exact_b_0, rel=1e-5)
 
+
 def test_clip_perimeter_at_right_edge() -> None:
     # All lengths in mm. Column: 300 x 500, centered at the origin.
-    perimeter = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp"
-    )
+    perimeter = column_offset_perimeter(c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp")
 
     # Right free edge at x = 150: coincident with the column face.
     # The other slab edges are well beyond the critical contour.
@@ -136,11 +145,10 @@ def test_clip_perimeter_at_right_edge() -> None:
     assert result.x_g == pytest.approx(-143.333333333333)
     assert result.y_g == pytest.approx(0.0, abs=1e-10)
 
+
 def test_clip_perimeter_at_corner() -> None:
     # All lengths in mm. Column: 300 x 500, centered at the origin.
-    perimeter = column_offset_perimeter(
-        c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp"
-    )
+    perimeter = column_offset_perimeter(c_x=300.0, c_y=500.0, offset=100.0, corner_style="sharp")
 
     # Free edges at x = 150 and y = 250, coincident with column faces.
     slab_outline = box(-2000.0, -2000.0, 150.0, 250.0)
@@ -162,20 +170,25 @@ def test_clip_perimeter_at_corner() -> None:
     assert result.y_g == pytest.approx(-170.0)
     assert result.J_xy == pytest.approx(-2_880_000_000.0)
 
+
 def test_length_filter_preserves_corner_combination() -> None:
     # All lengths in cm. Closed candidate: 192 cm.
     max_length = column_offset_perimeter(30.0, 50.0, 4.0).length
 
     # Right edge alone: 246 cm, so discard this candidate.
     assert not candidate_fits_length_limit(
-        30.0, 50.0, 4.0,
+        30.0,
+        50.0,
+        4.0,
         max_length=max_length,
         face_gap_x=60.0,
     )
 
     # The same right edge with the top edge: 153 cm, so retain it.
     assert candidate_fits_length_limit(
-        30.0, 50.0, 4.0,
+        30.0,
+        50.0,
+        4.0,
         max_length=max_length,
         face_gap_x=60.0,
         face_gap_y=5.0,
@@ -183,11 +196,14 @@ def test_length_filter_preserves_corner_combination() -> None:
 
     # A more distant corner: 198 cm, so discard it.
     assert not candidate_fits_length_limit(
-        30.0, 50.0, 4.0,
+        30.0,
+        50.0,
+        4.0,
         max_length=max_length,
         face_gap_x=100.0,
         face_gap_y=10.0,
     )
+
 
 def test_edge_candidate_extends_beyond_offset() -> None:
     # All lengths in cm.
@@ -209,9 +225,8 @@ def test_edge_candidate_extends_beyond_offset() -> None:
 
     # Two horizontal legs of 44 cm and one vertical side of 58 cm.
     assert candidate.perimeter.length == pytest.approx(146.0)
-    assert candidate.perimeter.bounds == pytest.approx(
-        (-19.0, -29.0, 25.0, 29.0)
-    )
+    assert candidate.perimeter.bounds == pytest.approx((-19.0, -29.0, 25.0, 29.0))
+
 
 def test_corner_candidate_extends_to_two_edges() -> None:
     # All lengths in cm. Column: 30 x 50, centered at the origin.
@@ -234,9 +249,7 @@ def test_corner_candidate_extends_to_two_edges() -> None:
 
     # Horizontal leg: 94 cm. Vertical leg: 59 cm.
     assert candidate.perimeter.length == pytest.approx(153.0)
-    assert candidate.perimeter.bounds == pytest.approx(
-        (-19.0, -29.0, 75.0, 30.0)
-    )
+    assert candidate.perimeter.bounds == pytest.approx((-19.0, -29.0, 75.0, 30.0))
 
     slab_outline = box(-100.0, -100.0, 75.0, 30.0)
     assert slab_outline.covers(candidate.perimeter)
@@ -244,14 +257,13 @@ def test_corner_candidate_extends_to_two_edges() -> None:
     closed = column_offset_perimeter(30.0, 50.0, 4.0)
     assert candidate.perimeter.length < closed.length
 
+
 def test_candidate_fits_slab_at_corner() -> None:
     # All lengths in cm.
     # The right and top slab edges coincide with the column faces.
     slab_outline = box(-100.0, -100.0, 15.0, 25.0)
 
-    closed = PunchingPerimeterCandidate(
-        perimeter=column_offset_perimeter(30.0, 50.0, 4.0)
-    )
+    closed = PunchingPerimeterCandidate(perimeter=column_offset_perimeter(30.0, 50.0, 4.0))
 
     corner = corner_perimeter_candidate(
         c_x=30.0,
@@ -264,14 +276,13 @@ def test_candidate_fits_slab_at_corner() -> None:
     assert not candidate_fits_slab(closed, slab_outline)
     assert candidate_fits_slab(corner, slab_outline)
 
+
 def test_rectangular_slab_perimeter_candidates() -> None:
     # All lengths in cm.
     slab_outline = box(-100.0, -100.0, 75.0, 30.0)
 
     # Without a length limit, retain all nine fitting candidates.
-    candidates = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, slab_outline
-    )
+    candidates = rectangular_slab_perimeter_candidates(30.0, 50.0, 4.0, slab_outline)
 
     assert len(candidates) == 9
     assert sorted(c.perimeter.length for c in candidates) == pytest.approx(
@@ -279,14 +290,11 @@ def test_rectangular_slab_perimeter_candidates() -> None:
     )
 
     # Apply a length limit only when explicitly requested.
-    limited = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, slab_outline, max_length=192.0
-    )
+    limited = rectangular_slab_perimeter_candidates(30.0, 50.0, 4.0, slab_outline, max_length=192.0)
 
     assert len(limited) == 4
-    assert sorted(c.perimeter.length for c in limited) == pytest.approx(
-        [153.0, 156.0, 178.0, 192.0]
-    )
+    assert sorted(c.perimeter.length for c in limited) == pytest.approx([153.0, 156.0, 178.0, 192.0])
+
 
 def test_rectangular_opening_shadow_rotated_90_degrees() -> None:
     # Opening centered at (40, 0), with local dimensions 40 x 20.
@@ -302,6 +310,7 @@ def test_rectangular_opening_shadow_rotated_90_degrees() -> None:
 
     expected = atan2(20.0, 30.0)
     assert angles == pytest.approx((-expected, expected))
+
 
 def test_subtract_opening_shadow_from_interior_perimeter() -> None:
     # All lengths in cm.
@@ -329,19 +338,26 @@ def test_subtract_opening_shadow_from_interior_perimeter() -> None:
     assert original.length == pytest.approx(192.0)
     assert original.is_closed
 
+
 def test_overlapping_opening_shadows_are_not_counted_twice() -> None:
     # All lengths in cm. Original perimeter: 192.
     original = column_offset_perimeter(30.0, 50.0, 4.0)
 
     # Opening 1: x=[50, 70], y=[-10, 10].
     start_1, end_1 = rectangular_opening_shadow_angles(
-        x=60.0, y=0.0, b=20.0, h=20.0,
+        x=60.0,
+        y=0.0,
+        b=20.0,
+        h=20.0,
     )
 
     # Opening 2: x=[100, 140], y=[0, 40].
     # The openings are separate, but their angular shadows overlap.
     start_2, end_2 = rectangular_opening_shadow_angles(
-        x=120.0, y=20.0, b=40.0, h=40.0,
+        x=120.0,
+        y=20.0,
+        b=40.0,
+        h=40.0,
     )
 
     first_only = subtract_opening_shadow(original, start_1, end_1)
@@ -368,6 +384,7 @@ def test_overlapping_opening_shadows_are_not_counted_twice() -> None:
     # The original perimeter remains unchanged.
     assert original.length == pytest.approx(192.0)
     assert original.is_closed
+
 
 def test_circular_opening_shadow_angles() -> None:
     # Distance to the opening center: 40. Radius: 20.
@@ -399,13 +416,12 @@ def test_subtract_circular_opening_shadow() -> None:
     assert reduced.length == pytest.approx(163.5)
     assert isinstance(reduced, LineString)
     assert not reduced.is_closed
-    assert sorted(
-        (reduced.coords[0][1], reduced.coords[-1][1])
-    ) == pytest.approx([-14.25, 14.25])
+    assert sorted((reduced.coords[0][1], reduced.coords[-1][1])) == pytest.approx([-14.25, 14.25])
 
     # The original perimeter remains unchanged.
     assert original.length == pytest.approx(192.0)
     assert original.is_closed
+
 
 def test_section_properties_arms_from_shifted_centroid() -> None:
     # Rectangle 20 x 40, with centroid at (20, 40), not at the origin.
@@ -460,6 +476,7 @@ def test_section_properties_rejects_zero_total_length() -> None:
     with pytest.raises(ValueError, match="positive length"):
         section_properties(segments, d=5.0)
 
+
 @pytest.mark.parametrize("axis", ["x", "y"])
 @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf"), float("-inf")])
 def test_column_offset_rejects_invalid_dimensions(axis: str, value: float) -> None:
@@ -495,11 +512,14 @@ def test_column_offset_zero_preserves_column_boundary() -> None:
     assert perimeter.length == pytest.approx(160.0)
     assert len(segments_of(perimeter)) == 4
 
+
 def test_segments_of_does_not_join_or_close_separate_lines() -> None:
-    perimeter = MultiLineString([
-        [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
-        [(20.0, 0.0), (30.0, 0.0)],
-    ])
+    perimeter = MultiLineString(
+        [
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
+            [(20.0, 0.0), (30.0, 0.0)],
+        ]
+    )
 
     assert segments_of(perimeter) == [
         ((0.0, 0.0), (10.0, 0.0)),
@@ -509,10 +529,15 @@ def test_segments_of_does_not_join_or_close_separate_lines() -> None:
 
 
 def test_segments_of_skips_repeated_points() -> None:
-    perimeter = LineString([
-        (0.0, 0.0), (0.0, 0.0),
-        (10.0, 0.0), (10.0, 0.0), (10.0, 10.0),
-    ])
+    perimeter = LineString(
+        [
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+        ]
+    )
 
     assert segments_of(perimeter) == [
         ((0.0, 0.0), (10.0, 0.0)),
@@ -530,13 +555,17 @@ def test_segments_of_rejects_polygon() -> None:
         segments_of(box(0.0, 0.0, 10.0, 10.0))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("perimeter", [
-    LineString([(0.0, 0.0, 0.0), (10.0, 0.0, 1.0)]),
-    MultiLineString([[(0.0, 0.0, 0.0), (10.0, 0.0, 1.0)]]),
-])
+@pytest.mark.parametrize(
+    "perimeter",
+    [
+        LineString([(0.0, 0.0, 0.0), (10.0, 0.0, 1.0)]),
+        MultiLineString([[(0.0, 0.0, 0.0), (10.0, 0.0, 1.0)]]),
+    ],
+)
 def test_segments_of_rejects_3d_coordinates(perimeter: LineString | MultiLineString) -> None:
     with pytest.raises(ValueError, match="two-dimensional"):
         segments_of(perimeter)
+
 
 def test_clip_preserves_perimeter_fully_inside_slab() -> None:
     perimeter = column_offset_perimeter(30.0, 50.0, 4.0)
@@ -550,20 +579,27 @@ def test_clip_preserves_perimeter_fully_inside_slab() -> None:
     assert clipped.length == pytest.approx(192.0)
 
 
-@pytest.mark.parametrize("perimeter", [
-    LineString([(-5.0, 2.0), (15.0, 2.0), (15.0, 8.0), (-5.0, 8.0)]),
-    MultiLineString([
-        [(-5.0, 2.0), (15.0, 2.0)],
-        [(-5.0, 8.0), (15.0, 8.0)],
-    ]),
-])
+@pytest.mark.parametrize(
+    "perimeter",
+    [
+        LineString([(-5.0, 2.0), (15.0, 2.0), (15.0, 8.0), (-5.0, 8.0)]),
+        MultiLineString(
+            [
+                [(-5.0, 2.0), (15.0, 2.0)],
+                [(-5.0, 8.0), (15.0, 8.0)],
+            ]
+        ),
+    ],
+)
 def test_clip_keeps_disconnected_parts(perimeter: LineString | MultiLineString) -> None:
     slab_outline = box(0.0, 0.0, 10.0, 10.0)
     original_wkt = perimeter.wkt
-    expected = MultiLineString([
-        [(0.0, 2.0), (10.0, 2.0)],
-        [(0.0, 8.0), (10.0, 8.0)],
-    ])
+    expected = MultiLineString(
+        [
+            [(0.0, 2.0), (10.0, 2.0)],
+            [(0.0, 8.0), (10.0, 8.0)],
+        ]
+    )
 
     clipped = clip_perimeter_to_slab(perimeter, slab_outline)
 
@@ -585,19 +621,23 @@ def test_clip_removes_segments_on_free_edges() -> None:
     assert clipped.length == pytest.approx(5.0)
 
 
-@pytest.mark.parametrize("perimeter", [
-    LineString(),
-    MultiLineString([]),
-    LineString([(11.0, 11.0), (12.0, 12.0)]),  # Outside the slab.
-    LineString([(0.0, 0.0), (10.0, 0.0)]),  # On a free edge.
-    LineString([(-1.0, 1.0), (1.0, -1.0)]),  # Touches only at (0, 0).
-])
+@pytest.mark.parametrize(
+    "perimeter",
+    [
+        LineString(),
+        MultiLineString([]),
+        LineString([(11.0, 11.0), (12.0, 12.0)]),  # Outside the slab.
+        LineString([(0.0, 0.0), (10.0, 0.0)]),  # On a free edge.
+        LineString([(-1.0, 1.0), (1.0, -1.0)]),  # Touches only at (0, 0).
+    ],
+)
 def test_clip_returns_empty_line_when_nothing_remains(perimeter: LineString | MultiLineString) -> None:
     clipped = clip_perimeter_to_slab(perimeter, box(0.0, 0.0, 10.0, 10.0))
 
     assert isinstance(clipped, LineString)
     assert clipped.is_empty
     assert clipped.length == 0.0
+
 
 def test_clip_rejects_polygon_as_perimeter() -> None:
     with pytest.raises(TypeError, match="Perimeter must be"):
@@ -611,10 +651,13 @@ def test_clip_rejects_line_as_slab() -> None:
         clip_perimeter_to_slab(perimeter, perimeter)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("slab_outline", [
-    Polygon(),
-    Polygon([(0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0)]),
-])
+@pytest.mark.parametrize(
+    "slab_outline",
+    [
+        Polygon(),
+        Polygon([(0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0)]),
+    ],
+)
 def test_clip_rejects_empty_or_invalid_slab(slab_outline: Polygon) -> None:
     perimeter = LineString([(1.0, 1.0), (9.0, 1.0)])
 
@@ -634,13 +677,16 @@ def test_clip_rejects_slab_with_holes() -> None:
         clip_perimeter_to_slab(perimeter, slab_outline)
 
 
-@pytest.mark.parametrize("perimeter,slab_outline", [
-    (LineString([(1.0, 1.0, 0.0), (9.0, 1.0, 0.0)]), box(0.0, 0.0, 10.0, 10.0)),
-    (
-        LineString([(1.0, 1.0), (9.0, 1.0)]),
-        Polygon([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)]),
-    ),
-])
+@pytest.mark.parametrize(
+    "perimeter,slab_outline",
+    [
+        (LineString([(1.0, 1.0, 0.0), (9.0, 1.0, 0.0)]), box(0.0, 0.0, 10.0, 10.0)),
+        (
+            LineString([(1.0, 1.0), (9.0, 1.0)]),
+            Polygon([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)]),
+        ),
+    ],
+)
 def test_clip_rejects_3d_geometry(perimeter: LineString, slab_outline: Polygon) -> None:
     with pytest.raises(ValueError, match="two-dimensional"):
         clip_perimeter_to_slab(perimeter, slab_outline)
@@ -659,20 +705,23 @@ def test_length_filter_has_no_implicit_limit() -> None:
     assert candidate_fits_length_limit(30.0, 50.0, 4.0, face_gap_x=1000.0)
 
 
-@pytest.mark.parametrize("style,gap_x,gap_y,length", [
-    ("sharp", None, None, 192.0),
-    ("sharp", 10.0, None, 146.0),
-    ("sharp", None, 5.0, 156.0),
-    ("sharp", 10.0, 5.0, 103.0),
-    ("sharp", 0.0, None, 126.0),
-    ("sharp", None, 0.0, 146.0),
-    ("sharp", 0.0, 0.0, 88.0),
-    # With quad_segs=1, each rounded quarter is one chord: 4 * sqrt(2).
-    ("round", None, None, 160.0 + 16.0 * 2.0**0.5),
-    ("round", 10.0, None, 130.0 + 8.0 * 2.0**0.5),
-    ("round", None, 5.0, 140.0 + 8.0 * 2.0**0.5),
-    ("round", 10.0, 5.0, 95.0 + 4.0 * 2.0**0.5),
-])
+@pytest.mark.parametrize(
+    "style,gap_x,gap_y,length",
+    [
+        ("sharp", None, None, 192.0),
+        ("sharp", 10.0, None, 146.0),
+        ("sharp", None, 5.0, 156.0),
+        ("sharp", 10.0, 5.0, 103.0),
+        ("sharp", 0.0, None, 126.0),
+        ("sharp", None, 0.0, 146.0),
+        ("sharp", 0.0, 0.0, 88.0),
+        # With quad_segs=1, each rounded quarter is one chord: 4 * sqrt(2).
+        ("round", None, None, 160.0 + 16.0 * 2.0**0.5),
+        ("round", 10.0, None, 130.0 + 8.0 * 2.0**0.5),
+        ("round", None, 5.0, 140.0 + 8.0 * 2.0**0.5),
+        ("round", 10.0, 5.0, 95.0 + 4.0 * 2.0**0.5),
+    ],
+)
 def test_length_filter_known_lengths(
     style: Literal["sharp", "round"],
     gap_x: float | None,
@@ -680,12 +729,24 @@ def test_length_filter_known_lengths(
     length: float,
 ) -> None:
     assert candidate_fits_length_limit(
-        30.0, 50.0, 4.0, max_length=length,
-        face_gap_x=gap_x, face_gap_y=gap_y, corner_style=style, quad_segs=1,
+        30.0,
+        50.0,
+        4.0,
+        max_length=length,
+        face_gap_x=gap_x,
+        face_gap_y=gap_y,
+        corner_style=style,
+        quad_segs=1,
     )
     assert not candidate_fits_length_limit(
-        30.0, 50.0, 4.0, max_length=length - 1.0,
-        face_gap_x=gap_x, face_gap_y=gap_y, corner_style=style, quad_segs=1,
+        30.0,
+        50.0,
+        4.0,
+        max_length=length - 1.0,
+        face_gap_x=gap_x,
+        face_gap_y=gap_y,
+        corner_style=style,
+        quad_segs=1,
     )
 
 
@@ -694,12 +755,20 @@ def test_length_filter_matches_generated_round_perimeter(quad_segs: int) -> None
     perimeter = column_offset_perimeter(30.0, 50.0, 4.0, corner_style="round", quad_segs=quad_segs)
 
     assert candidate_fits_length_limit(
-        30.0, 50.0, 4.0, max_length=perimeter.length,
-        corner_style="round", quad_segs=quad_segs,
+        30.0,
+        50.0,
+        4.0,
+        max_length=perimeter.length,
+        corner_style="round",
+        quad_segs=quad_segs,
     )
     assert not candidate_fits_length_limit(
-        30.0, 50.0, 4.0, max_length=perimeter.length - 1.0,
-        corner_style="round", quad_segs=quad_segs,
+        30.0,
+        50.0,
+        4.0,
+        max_length=perimeter.length - 1.0,
+        corner_style="round",
+        quad_segs=quad_segs,
     )
 
 
@@ -713,6 +782,7 @@ def test_length_filter_accepts_zero_offset_and_zero_limit() -> None:
     assert not candidate_fits_length_limit(30.0, 50.0, 0.0, max_length=159.0)
     # A zero limit is valid, but this nonzero perimeter does not fit it.
     assert not candidate_fits_length_limit(30.0, 50.0, 0.0, max_length=0.0)
+
 
 @pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf"), float("-inf")])
 def test_length_filter_rejects_invalid_dimensions(value: float) -> None:
@@ -758,13 +828,17 @@ def test_length_filter_rejects_numeric_overflow() -> None:
     with pytest.raises(ValueError, match="finite numeric range"):
         candidate_fits_length_limit(1e308, 1e308, 4.0)
 
+
 @pytest.mark.parametrize("style", ["sharp", "round"])
-@pytest.mark.parametrize("edge,bounds,straight_length", [
-    (((25.0, -29.0), (25.0, 29.0)), (-19.0, -29.0, 25.0, 29.0), 130.0),
-    (((-25.0, -29.0), (-25.0, 29.0)), (-25.0, -29.0, 19.0, 29.0), 130.0),
-    (((-19.0, 35.0), (19.0, 35.0)), (-19.0, -29.0, 19.0, 35.0), 150.0),
-    (((-19.0, -35.0), (19.0, -35.0)), (-19.0, -35.0, 19.0, 29.0), 150.0),
-])
+@pytest.mark.parametrize(
+    "edge,bounds,straight_length",
+    [
+        (((25.0, -29.0), (25.0, 29.0)), (-19.0, -29.0, 25.0, 29.0), 130.0),
+        (((-25.0, -29.0), (-25.0, 29.0)), (-25.0, -29.0, 19.0, 29.0), 130.0),
+        (((-19.0, 35.0), (19.0, 35.0)), (-19.0, -29.0, 19.0, 35.0), 150.0),
+        (((-19.0, -35.0), (19.0, -35.0)), (-19.0, -35.0, 19.0, 29.0), 150.0),
+    ],
+)
 def test_edge_candidate_all_four_sides(
     style: Literal["sharp", "round"],
     edge: Segment,
@@ -789,7 +863,12 @@ def test_edge_candidate_all_four_sides(
 
     reversed_edge = (edge[1], edge[0])
     reversed_candidate = edge_perimeter_candidate(
-        30.0, 50.0, 4.0, reversed_edge, corner_style=style, quad_segs=1,
+        30.0,
+        50.0,
+        4.0,
+        reversed_edge,
+        corner_style=style,
+        quad_segs=1,
     )
     assert reversed_candidate.perimeter.equals(perimeter)
     assert reversed_candidate.reached_edges == (reversed_edge,)
@@ -803,10 +882,14 @@ def test_edge_candidate_reaches_near_and_far_edges(offset: float, gap: float) ->
     edge = ((edge_x, -reach_y), (edge_x, reach_y))
 
     candidate = edge_perimeter_candidate(30.0, 50.0, offset, edge)
-    expected = LineString([
-        (edge_x, -reach_y), (-15.0 - offset, -reach_y),
-        (-15.0 - offset, reach_y), (edge_x, reach_y),
-    ])
+    expected = LineString(
+        [
+            (edge_x, -reach_y),
+            (-15.0 - offset, -reach_y),
+            (-15.0 - offset, reach_y),
+            (edge_x, reach_y),
+        ]
+    )
 
     assert candidate.perimeter.equals(expected)
     assert not candidate.perimeter.is_closed
@@ -823,23 +906,27 @@ def test_edge_candidate_round_with_fine_discretization() -> None:
     assert len(segments_of(candidate.perimeter)) == 67
     assert candidate.perimeter.boundary.equals(LineString(edge).boundary)
 
-@pytest.mark.parametrize("edge,message", [
-    ((), "two 2D endpoints"),
-    (((25.0, -29.0),), "two 2D endpoints"),
-    (((25.0, -29.0), (25.0, 0.0), (25.0, 29.0)), "two 2D endpoints"),
-    (((25.0, -29.0, 0.0), (25.0, 29.0, 0.0)), "two 2D endpoints"),
-    (((float("nan"), -29.0), (25.0, 29.0)), "coordinates must be finite"),
-    (((25.0, float("inf")), (25.0, 29.0)), "coordinates must be finite"),
-    (((25.0, -29.0), (25.0, float("-inf"))), "coordinates must be finite"),
-    (((25.0, 0.0), (25.0, 0.0)), "nonzero and axis-aligned"),
-    (((25.0, -29.0), (26.0, 29.0)), "nonzero and axis-aligned"),
-    (((10.0, -29.0), (10.0, 29.0)), "column interior"),
-    (((-10.0, -29.0), (-10.0, 29.0)), "column interior"),
-    (((-19.0, 20.0), (19.0, 20.0)), "column interior"),
-    (((-19.0, -20.0), (19.0, -20.0)), "column interior"),
-    (((25.0, -28.0), (25.0, 29.0)), "contain both contour endpoints"),
-    (((25.0, -29.0), (25.0, 28.0)), "contain both contour endpoints"),
-])
+
+@pytest.mark.parametrize(
+    "edge,message",
+    [
+        ((), "two 2D endpoints"),
+        (((25.0, -29.0),), "two 2D endpoints"),
+        (((25.0, -29.0), (25.0, 0.0), (25.0, 29.0)), "two 2D endpoints"),
+        (((25.0, -29.0, 0.0), (25.0, 29.0, 0.0)), "two 2D endpoints"),
+        (((float("nan"), -29.0), (25.0, 29.0)), "coordinates must be finite"),
+        (((25.0, float("inf")), (25.0, 29.0)), "coordinates must be finite"),
+        (((25.0, -29.0), (25.0, float("-inf"))), "coordinates must be finite"),
+        (((25.0, 0.0), (25.0, 0.0)), "nonzero and axis-aligned"),
+        (((25.0, -29.0), (26.0, 29.0)), "nonzero and axis-aligned"),
+        (((10.0, -29.0), (10.0, 29.0)), "column interior"),
+        (((-10.0, -29.0), (-10.0, 29.0)), "column interior"),
+        (((-19.0, 20.0), (19.0, 20.0)), "column interior"),
+        (((-19.0, -20.0), (19.0, -20.0)), "column interior"),
+        (((25.0, -28.0), (25.0, 29.0)), "contain both contour endpoints"),
+        (((25.0, -29.0), (25.0, 28.0)), "contain both contour endpoints"),
+    ],
+)
 def test_edge_candidate_rejects_invalid_edge(
     edge: tuple[tuple[float, ...], ...],
     message: str,
@@ -855,11 +942,15 @@ def test_edge_candidate_rejects_numeric_overflow() -> None:
     with pytest.raises(ValueError, match="Geometry exceeds the finite numeric range"):
         edge_perimeter_candidate(1.3e308, 1.0, 0.0, edge)
 
-@pytest.mark.parametrize("opened", [
-    LineString(),
-    LineString([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]),
-    MultiLineString([[(0.0, 0.0), (1.0, 0.0)], [(2.0, 0.0), (3.0, 0.0)]]),
-])
+
+@pytest.mark.parametrize(
+    "opened",
+    [
+        LineString(),
+        LineString([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]),
+        MultiLineString([[(0.0, 0.0), (1.0, 0.0)], [(2.0, 0.0), (3.0, 0.0)]]),
+    ],
+)
 def test_edge_candidate_rejects_unexpected_clip_result(
     monkeypatch: pytest.MonkeyPatch,
     opened: LineString | MultiLineString,
@@ -869,6 +960,7 @@ def test_edge_candidate_rejects_unexpected_clip_result(
 
     with pytest.raises(ValueError, match="single open contour"):
         edge_perimeter_candidate(30.0, 50.0, 4.0, ((25.0, -29.0), (25.0, 29.0)))
+
 
 @pytest.mark.parametrize("sign_x,sign_y", [(1, 1), (-1, 1), (-1, -1), (1, -1)])
 @pytest.mark.parametrize("style", ["sharp", "round"])
@@ -880,7 +972,13 @@ def test_corner_candidate_all_four_corners(
     vertical = ((25.0 * sign_x, -29.0 * sign_y), (25.0 * sign_x, 30.0 * sign_y))
     horizontal = ((-19.0 * sign_x, 30.0 * sign_y), (25.0 * sign_x, 30.0 * sign_y))
     candidate = corner_perimeter_candidate(
-        30.0, 50.0, 4.0, vertical, horizontal, corner_style=style, quad_segs=1,
+        30.0,
+        50.0,
+        4.0,
+        vertical,
+        horizontal,
+        corner_style=style,
+        quad_segs=1,
     )
     perimeter = candidate.perimeter
 
@@ -903,8 +1001,13 @@ def test_corner_candidate_all_four_corners(
     reversed_vertical = (vertical[1], vertical[0])
     reversed_horizontal = (horizontal[1], horizontal[0])
     reversed_candidate = corner_perimeter_candidate(
-        30.0, 50.0, 4.0, reversed_vertical, reversed_horizontal,
-        corner_style=style, quad_segs=1,
+        30.0,
+        50.0,
+        4.0,
+        reversed_vertical,
+        reversed_horizontal,
+        corner_style=style,
+        quad_segs=1,
     )
     assert reversed_candidate.perimeter.equals(perimeter)
     assert reversed_candidate.reached_edges == (reversed_vertical, reversed_horizontal)
@@ -926,8 +1029,13 @@ def test_corner_candidate_reaches_near_and_far_edges(offset: float, gap_x: float
 
 def test_corner_candidate_round_with_fine_discretization() -> None:
     candidate = corner_perimeter_candidate(
-        30.0, 50.0, 4.0, ((25.0, -29.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)),
-        corner_style="round", quad_segs=32,
+        30.0,
+        50.0,
+        4.0,
+        ((25.0, -29.0), (25.0, 30.0)),
+        ((-19.0, 30.0), (25.0, 30.0)),
+        corner_style="round",
+        quad_segs=32,
     )
     # Two straight sections and one quarter circle of radius 4.
     exact_arc_length = 95.0 + 2.0 * pi
@@ -936,15 +1044,19 @@ def test_corner_candidate_round_with_fine_discretization() -> None:
     assert len(segments_of(candidate.perimeter)) == 34
     assert candidate.perimeter.bounds == pytest.approx((-19.0, -29.0, 25.0, 30.0))
 
-@pytest.mark.parametrize("bad_edge,message", [
-    ((), "two 2D endpoints"),
-    (((0.0, 0.0),), "two 2D endpoints"),
-    (((0.0, 0.0), (1.0, 1.0), (2.0, 2.0)), "two 2D endpoints"),
-    (((0.0, 0.0, 0.0), (1.0, 1.0, 0.0)), "two 2D endpoints"),
-    (((float("nan"), 0.0), (1.0, 1.0)), "coordinates must be finite"),
-    (((0.0, float("inf")), (1.0, 1.0)), "coordinates must be finite"),
-    (((0.0, 0.0), (float("-inf"), 1.0)), "coordinates must be finite"),
-])
+
+@pytest.mark.parametrize(
+    "bad_edge,message",
+    [
+        ((), "two 2D endpoints"),
+        (((0.0, 0.0),), "two 2D endpoints"),
+        (((0.0, 0.0), (1.0, 1.0), (2.0, 2.0)), "two 2D endpoints"),
+        (((0.0, 0.0, 0.0), (1.0, 1.0, 0.0)), "two 2D endpoints"),
+        (((float("nan"), 0.0), (1.0, 1.0)), "coordinates must be finite"),
+        (((0.0, float("inf")), (1.0, 1.0)), "coordinates must be finite"),
+        (((0.0, 0.0), (float("-inf"), 1.0)), "coordinates must be finite"),
+    ],
+)
 def test_corner_candidate_rejects_bad_edge_data(bad_edge: tuple[tuple[float, ...], ...], message: str) -> None:
     vertical = ((25.0, -29.0), (25.0, 30.0))
     horizontal = ((-19.0, 30.0), (25.0, 30.0))
@@ -954,20 +1066,23 @@ def test_corner_candidate_rejects_bad_edge_data(bad_edge: tuple[tuple[float, ...
         corner_perimeter_candidate(30.0, 50.0, 4.0, vertical, bad_edge)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("vertical,horizontal,message", [
-    (((25.0, 30.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
-    (((25.0, -29.0), (25.0, 30.0)), ((25.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
-    (((0.0, 30.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
-    (((25.0, -29.0), (25.0, 30.0)), ((25.0, 0.0), (25.0, 30.0)), "nonzero vertical"),
-    (((25.0, -29.0), (26.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
-    (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 31.0), (25.0, 30.0)), "nonzero vertical"),
-    (((10.0, -29.0), (10.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "column interior"),
-    (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 20.0), (25.0, 20.0)), "column interior"),
-    (((25.0, -29.0), (25.0, 31.0)), ((-19.0, 30.0), (25.0, 30.0)), "share their corner endpoint"),
-    (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 30.0), (26.0, 30.0)), "share their corner endpoint"),
-    (((25.0, -28.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "contain its contour endpoint"),
-    (((25.0, -29.0), (25.0, 30.0)), ((-18.0, 30.0), (25.0, 30.0)), "contain its contour endpoint"),
-])
+@pytest.mark.parametrize(
+    "vertical,horizontal,message",
+    [
+        (((25.0, 30.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
+        (((25.0, -29.0), (25.0, 30.0)), ((25.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
+        (((0.0, 30.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
+        (((25.0, -29.0), (25.0, 30.0)), ((25.0, 0.0), (25.0, 30.0)), "nonzero vertical"),
+        (((25.0, -29.0), (26.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "nonzero vertical"),
+        (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 31.0), (25.0, 30.0)), "nonzero vertical"),
+        (((10.0, -29.0), (10.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "column interior"),
+        (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 20.0), (25.0, 20.0)), "column interior"),
+        (((25.0, -29.0), (25.0, 31.0)), ((-19.0, 30.0), (25.0, 30.0)), "share their corner endpoint"),
+        (((25.0, -29.0), (25.0, 30.0)), ((-19.0, 30.0), (26.0, 30.0)), "share their corner endpoint"),
+        (((25.0, -28.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)), "contain its contour endpoint"),
+        (((25.0, -29.0), (25.0, 30.0)), ((-18.0, 30.0), (25.0, 30.0)), "contain its contour endpoint"),
+    ],
+)
 def test_corner_candidate_rejects_incompatible_edges(vertical: Segment, horizontal: Segment, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         corner_perimeter_candidate(30.0, 50.0, 4.0, vertical, horizontal)
@@ -980,11 +1095,15 @@ def test_corner_candidate_rejects_numeric_overflow() -> None:
     with pytest.raises(ValueError, match="Geometry exceeds the finite numeric range"):
         corner_perimeter_candidate(1.3e308, 1.0, 0.0, vertical, horizontal)
 
-@pytest.mark.parametrize("opened", [
-    LineString(),
-    LineString([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]),
-    MultiLineString([[(0.0, 0.0), (1.0, 0.0)], [(2.0, 0.0), (3.0, 0.0)]]),
-])
+
+@pytest.mark.parametrize(
+    "opened",
+    [
+        LineString(),
+        LineString([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]),
+        MultiLineString([[(0.0, 0.0), (1.0, 0.0)], [(2.0, 0.0), (3.0, 0.0)]]),
+    ],
+)
 def test_corner_candidate_rejects_unexpected_clip_result(
     monkeypatch: pytest.MonkeyPatch,
     opened: LineString | MultiLineString,
@@ -992,41 +1111,66 @@ def test_corner_candidate_rejects_unexpected_clip_result(
     monkeypatch.setattr("mento.punching_geometry.clip_perimeter_to_slab", lambda *_args: opened)
     with pytest.raises(ValueError, match="single open contour"):
         corner_perimeter_candidate(
-            30.0, 50.0, 4.0, ((25.0, -29.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)),
+            30.0,
+            50.0,
+            4.0,
+            ((25.0, -29.0), (25.0, 30.0)),
+            ((-19.0, 30.0), (25.0, 30.0)),
         )
 
 
-@pytest.mark.parametrize("opened", [
-    LineString([(0.0, 0.0), (1.0, 1.0)]),  # No end on x=15.
-    LineString([(15.0, 0.0), (15.0, 1.0)]),  # Both ends on x=15.
-    LineString([(15.0, -29.0), (-19.0, 24.0)]),  # No end on y=25.
-    LineString([(15.0, 25.0), (-19.0, 25.0)]),  # Both ends on y=25.
-])
+@pytest.mark.parametrize(
+    "opened",
+    [
+        LineString([(0.0, 0.0), (1.0, 1.0)]),  # No end on x=15.
+        LineString([(15.0, 0.0), (15.0, 1.0)]),  # Both ends on x=15.
+        LineString([(15.0, -29.0), (-19.0, 24.0)]),  # No end on y=25.
+        LineString([(15.0, 25.0), (-19.0, 25.0)]),  # Both ends on y=25.
+    ],
+)
 def test_corner_candidate_rejects_ambiguous_ends(monkeypatch: pytest.MonkeyPatch, opened: LineString) -> None:
     monkeypatch.setattr("mento.punching_geometry.clip_perimeter_to_slab", lambda *_args: opened)
     with pytest.raises(ValueError, match="end facing each edge"):
         corner_perimeter_candidate(
-            30.0, 50.0, 4.0, ((25.0, -29.0), (25.0, 30.0)), ((-19.0, 30.0), (25.0, 30.0)),
+            30.0,
+            50.0,
+            4.0,
+            ((25.0, -29.0), (25.0, 30.0)),
+            ((-19.0, 30.0), (25.0, 30.0)),
         )
 
+
 @pytest.mark.parametrize("style", ["sharp", "round"])
-@pytest.mark.parametrize("bounds,expected_keys", [
-    ((-100.0, -100.0, 100.0, 100.0), {
-        (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
-        (-1, -1), (-1, 1), (1, -1), (1, 1),
-    }),
-    ((-100.0, -100.0, 15.0, 100.0), {(1, 0), (1, -1), (1, 1)}),
-    ((-15.0, -100.0, 100.0, 100.0), {(-1, 0), (-1, -1), (-1, 1)}),
-    ((-100.0, -100.0, 100.0, 25.0), {(0, 1), (-1, 1), (1, 1)}),
-    ((-100.0, -25.0, 100.0, 100.0), {(0, -1), (-1, -1), (1, -1)}),
-    ((-100.0, -100.0, 15.0, 25.0), {(1, 1)}),
-    ((-15.0, -100.0, 100.0, 25.0), {(-1, 1)}),
-    ((-15.0, -25.0, 100.0, 100.0), {(-1, -1)}),
-    ((-100.0, -25.0, 15.0, 100.0), {(1, -1)}),
-    ((-15.0, -100.0, 15.0, 100.0), set()),
-    ((-100.0, -25.0, 100.0, 25.0), set()),
-    ((-19.0, -29.0, 19.0, 29.0), set()),
-])
+@pytest.mark.parametrize(
+    "bounds,expected_keys",
+    [
+        (
+            (-100.0, -100.0, 100.0, 100.0),
+            {
+                (0, 0),
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (-1, 1),
+                (1, -1),
+                (1, 1),
+            },
+        ),
+        ((-100.0, -100.0, 15.0, 100.0), {(1, 0), (1, -1), (1, 1)}),
+        ((-15.0, -100.0, 100.0, 100.0), {(-1, 0), (-1, -1), (-1, 1)}),
+        ((-100.0, -100.0, 100.0, 25.0), {(0, 1), (-1, 1), (1, 1)}),
+        ((-100.0, -25.0, 100.0, 100.0), {(0, -1), (-1, -1), (1, -1)}),
+        ((-100.0, -100.0, 15.0, 25.0), {(1, 1)}),
+        ((-15.0, -100.0, 100.0, 25.0), {(-1, 1)}),
+        ((-15.0, -25.0, 100.0, 100.0), {(-1, -1)}),
+        ((-100.0, -25.0, 15.0, 100.0), {(1, -1)}),
+        ((-15.0, -100.0, 15.0, 100.0), set()),
+        ((-100.0, -25.0, 100.0, 25.0), set()),
+        ((-19.0, -29.0, 19.0, 29.0), set()),
+    ],
+)
 def test_generator_selects_geometrically_compatible_candidates(
     style: Literal["sharp", "round"],
     bounds: tuple[float, float, float, float],
@@ -1034,7 +1178,12 @@ def test_generator_selects_geometrically_compatible_candidates(
 ) -> None:
     slab_outline = box(*bounds)
     candidates = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, slab_outline, corner_style=style, quad_segs=8,
+        30.0,
+        50.0,
+        4.0,
+        slab_outline,
+        corner_style=style,
+        quad_segs=8,
     )
     found: set[tuple[int, int]] = set()
     for candidate in candidates:
@@ -1057,23 +1206,35 @@ def test_generator_selects_geometrically_compatible_candidates(
 
     assert found == expected_keys
 
-@pytest.mark.parametrize("limit,expected_lengths", [
-    (0.0, []),
-    (152.0, []),
-    (153.0, [153.0]),
-    (156.0, [153.0, 156.0]),
-    (192.0, [153.0, 156.0, 178.0, 192.0]),
-])
+
+@pytest.mark.parametrize(
+    "limit,expected_lengths",
+    [
+        (0.0, []),
+        (152.0, []),
+        (153.0, [153.0]),
+        (156.0, [153.0, 156.0]),
+        (192.0, [153.0, 156.0, 178.0, 192.0]),
+    ],
+)
 def test_generator_applies_explicit_length_limit(limit: float, expected_lengths: list[float]) -> None:
     candidates = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, box(-100.0, -100.0, 75.0, 30.0), max_length=limit,
+        30.0,
+        50.0,
+        4.0,
+        box(-100.0, -100.0, 75.0, 30.0),
+        max_length=limit,
     )
     assert sorted(c.perimeter.length for c in candidates) == pytest.approx(expected_lengths)
 
 
 def test_generator_keeps_corner_when_single_edge_is_too_long() -> None:
     candidates = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, box(-100.0, -100.0, 75.0, 30.0), max_length=192.0,
+        30.0,
+        50.0,
+        4.0,
+        box(-100.0, -100.0, 75.0, 30.0),
+        max_length=192.0,
     )
     right = ((75.0, -100.0), (75.0, 30.0))
     top = ((-100.0, 30.0), (75.0, 30.0))
@@ -1084,32 +1245,40 @@ def test_generator_keeps_corner_when_single_edge_is_too_long() -> None:
 @pytest.mark.parametrize("quad_segs", [1, 8, 32])
 def test_generator_passes_rounding_resolution(quad_segs: int) -> None:
     candidates = rectangular_slab_perimeter_candidates(
-        30.0, 50.0, 4.0, box(-100.0, -100.0, 100.0, 100.0),
-        corner_style="round", quad_segs=quad_segs,
+        30.0,
+        50.0,
+        4.0,
+        box(-100.0, -100.0, 100.0, 100.0),
+        corner_style="round",
+        quad_segs=quad_segs,
     )
     assert len(candidates) == 9
     expected_segments = {0: 4 + 4 * quad_segs, 1: 3 + 2 * quad_segs, 2: 2 + quad_segs}
     for candidate in candidates:
         assert len(segments_of(candidate.perimeter)) == expected_segments[len(candidate.reached_edges)]
 
-@pytest.mark.parametrize("slab_outline,message", [
-    (Polygon(), "nonempty valid polygon"),
-    (Polygon([(-100, -100), (100, 100), (-100, 100), (100, -100)]), "nonempty valid polygon"),
-    (Polygon([(-100, -100), (100, -100), (0, 100)]), "axis-aligned rectangular slab"),
-    (Polygon([(-100, 0), (0, -100), (100, 0), (0, 100)]), "axis-aligned rectangular slab"),
-    (
-        Polygon(box(-100, -100, 100, 100).exterior.coords, holes=[box(60, 60, 80, 80).exterior.coords]),
-        "Define openings separately",
-    ),
-    (
-        Polygon([(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)]),
-        "two-dimensional",
-    ),
-    (box(-10, -100, 100, 100), "complete column footprint"),
-    (box(-100, -100, 10, 100), "complete column footprint"),
-    (box(-100, -20, 100, 100), "complete column footprint"),
-    (box(-100, -100, 100, 20), "complete column footprint"),
-])
+
+@pytest.mark.parametrize(
+    "slab_outline,message",
+    [
+        (Polygon(), "nonempty valid polygon"),
+        (Polygon([(-100, -100), (100, 100), (-100, 100), (100, -100)]), "nonempty valid polygon"),
+        (Polygon([(-100, -100), (100, -100), (0, 100)]), "axis-aligned rectangular slab"),
+        (Polygon([(-100, 0), (0, -100), (100, 0), (0, 100)]), "axis-aligned rectangular slab"),
+        (
+            Polygon(box(-100, -100, 100, 100).exterior.coords, holes=[box(60, 60, 80, 80).exterior.coords]),
+            "Define openings separately",
+        ),
+        (
+            Polygon([(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)]),
+            "two-dimensional",
+        ),
+        (box(-10, -100, 100, 100), "complete column footprint"),
+        (box(-100, -100, 10, 100), "complete column footprint"),
+        (box(-100, -20, 100, 100), "complete column footprint"),
+        (box(-100, -100, 100, 20), "complete column footprint"),
+    ],
+)
 def test_generator_rejects_invalid_or_unsupported_slab(slab_outline: Polygon, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         rectangular_slab_perimeter_candidates(30.0, 50.0, 4.0, slab_outline)
@@ -1118,7 +1287,10 @@ def test_generator_rejects_invalid_or_unsupported_slab(slab_outline: Polygon, me
 def test_generator_rejects_line_as_slab() -> None:
     with pytest.raises(TypeError, match="Slab outline must be a Polygon"):
         rectangular_slab_perimeter_candidates(
-            30.0, 50.0, 4.0, LineString([(0.0, 0.0), (100.0, 100.0)]),  # type: ignore[arg-type]
+            30.0,
+            50.0,
+            4.0,
+            LineString([(0.0, 0.0), (100.0, 100.0)]),  # type: ignore[arg-type]
         )
 
 
@@ -1126,15 +1298,25 @@ def test_generator_rejects_line_as_slab() -> None:
 def test_generator_rejects_invalid_length_limit(limit: float) -> None:
     with pytest.raises(ValueError, match="Maximum length"):
         rectangular_slab_perimeter_candidates(
-            30.0, 50.0, 4.0, box(-100.0, -100.0, 100.0, 100.0), max_length=limit,
+            30.0,
+            50.0,
+            4.0,
+            box(-100.0, -100.0, 100.0, 100.0),
+            max_length=limit,
         )
 
 
 def test_generator_accepts_extra_collinear_slab_vertices() -> None:
-    slab_outline = Polygon([
-        (-100.0, -100.0), (0.0, -100.0), (75.0, -100.0),
-        (75.0, 0.0), (75.0, 30.0), (-100.0, 30.0),
-    ])
+    slab_outline = Polygon(
+        [
+            (-100.0, -100.0),
+            (0.0, -100.0),
+            (75.0, -100.0),
+            (75.0, 0.0),
+            (75.0, 30.0),
+            (-100.0, 30.0),
+        ]
+    )
     actual = rectangular_slab_perimeter_candidates(30.0, 50.0, 4.0, slab_outline)
     expected = rectangular_slab_perimeter_candidates(30.0, 50.0, 4.0, box(-100.0, -100.0, 75.0, 30.0))
 
@@ -1143,49 +1325,69 @@ def test_generator_accepts_extra_collinear_slab_vertices() -> None:
         assert candidate.perimeter.equals(reference.perimeter)
         assert candidate.reached_edges == reference.reached_edges
 
+
 @pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
-@pytest.mark.parametrize("x,y,direction", [
-    (40.0, 0.0, 0.0),
-    (0.0, 40.0, pi / 2),
-    (-40.0, 0.0, pi),
-    (0.0, -40.0, -pi / 2),
-])
+@pytest.mark.parametrize(
+    "x,y,direction",
+    [
+        (40.0, 0.0, 0.0),
+        (0.0, 40.0, pi / 2),
+        (-40.0, 0.0, pi),
+        (0.0, -40.0, -pi / 2),
+    ],
+)
 def test_rectangular_shadow_directions_and_scale(
-    x: float, y: float, direction: float, scale: float,
+    x: float,
+    y: float,
+    direction: float,
+    scale: float,
 ) -> None:
     angles = rectangular_opening_shadow_angles(
-        x * scale, y * scale, 20.0 * scale, 20.0 * scale,
+        x * scale,
+        y * scale,
+        20.0 * scale,
+        20.0 * scale,
     )
     half_angle = atan2(10.0, 30.0)
 
-    assert angles == pytest.approx(
-        (direction - half_angle, direction + half_angle)
-    )
+    assert angles == pytest.approx((direction - half_angle, direction + half_angle))
     assert 0 < angles[1] - angles[0] < pi
 
 
 def test_rectangular_shadow_rotated_45_degrees() -> None:
     # Rotate both the center (40, 0) and a 40 x 20 opening by 45 degrees.
-    coordinate = 40.0 / (2.0 ** 0.5)
+    coordinate = 40.0 / (2.0**0.5)
     angles = rectangular_opening_shadow_angles(
-        coordinate, coordinate, 40.0, 20.0, rotation=pi / 4,
+        coordinate,
+        coordinate,
+        40.0,
+        20.0,
+        rotation=pi / 4,
     )
     half_angle = atan2(10.0, 20.0)
 
-    assert angles == pytest.approx(
-        (pi / 4 - half_angle, pi / 4 + half_angle)
-    )
+    assert angles == pytest.approx((pi / 4 - half_angle, pi / 4 + half_angle))
 
 
 @pytest.mark.parametrize("name", ["x", "y", "b", "h", "rotation"])
-@pytest.mark.parametrize("value", [
-    float("nan"), float("inf"), float("-inf"),
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
 def test_rectangular_shadow_rejects_nonfinite_values(
-    name: str, value: float,
+    name: str,
+    value: float,
 ) -> None:
     arguments = {
-        "x": 40.0, "y": 0.0, "b": 20.0, "h": 20.0, "rotation": 0.0,
+        "x": 40.0,
+        "y": 0.0,
+        "b": 20.0,
+        "h": 20.0,
+        "rotation": 0.0,
     }
     arguments[name] = value
 
@@ -1193,45 +1395,65 @@ def test_rectangular_shadow_rejects_nonfinite_values(
         rectangular_opening_shadow_angles(**arguments)
 
 
-@pytest.mark.parametrize("b,h", [
-    (0.0, 20.0),
-    (-1.0, 20.0),
-    (20.0, 0.0),
-    (20.0, -1.0),
-])
+@pytest.mark.parametrize(
+    "b,h",
+    [
+        (0.0, 20.0),
+        (-1.0, 20.0),
+        (20.0, 0.0),
+        (20.0, -1.0),
+    ],
+)
 def test_rectangular_shadow_rejects_nonpositive_dimensions(
-    b: float, h: float,
+    b: float,
+    h: float,
 ) -> None:
     with pytest.raises(ValueError, match="must be positive"):
         rectangular_opening_shadow_angles(40.0, 0.0, b, h)
 
 
-@pytest.mark.parametrize("x,y,rotation", [
-    (0.0, 0.0, 0.0),           # Origin at the opening center.
-    (1.0, 0.0, 0.0),           # Origin inside the opening.
-    (2.0, 0.0, 0.0),           # Origin on a side.
-    (2.0, 1.0, 0.0),           # Origin on a corner.
-    (0.0, 2.0, pi / 2),        # Contact after rotation.
-    (2.0 + 1e-15, 0.0, 0.0),   # Numerically indistinguishable contact.
-])
+@pytest.mark.parametrize(
+    "x,y,rotation",
+    [
+        (0.0, 0.0, 0.0),  # Origin at the opening center.
+        (1.0, 0.0, 0.0),  # Origin inside the opening.
+        (2.0, 0.0, 0.0),  # Origin on a side.
+        (2.0, 1.0, 0.0),  # Origin on a corner.
+        (0.0, 2.0, pi / 2),  # Contact after rotation.
+        (2.0 + 1e-15, 0.0, 0.0),  # Numerically indistinguishable contact.
+    ],
+)
 def test_rectangular_shadow_rejects_origin_contact(
-    x: float, y: float, rotation: float,
+    x: float,
+    y: float,
+    rotation: float,
 ) -> None:
     with pytest.raises(
-        ValueError, match="contains or touches the column center",
+        ValueError,
+        match="contains or touches the column center",
     ):
         rectangular_opening_shadow_angles(
-            x, y, 4.0, 2.0, rotation=rotation,
+            x,
+            y,
+            4.0,
+            2.0,
+            rotation=rotation,
         )
 
 
-@pytest.mark.parametrize("x,y,b,h", [
-    (1e20, 0.0, 1.0, 20.0),       # Both x bounds round to the same float.
-    (0.0, 1e20, 20.0, 1.0),       # Both y bounds round to the same float.
-    (1e308, 0.0, 1.7e308, 20.0),  # A computed bound overflows.
-])
+@pytest.mark.parametrize(
+    "x,y,b,h",
+    [
+        (1e20, 0.0, 1.0, 20.0),  # Both x bounds round to the same float.
+        (0.0, 1e20, 20.0, 1.0),  # Both y bounds round to the same float.
+        (1e308, 0.0, 1.7e308, 20.0),  # A computed bound overflows.
+    ],
+)
 def test_rectangular_shadow_rejects_unrepresentable_bounds(
-    x: float, y: float, b: float, h: float,
+    x: float,
+    y: float,
+    b: float,
+    h: float,
 ) -> None:
     with pytest.raises(ValueError, match="bounds cannot be represented"):
         rectangular_opening_shadow_angles(x, y, b, h)
@@ -1242,36 +1464,48 @@ def test_rectangular_shadow_rejects_unresolvable_angles() -> None:
     with pytest.raises(ValueError, match="tangents cannot be resolved"):
         rectangular_opening_shadow_angles(0.0, 1e20, 20.0, 1e5)
 
+
 @pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
-@pytest.mark.parametrize("x,y", [
-    (40.0, 0.0),
-    (0.0, 40.0),
-    (-40.0, 0.0),
-    (0.0, -40.0),
-    (24.0, 32.0),
-])
+@pytest.mark.parametrize(
+    "x,y",
+    [
+        (40.0, 0.0),
+        (0.0, 40.0),
+        (-40.0, 0.0),
+        (0.0, -40.0),
+        (24.0, 32.0),
+    ],
+)
 def test_circular_shadow_directions_and_scale(
-    x: float, y: float, scale: float,
+    x: float,
+    y: float,
+    scale: float,
 ) -> None:
     # Every center is 40 units from the origin; the radius is 20.
     angles = circular_opening_shadow_angles(
-        x * scale, y * scale, 20.0 * scale,
+        x * scale,
+        y * scale,
+        20.0 * scale,
     )
     direction = atan2(y, x)
     half_angle = pi / 6  # sin(30 degrees) = 20 / 40.
 
-    assert angles == pytest.approx(
-        (direction - half_angle, direction + half_angle)
-    )
+    assert angles == pytest.approx((direction - half_angle, direction + half_angle))
     assert 0 < angles[1] - angles[0] < pi
 
 
 @pytest.mark.parametrize("name", ["x", "y", "radius"])
-@pytest.mark.parametrize("value", [
-    float("nan"), float("inf"), float("-inf"),
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
 def test_circular_shadow_rejects_nonfinite_values(
-    name: str, value: float,
+    name: str,
+    value: float,
 ) -> None:
     arguments = {"x": 40.0, "y": 0.0, "radius": 20.0}
     arguments[name] = value
@@ -1286,23 +1520,29 @@ def test_circular_shadow_rejects_nonpositive_radius(radius: float) -> None:
         circular_opening_shadow_angles(40.0, 0.0, radius)
 
 
-@pytest.mark.parametrize("x,y", [
-    (0.0, 0.0),           # Origin at the opening center.
-    (10.0, 0.0),          # Origin inside the opening.
-    (20.0, 0.0),          # Origin on the circumference.
-    (12.0, 16.0),         # Contact away from the coordinate axes.
-    (20.0 + 1e-14, 0.0),  # Numerically indistinguishable contact.
-])
+@pytest.mark.parametrize(
+    "x,y",
+    [
+        (0.0, 0.0),  # Origin at the opening center.
+        (10.0, 0.0),  # Origin inside the opening.
+        (20.0, 0.0),  # Origin on the circumference.
+        (12.0, 16.0),  # Contact away from the coordinate axes.
+        (20.0 + 1e-14, 0.0),  # Numerically indistinguishable contact.
+    ],
+)
 def test_circular_shadow_rejects_origin_contact(x: float, y: float) -> None:
     with pytest.raises(
-        ValueError, match="contains or touches the column center",
+        ValueError,
+        match="contains or touches the column center",
     ):
         circular_opening_shadow_angles(x, y, 20.0)
 
 
 def test_circular_shadow_accepts_resolvable_gap_from_origin() -> None:
     start, end = circular_opening_shadow_angles(
-        20.0 + 1e-8, 0.0, 20.0,
+        20.0 + 1e-8,
+        0.0,
+        20.0,
     )
 
     assert -pi / 2 < start < 0.0 < end < pi / 2
@@ -1316,22 +1556,30 @@ def test_circular_shadow_rejects_distance_overflow() -> None:
         circular_opening_shadow_angles(1.3e308, 1.3e308, 20.0)
 
 
-@pytest.mark.parametrize("x,y,radius", [
-    (0.0, 1e20, 1.0),      # Both tangent angles round to pi/2.
-    (1e308, 0.0, 1e-100),  # The radius/distance ratio underflows to zero.
-])
+@pytest.mark.parametrize(
+    "x,y,radius",
+    [
+        (0.0, 1e20, 1.0),  # Both tangent angles round to pi/2.
+        (1e308, 0.0, 1e-100),  # The radius/distance ratio underflows to zero.
+    ],
+)
 def test_circular_shadow_rejects_unresolvable_angles(
-    x: float, y: float, radius: float,
+    x: float,
+    y: float,
+    radius: float,
 ) -> None:
     with pytest.raises(ValueError, match="tangents cannot be resolved"):
         circular_opening_shadow_angles(x, y, radius)
 
+
 @pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
 def test_shadow_cut_splits_line_without_bridging_gap(scale: float) -> None:
-    original = LineString([
-        (20 * scale, -30 * scale),
-        (20 * scale, 30 * scale),
-    ])
+    original = LineString(
+        [
+            (20 * scale, -30 * scale),
+            (20 * scale, 30 * scale),
+        ]
+    )
     before = original.wkb
     reduced = subtract_opening_shadow(original, -pi / 4, pi / 4)
 
@@ -1339,22 +1587,20 @@ def test_shadow_cut_splits_line_without_bridging_gap(scale: float) -> None:
     parts = sorted(reduced.geoms, key=lambda part: part.bounds[1])
 
     assert len(parts) == 2
-    assert parts[0].bounds == pytest.approx(
-        tuple(v * scale for v in (20, -30, 20, -20))
-    )
-    assert parts[1].bounds == pytest.approx(
-        tuple(v * scale for v in (20, 20, 20, 30))
-    )
+    assert parts[0].bounds == pytest.approx(tuple(v * scale for v in (20, -30, 20, -20)))
+    assert parts[1].bounds == pytest.approx(tuple(v * scale for v in (20, 20, 20, 30)))
     assert reduced.length == pytest.approx(20 * scale)
     assert all(not part.is_closed for part in parts)
     assert original.wkb == before
 
 
 def test_shadow_cut_preserves_disconnected_input() -> None:
-    original = MultiLineString([
-        [(20, -30), (20, 30)],
-        [(-20, -30), (-20, 30)],
-    ])
+    original = MultiLineString(
+        [
+            [(20, -30), (20, 30)],
+            [(-20, -30), (-20, 30)],
+        ]
+    )
     before = original.wkb
     reduced = subtract_opening_shadow(original, -pi / 4, pi / 4)
 
@@ -1411,7 +1657,9 @@ def test_shadow_cut_accepts_equivalent_angles(turns: int) -> None:
     reference = subtract_opening_shadow(original, -pi / 4, pi / 4)
     shift = turns * 2 * pi
     reduced = subtract_opening_shadow(
-        original, -pi / 4 + shift, pi / 4 + shift,
+        original,
+        -pi / 4 + shift,
+        pi / 4 + shift,
     )
 
     assert reduced.length == pytest.approx(reference.length)
@@ -1421,55 +1669,76 @@ def test_shadow_cut_accepts_equivalent_angles(turns: int) -> None:
 @pytest.mark.parametrize("original", [None, box(-1, -1, 1, 1)])
 def test_shadow_cut_rejects_non_linear_input(original: object) -> None:
     with pytest.raises(
-        TypeError, match="Perimeter must be a LineString or MultiLineString",
+        TypeError,
+        match="Perimeter must be a LineString or MultiLineString",
     ):
         subtract_opening_shadow(
-            original, -pi / 4, pi / 4,  # type: ignore[arg-type]
+            original,
+            -pi / 4,
+            pi / 4,  # type: ignore[arg-type]
         )
 
 
-@pytest.mark.parametrize("original,message", [
-    (LineString([(1, 1, 0), (2, 2, 0)]), "two-dimensional"),
-    (LineString([(1, 1), (1, 1)]), "geometry must be valid"),
-])
+@pytest.mark.parametrize(
+    "original,message",
+    [
+        (LineString([(1, 1, 0), (2, 2, 0)]), "two-dimensional"),
+        (LineString([(1, 1), (1, 1)]), "geometry must be valid"),
+    ],
+)
 def test_shadow_cut_rejects_invalid_geometry(
-    original: LineString, message: str,
+    original: LineString,
+    message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
         subtract_opening_shadow(original, -pi / 4, pi / 4)
 
 
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("value", [
-    float("nan"), float("inf"), float("-inf"),
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
 def test_shadow_cut_rejects_nonfinite_angles(
-    index: int, value: float,
+    index: int,
+    value: float,
 ) -> None:
     angles = [-pi / 4, pi / 4]
     angles[index] = value
 
     with pytest.raises(ValueError, match="angles must be finite"):
         subtract_opening_shadow(
-            LineString([(20, -30), (20, 30)]), *angles,
+            LineString([(20, -30), (20, 30)]),
+            *angles,
         )
 
 
-@pytest.mark.parametrize("start,end", [
-    (0.0, 0.0),
-    (1.0, 0.0),
-    (0.0, pi),
-    (0.0, 2 * pi),
-    (-1e308, 1e308),
-])
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (0.0, pi),
+        (0.0, 2 * pi),
+        (-1e308, 1e308),
+    ],
+)
 def test_shadow_cut_rejects_invalid_angular_width(
-    start: float, end: float,
+    start: float,
+    end: float,
 ) -> None:
     with pytest.raises(
-        ValueError, match="angular width between zero and pi",
+        ValueError,
+        match="angular width between zero and pi",
     ):
         subtract_opening_shadow(
-            LineString([(20, -30), (20, 30)]), start, end,
+            LineString([(20, -30), (20, 30)]),
+            start,
+            end,
         )
 
 
@@ -1485,6 +1754,7 @@ def test_shadow_cut_rejects_numerically_degenerate_polygon() -> None:
     original = LineString([(1e-160, 0.0), (2e-160, 0.0)])
 
     with pytest.raises(
-        ValueError, match="shadow polygon could not be constructed",
+        ValueError,
+        match="shadow polygon could not be constructed",
     ):
         subtract_opening_shadow(original, 0.0, 1e-200)
