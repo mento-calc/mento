@@ -695,14 +695,14 @@ class TestPunchingCheckWiring:
         slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         node = PunchingNode(slab=slab_en, column=col_interior, forces=f1, capital=cap)
-        with pytest.raises(NotImplementedError, match="Phase 3"):
+        with pytest.raises(NotImplementedError, match="Phase 5"):
             node.check()
 
     def test_en_refuses_an_opening(self, conc_en, steel, col_interior, f1):
         slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
         op = Opening(shape="rectangular", x=60 * cm, y=0 * cm, b=40 * cm, h=40 * cm)
         node = PunchingNode(slab=slab_en, column=col_interior, forces=f1, openings=[op])
-        with pytest.raises(NotImplementedError, match="Phase 3"):
+        with pytest.raises(NotImplementedError, match="Phase 5"):
             node.check()
 
     def test_the_node_keeps_every_combination_and_returns_their_envelope(self, slab, col_interior, monkeypatch):

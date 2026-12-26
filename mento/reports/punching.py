@@ -245,7 +245,11 @@ def _table(title: str, rows: List[Row]) -> Table:
 
 def _place(section: "PunchingSectionCheck") -> str:
     """Where a section runs, as a title: a key of the i18n catalog."""
-    return "Around the capital" if section.around == "capital" else "Around the support"
+    return {
+        "support": "Around the support",
+        "capital": "Around the capital",
+        "reinforcement": "Past the reinforcement",
+    }[section.around]
 
 
 def _stress(value: Quantity, imperial: bool) -> float:
@@ -351,9 +355,11 @@ def node_results_detailed(node: "PunchingNode", force: Optional["Forces"] = None
     force, check = combination(node, force)
     language = get_language()
     print(translate("===== PUNCHING DETAILED RESULTS =====", language))
+    print(translate("Combination: {label}", language, label=force.label or "-"))
     TablePrinter("FORCES", language).print_table_data(forces_table(node, force), headers="keys")
     for section in check.sections:
         title = _place(section)
+        print(f"----- {translate(title, language)} -----")
         TablePrinter(title, language).print_table_data(section_table(node, section), headers="keys")
         TablePrinter(title, language).print_table_data(strength_table(node, section), headers="keys")
 
@@ -365,6 +371,7 @@ def node_results_detailed_doc(node: "PunchingNode", force: Optional["Forces"] = 
     doc = DocumentBuilder(title="Punching shear check", language=get_language())
     doc.add_heading("Punching node {id}", level=1, id=node.id)
     doc.add_text("Made with mento {version}. Design code: {design_code}", version=MENTO_VERSION, design_code=code)
+    doc.add_text("Combination: {label}", label=force.label or "-")
     doc.add_table_data(pd.DataFrame(forces_table(node, force)))
     for section in check.sections:
         doc.add_heading(_place(section), level=2)

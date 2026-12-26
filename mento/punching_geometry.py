@@ -885,25 +885,30 @@ def enclosing_perimeter_candidates(
     *,
     edge_x: float | None = None,
     edge_y: float | None = None,
-    corner_style: Literal["sharp", "round"] = "sharp",
+    corner_style: Literal["straight", "round"] = "straight",
     quad_segs: int = 32,
 ) -> List[PunchingPerimeterCandidate]:
     """Generate the contours at a distance from a set of legs and the support they surround.
 
-    Straight sides between the outermost legs, all of them ``offset`` away: the
-    section past the last row of a shear reinforcement. Closed where it fits
-    before the free edges at +x and +y, and open towards them, square to the
-    edge.
+    The section past the last row of a shear reinforcement. ``"straight"`` is
+    the polygon around the points ``offset`` from each leg along x and along y:
+    sides ``offset`` past the outermost legs, joined by diagonals that pass the
+    legs at the corners closer than that. ``"round"`` keeps the whole contour
+    ``offset`` away, with arcs, and is longer.
+
+    Closed where it fits before the free edges at +x and +y, and open towards
+    them, square to the edge.
     """
     if not isfinite(offset) or offset <= 0:
         raise ValueError("Offset must be finite and greater than zero.")
-    hull = unary_union([support, MultiPoint(list(points))]).convex_hull
-    around = hull.buffer(
-        offset,
-        join_style="mitre" if corner_style == "sharp" else "round",
-        mitre_limit=10,
-        quad_segs=quad_segs,
-    )
+    if corner_style not in ("straight", "round"):
+        raise ValueError(f"corner_style must be 'straight' or 'round', got {corner_style!r}")
+    inside = [*points, *((x, y) for x, y in support.exterior.coords)]
+    if corner_style == "straight":
+        moves = ((offset, 0.0), (-offset, 0.0), (0.0, offset), (0.0, -offset))
+        around = MultiPoint([(x + dx, y + dy) for x, y in inside for dx, dy in moves]).convex_hull
+    else:
+        around = MultiPoint(inside).convex_hull.buffer(offset, quad_segs=quad_segs)
     xmin, ymin, xmax, ymax = around.bounds
     far = 10 * max(xmax - xmin, ymax - ymin)
     slab_inside = box(-far, -far, far if edge_x is None else edge_x, far if edge_y is None else edge_y)

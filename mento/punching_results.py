@@ -17,14 +17,14 @@ Every quantity is a pint ``Quantity`` in the unit system of the slab's concrete.
 The two codes name these quantities differently and mento keeps its own names
 here, once, rather than a union of both spellings:
 
-===========  ============================  ==============================
-This module  ACI 318-19 / CIRSOC 201-25    EN 1992-1-1:2004
-===========  ============================  ==============================
+===========  =============================  ==============================
+This module  ACI 318-19 / CIRSOC 201-25     EN 1992-1-1:2004
+===========  =============================  ==============================
 ``b_0``      ``b_o``, at ``d/2`` (§22.6.4)  ``u_1``, at ``2d`` (§6.4.2)
 ``d``        ``d`` (§22.6.4.1)              ``d_eff`` (eq. 6.32)
 ``v_u``      ``v_u`` (§8.4.4.2.3)           ``v_Ed`` (eq. 6.38)
 ``v_c``      ``φv_c`` (§22.6.5)             ``v_Rd,c`` (eq. 6.47)
-===========  ============================  ==============================
+===========  =============================  ==============================
 
 Those are of the critical section that governs. ``sections`` holds every section
 the check looked at -- two where there is a capital -- with where it runs, what

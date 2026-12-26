@@ -411,7 +411,11 @@ amount, and the centroid has its own tests (`tests/elements/test_punching_sectio
 - `node.reinforcement_layout()` returns every leg by row, the hairpins or rails, and the
   longitudinal bars. A leg is dropped where the slab ends or an opening is, its hairpin with
   it, and the ones an opening hides from the column are kept apart as not effective.
-- `node.outer_section(offset)` is the section past the last row, or past any earlier one.
+- `node.outer_section(offset)` is the section past the last row, or past any earlier one. Its
+  default polygon has sides at the offset past the outermost legs, joined by diagonals: the
+  shortest of the usual readings, so the conservative one. ACI §22.6.4.2 asks for a polygon
+  that minimises `b_o` and EN draws round corners (`corner_style="round"`); which one each
+  code takes is for its checker.
 - `layout.top_bars_area(...)` gives the longitudinal bars that cross a section whole. They
   count as flexural reinforcement of the slab: ρ_l in EN, `A_s,min` of §8.6.1.2 in ACI.
 

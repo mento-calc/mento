@@ -92,8 +92,9 @@ def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
 def plot_punching_node(self: "PunchingNode") -> None:
     """Plan view: column or wall, capital, openings, free edges and shear reinforcement.
 
-    Once ``check()`` has run, also the critical sections of the combination
-    that governs, with the point of the largest stress.
+    Once ``check()`` has run, and while the node stays as it was, also the
+    critical sections of the combination that governs, with the point of the
+    largest stress.
     """
     d = self.slab.d_avg.to("cm").magnitude
     support = self.column
@@ -267,7 +268,7 @@ def plot_punching_node(self: "PunchingNode") -> None:
 
     if self.reinforcement is not None:
         _draw_reinforcement(self, ax)
-    if self._punching_checked:
+    if self.is_checked:
         _draw_critical_sections(self, ax)
 
     ax.set_xlim(-extent * 1.1, extent * 1.1)

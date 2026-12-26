@@ -25,6 +25,7 @@ from mento import (
     PunchingNode,
     PunchingSlab,
     SteelBar,
+    StudRails,
     WallSupport,
     inch,
     kN,
@@ -35,7 +36,7 @@ from mento import (
 )
 from mento.codes.aci_318_19.equations import punching as eq
 from mento.i18n import ES
-from mento.punching_results import PunchingCheck, envelope_punching
+from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as reports
 from mento.units import lbf
 
@@ -294,6 +295,7 @@ def test_inches_give_the_same_connection(handed: dict[str, Any]) -> None:
     f_c, _, _, d, b_0, _, _, imperial = handed["concrete_shear_stress"][0]
     assert (f_c, d, b_0) == pytest.approx((4000, 8, 88))
     assert imperial is True
+    assert handed["critical_section_offset"] == [pytest.approx((8,))]
     # b_x = 20, b_y = 24: J_y = 8*(20**3/6 + 24*20**2/2) + 8**3*20/6.
     J_y = 8 * (20**3 / 6 + 24 * 20**2 / 2) + 8**3 * 20 / 6
     assert check.section.J_y.to("inch**4").magnitude == pytest.approx(J_y)
@@ -304,6 +306,60 @@ def test_inches_give_the_same_connection(handed: dict[str, Any]) -> None:
 def test_a_negative_load_is_refused(handed: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="positive magnitude"):
         node(column(), force(V=-480)).check()
+
+
+def _more_load(case: PunchingNode) -> None:
+    case.forces.append(force(2000, label="b"))
+
+
+def _new_opening(case: PunchingNode) -> None:
+    case.openings.append(Opening(shape="rectangular", x=500 * mm, y=0 * mm, b=400 * mm, h=400 * mm))
+
+
+def _thinner(case: PunchingNode) -> None:
+    case.slab.set_effective_depth(d_x=120 * mm, d_y=120 * mm)
+
+
+def _larger_column(case: PunchingNode) -> None:
+    case.column.h = 1000 * mm  # type: ignore[union-attr]
+
+
+def _another_moment(case: PunchingNode) -> None:
+    case.forces[0].set_forces(V_z=480 * kN, M_y=100 * kNm)
+
+
+def _studs(case: PunchingNode) -> None:
+    case.reinforcement = StudRails(d_b=10 * mm, s_0=80 * mm, s=100 * mm, n=4, rails_x=3, rails_y=2)
+
+
+@pytest.mark.parametrize("change", [_more_load, _new_opening, _thinner, _larger_column, _another_moment, _studs])
+def test_a_result_does_not_outlive_its_node(
+    handed: dict[str, Any], change: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = node(column(), force(label="a"))
+    case.check()
+    assert case.is_checked
+    case.data, case.results  # reading changes nothing
+    assert case.is_checked
+    change(case)
+    assert not case.is_checked
+    with pytest.raises(PunchingCheckNotRunError, match="changed since its last check"):
+        case.results
+    labels: list[str] = []
+    monkeypatch.setattr(plt, "show", lambda: labels.extend(plt.gca().get_legend_handles_labels()[1]))
+    case.plot()
+    assert "Critical section" not in labels
+
+
+def test_a_check_that_fails_leaves_no_result(handed: dict[str, Any]) -> None:
+    case = node(column(), force(label="a"))
+    case.check()
+    case.forces.append(force(-1, label="b"))
+    with pytest.raises(ValueError, match="positive magnitude"):
+        case.check()
+    case.forces.pop()
+    with pytest.raises(PunchingCheckNotRunError, match="call check"):
+        case.punching_checks
 
 
 def test_the_envelope_keeps_the_sections_of_its_combination(handed: dict[str, Any]) -> None:
@@ -359,6 +415,8 @@ def test_the_detailed_tables(checked: PunchingNode, capsys: pytest.CaptureFixtur
     out = capsys.readouterr().out
     assert "===== PUNCHING DETAILED RESULTS =====" in out
     assert "§8.4.4.2.2" in out and "Øvc" in out
+    assert "Combination: b" in out
+    assert out.index("Around the support") < out.index("Around the capital")
     combination, check = reports.combination(checked)
     assert combination.label == "b"
     table = reports.strength_table(checked, check.section)
@@ -373,7 +431,8 @@ def test_one_combination_can_be_asked_for(checked: PunchingNode) -> None:
 
 
 def test_the_report_speaks_spanish(checked: PunchingNode, capsys: pytest.CaptureFixture[str]) -> None:
-    labels: list[Any] = ["Around the support", "Around the capital", "Punching shear check", "Punching node {id}"]
+    labels: list[Any] = ["Around the support", "Around the capital", "Past the reinforcement"]
+    labels += ["Punching shear check", "Punching node {id}", "Combination: {label}"]
     combination, check = reports.combination(checked)
     tables = [reports.forces_table(checked, combination)]
     for section in check.sections:

@@ -24,7 +24,7 @@ from the release history and are summaries rather than complete lists.
 - `PunchingCheck.sections`: each critical section with its contour, the stress at every
   vertex, its centroid, `J` and the moments there. `PunchingNode.results`,
   `results_detailed()` and `results_detailed_doc()` show them, in English or Spanish, and
-  `plot()` draws them.
+  `plot()` draws them. They go stale, and say so, when the node changes: `is_checked`.
 - **Punching reinforcement, placed around the column.** `PunchingNode(reinforcement=...)`
   takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
   longitudinal bars in their corners, in strips or in a square grid). `reinforcement_layout()`

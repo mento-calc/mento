@@ -11,6 +11,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import pytest
+from shapely.geometry import LineString
 
 from mento import (
     Capital,
@@ -74,6 +75,9 @@ def grid(**changes: Any) -> StirrupGrid:
     return StirrupGrid(**{**values, **changes})
 
 
+#: The cut corner around a leg, 100 from it along x and along y.
+CORNER = 100 * 2**0.5
+
 LONG = dict(d_b_long=10 * mm, l_long=600 * mm)
 
 
@@ -99,18 +103,25 @@ def test_one_rail_runs_on_the_axis() -> None:
 
 
 def test_a_flush_edge_takes_one_strip_away() -> None:
-    """Nothing past x = 150, and the rail of the ±y faces at x = 150 has no cover to the edge."""
+    """Nothing past x = 150. Rails told to stand at x = 150 have no cover to the edge."""
     layout = node(column("edge", edge_distance_x=150), studs(width_y=200 * mm)).reinforcement_layout()
     assert max(x for row in layout.rows for x, _ in row) == pytest.approx(100)
     assert [len(row) for row in layout.rows] == [7] * 4
-    tight = node(column("edge", edge_distance_x=150), studs()).reinforcement_layout()
+    tight = node(column("edge", edge_distance_x=150), studs(width_y=300 * mm)).reinforcement_layout()
     assert [len(row) for row in tight.rows] == [5] * 4
 
 
+def test_the_default_width_leaves_the_cover_of_a_flush_edge() -> None:
+    """From the side of the column at -150 to 150 less 20 of cover and half a Ø10."""
+    layout = node(column("edge", edge_distance_x=150), studs(rails_y=3)).reinforcement_layout()
+    assert sorted({x for x, y in layout.rows[0] if y > 300}) == pytest.approx([-150, -12.5, 125])
+
+
 def test_an_edge_further_away_cuts_the_rails_there() -> None:
-    """Free edge at x = 400: studs at 230 and 330 have their 20 mm of cover, the one at 430 is outside."""
-    layout = node(column("edge", edge_distance_x=400), studs(rails_x=1, rails_y=1)).reinforcement_layout()
-    assert [len(row) for row in layout.rows] == [4, 4, 3, 3]
+    """A stud at x = 330 with 20 of cover and half a Ø10 needs the edge at 355."""
+    for edge, legs in ((355, [4, 4, 3, 3]), (354, [4, 3, 3, 3])):
+        layout = node(column("edge", edge_distance_x=edge), studs(rails_x=1, rails_y=1)).reinforcement_layout()
+        assert [len(row) for row in layout.rows] == legs
 
 
 def test_a_rail_stops_at_an_opening_and_its_studs_are_hidden() -> None:
@@ -126,6 +137,33 @@ def test_a_rail_stops_at_an_opening_and_its_studs_are_hidden() -> None:
     near = case.reinforcement_layout(opening_reach=100 * mm)
     assert near.effective == near.rows
     assert [len(row) for row in near.rows] == [10, 10, 9, 9]
+
+
+def test_nothing_goes_through_a_small_opening() -> None:
+    """The legs would fit on both sides of it; what joins them does not."""
+    between_studs = Opening(shape="circular", x=280 * mm, y=0 * mm, diameter=40 * mm)
+    rails = node(column(), studs(), openings=[between_studs]).reinforcement_layout()
+    assert [len(row) for row in rails.rows] == [10, 9, 9, 9]
+
+    in_a_strip = Opening(shape="circular", x=330 * mm, y=60 * mm, diameter=30 * mm)
+    hairpins = node(column(), strips(), openings=[in_a_strip]).reinforcement_layout()
+    assert sorted(y for x, y in hairpins.rows[1] if x == 330) == []
+    assert len([y for x, y in hairpins.rows[1] if x == -330]) == 4
+
+    in_the_grid = Opening(shape="circular", x=330 * mm, y=-94.3 * mm, diameter=30 * mm)
+    square = node(column(), grid(), openings=[in_the_grid])
+    hole = square.openings[0].outline()
+    assert not any(LineString(link).intersects(hole) for link in square.reinforcement_layout().links)
+
+
+def test_a_hairpin_does_not_go_through_the_column() -> None:
+    """A thin column with the lines 300 apart: the legs at y = ±130 are neighbours with the column in between."""
+    blade = Column(shape="rectangular", position="interior", b=1000 * mm, h=100 * mm)
+    case = node(blade, grid(s=300 * mm))
+    layout = case.reinforcement_layout()
+    support = case._support_outline()
+    assert (0.0, 130.0) in layout.rows[0] and (0.0, -130.0) in layout.rows[0]
+    assert not any(LineString(link).intersects(support) for link in layout.links)
 
 
 def test_the_shadow_wraps_around_the_negative_x_axis() -> None:
@@ -147,8 +185,8 @@ def test_hairpins_side_by_side_overlap() -> None:
 
 
 def test_a_hairpin_goes_whole_or_not_at_all() -> None:
-    """The opening reaches the leg at y = 70 only, and takes the one it is tied to with it."""
-    opening = Opening(shape="rectangular", x=500 * mm, y=70 * mm, b=200 * mm, h=60 * mm)
+    """The opening reaches the leg at y = -210 only, and takes the one at y = 70 it is tied to with it."""
+    opening = Opening(shape="rectangular", x=500 * mm, y=-210 * mm, b=200 * mm, h=60 * mm)
     layout = node(column(), strips(width_x=420 * mm, width_y=220 * mm), openings=[opening]).reinforcement_layout()
     last = [y for x, y in layout.rows[3] if x == 530]
     assert sorted(last) == pytest.approx([-70, 210])
@@ -187,7 +225,8 @@ def test_an_opening_cuts_the_bars_it_meets() -> None:
     opening = Opening(shape="rectangular", x=500 * mm, y=0 * mm, b=200 * mm, h=100 * mm)
     layout = node(column(), strips(legs_x=2, width_x=60 * mm, **LONG), openings=[opening]).reinforcement_layout()
     ends = {(bar.start[0], bar.end[0]) for bar in layout.bars if bar.direction == "x" and bar.layer == "top"}
-    assert ends == {(-750.0, 380.0)}  # the piece beyond the opening holds no leg
+    # 400 less 20 of cover and half a Ø10; the piece beyond the opening holds no leg.
+    assert ends == {(-750.0, 375.0)}
 
 
 # --- Stirrups in a grid ------------------------------------------------------
@@ -244,28 +283,34 @@ def test_a_circle_takes_the_grid_of_the_square_around_it() -> None:
 
 
 def test_the_outer_section_of_rails_is_an_octagon() -> None:
-    """Tips at (530, ±250) and (±150, 630), so sides of 500 and 300 and diagonals of √(380² + 380²).
-
-    Moved out by 100 the eight corners turn 45°, and each adds 2*100*tan(22.5°).
-    """
+    """Tips at (530, ±250) and (±150, 630): sides of 500 and 300, 100 further out, and four diagonals."""
     section = node(column(), studs()).outer_section(lambda d: d / 2)
-    expected = 2 * 500 + 2 * 300 + 4 * hypot(380, 380) + 8 * 2 * 100 * 0.41421356
+    expected = 2 * 500 + 2 * 300 + 4 * hypot(630 - 150, 730 - 250)
     assert section.properties.b_0 == pytest.approx(expected)
     assert section.widths == pytest.approx((2 * 630, 2 * 730))
     assert (section.around, section.offset, section.d) == ("reinforcement", 100, 200)
     assert section.free_edges == 0
 
 
+def test_one_rail_per_face_gives_almost_a_diamond() -> None:
+    """From (630, 0) to (100, 630), 100 to the side of the last stud at (0, 630), and to (0, 730)."""
+    section = node(column(), studs(rails_x=1, rails_y=1)).outer_section(lambda d: d / 2)
+    assert section.properties.b_0 == pytest.approx(4 * (hypot(530, 630) + CORNER))
+
+
 def test_round_corners_add_one_circle() -> None:
+    """Diagonals of √(380² + 380²) between the tips, and the whole contour 100 from them."""
     section = node(column(), studs()).outer_section(lambda d: d / 2, corner_style="round")
     expected = 2 * 500 + 2 * 300 + 4 * hypot(380, 380) + 2 * pi * 100
     assert section.properties.b_0 == pytest.approx(expected, rel=1e-4)
+    straight = node(column(), studs()).outer_section(lambda d: d / 2)
+    assert straight.properties.b_0 < section.properties.b_0
 
 
-def test_the_outer_section_of_a_grid_is_a_rectangle() -> None:
+def test_the_outer_section_of_a_grid_is_a_rectangle_with_cut_corners() -> None:
     section = node(column(), grid()).outer_section(lambda d: d / 2)
     assert section.widths == pytest.approx((2 * 530, 2 * 630))
-    assert section.properties.b_0 == pytest.approx(4 * (530 + 630))
+    assert section.properties.b_0 == pytest.approx(4 * (430 + 530 + CORNER))
 
 
 def test_the_outer_section_can_stop_at_an_earlier_row() -> None:
@@ -277,11 +322,11 @@ def test_the_outer_section_can_stop_at_an_earlier_row() -> None:
 
 
 def test_the_outer_section_runs_square_to_a_free_edge() -> None:
-    """Legs down to x = -430 and out to y = ±530: 580 + 100 along x on two sides and 1260 along y."""
+    """Legs down to x = -430 and out to y = ±530, so 580 along x on two sides and 1060 along y."""
     case = node(column("edge", edge_distance_x=150), grid())
     section = case.outer_section(lambda d: d / 2)
     assert section.free_edges == 1
-    assert section.properties.b_0 == pytest.approx(1260 + 2 * (530 + 150))
+    assert section.properties.b_0 == pytest.approx(1060 + 2 * CORNER + 2 * (430 + 150))
     assert section.properties.x_g < case.critical_section(100 * mm).x_g
 
 
@@ -289,15 +334,15 @@ def test_the_outer_section_of_a_corner_reaches_both_edges() -> None:
     case = node(column("corner", edge_distance_x=150, edge_distance_y=250), grid())
     section = case.outer_section(lambda d: d / 2)
     assert section.free_edges == 2
-    assert section.properties.b_0 == pytest.approx((530 + 150) + (630 + 250))
+    assert section.properties.b_0 == pytest.approx((430 + 150) + CORNER + (530 + 250))
 
 
 def test_a_section_that_fits_before_the_edge_may_still_open() -> None:
-    """Edge at 600 and closed contour out to 530: opening it saves a side of 1260 and adds 2 x 70."""
+    """Edge at 600 and closed contour out to 530: opening it saves the side there and its corners."""
     case = node(column("edge", edge_distance_x=600), grid())
     section = case.outer_section(lambda d: d / 2)
     assert section.free_edges == 1
-    assert section.properties.b_0 == pytest.approx(1260 + 2 * (530 + 600))
+    assert section.properties.b_0 == pytest.approx(1060 + 2 * CORNER + 2 * (430 + 600))
     far = node(column("edge", edge_distance_x=1500), grid()).outer_section(lambda d: d / 2)
     assert far.free_edges == 0
 
@@ -307,7 +352,7 @@ def test_the_outer_section_loses_the_shadow_of_an_opening() -> None:
     opening = Opening(shape="rectangular", x=500 * mm, y=0 * mm, b=200 * mm, h=200 * mm)
     case = node(column(), grid(), openings=[opening])
     section = case.outer_section(lambda d: d / 2)
-    assert section.properties.b_0 == pytest.approx(4 * (530 + 630) - 265)
+    assert section.properties.b_0 == pytest.approx(4 * (430 + 530 + CORNER) - 265)
     assert section.widths == pytest.approx((1060, 1260))
 
 
@@ -319,6 +364,7 @@ def test_the_outer_section_loses_the_shadow_of_an_opening() -> None:
     [
         (lambda: studs(d_b=10), TypeError),
         (lambda: studs(s=0 * mm), ValueError),
+        (lambda: studs(s=9 * mm), ValueError),
         (lambda: studs(s_0=float("nan") * mm), ValueError),
         (lambda: studs(n=0), ValueError),
         (lambda: studs(n=2.0), TypeError),
@@ -339,6 +385,14 @@ def test_an_arrangement_that_is_not_one(make: Any, error: type[Exception]) -> No
 def test_strips_that_would_cross_are_refused() -> None:
     with pytest.raises(ValueError, match="width_x is too wide"):
         node(column(), studs(width_x=700 * mm)).reinforcement_layout()
+
+
+def test_lines_that_would_overlap_are_refused() -> None:
+    with pytest.raises(ValueError, match="width_x is too narrow"):
+        node(column(), studs(width_x=19 * mm)).reinforcement_layout()
+    assert node(column(), studs(width_x=20 * mm)).reinforcement_layout().rows
+    # One rail has no width, whatever is declared.
+    node(column(), studs(rails_x=1, width_x=700 * mm)).reinforcement_layout()
 
 
 def test_bars_may_end_exactly_at_the_last_row() -> None:
@@ -370,7 +424,19 @@ def test_a_node_without_reinforcement_has_no_layout() -> None:
 )
 def test_walls_and_capitals_wait(case: Any) -> None:
     with pytest.raises(NotImplementedError, match="wall or a capital"):
-        case().reinforcement_layout()
+        case()
+
+
+def test_a_capital_added_later_is_refused_too() -> None:
+    case = node(column(), grid())
+    case.capital = Capital(b=900 * mm, h=900 * mm, thickness=100 * mm)
+    with pytest.raises(NotImplementedError, match="wall or a capital"):
+        case.reinforcement_layout()
+
+
+def test_an_outer_section_knows_two_corner_styles() -> None:
+    with pytest.raises(ValueError, match="corner_style"):
+        node(column(), grid()).outer_section(lambda d: d / 2, corner_style="sharp")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("concrete", [Concrete_ACI_318_19, Concrete_EN_1992_2004])

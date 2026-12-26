@@ -142,12 +142,12 @@ def supported_geometry(node: "PunchingNode") -> "PunchingNode":
     column_support(node)
     if node.capital is not None:
         raise NotImplementedError(
-            "A capital changes which critical perimeters have to be checked; that arrives in Phase 3 "
+            "A capital changes which critical perimeters have to be checked; that arrives in Phase 5 "
             "of docs/architecture/punching-roadmap.md."
         )
     if node.openings:
         raise NotImplementedError(
-            "An opening near the column removes part of the critical perimeter; that arrives in Phase 3 "
+            "An opening near the column removes part of the critical perimeter; that arrives in Phase 5 "
             "of docs/architecture/punching-roadmap.md."
         )
     return node
@@ -287,16 +287,17 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "Forces") -> Punching
     imperial = concrete.is_imperial
     units = CANONICAL[imperial]
 
+    # The node speaks in mm; the equations of the in-lb edition in inches.
+    length = float((1 * mm).to(units["length"]).magnitude)
+
     sections = node.critical_sections(
-        punching_eq.critical_section_offset,
+        lambda d: punching_eq.critical_section_offset(d * length) / length,
         corner_style="sharp",
         opening_reach=OPENING_REACH_IN_THICKNESSES * node.slab.h,
     )
     V_u = float(force.V_z.to(units["force"]).magnitude)
     M_x = float(force.M_x.to(units["moment"]).magnitude)
     M_y = float(force.M_y.to(units["moment"]).magnitude)
-    # The node speaks in mm; the equations of the in-lb edition in inches.
-    length = float((1 * mm).to(units["length"]).magnitude)
     return PunchingCheck.from_sections(
         label=force.label,
         sections=[_check_section(concrete, section.scaled(length), V_u, M_x, M_y) for section in sections],

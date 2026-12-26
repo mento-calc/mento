@@ -19,14 +19,14 @@ enough or allowed: spacings, first row and leg area are rules of a design code.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import atan2, ceil, isfinite, pi
+from math import atan2, ceil, inf, isfinite, pi
 from typing import Callable, List, Literal, Optional, Sequence, Tuple, Union
 
 from mento.punching_geometry import XY, Segment
 from mento.units import Quantity, mm
 
-#: Whether a leg can stand at a point of the slab.
-Fits = Callable[[XY], bool]
+#: Whether some legs, and the steel that joins them, can stand in the slab.
+Fits = Callable[[Sequence[XY]], bool]
 
 
 def _mm(length: Quantity) -> float:
@@ -64,10 +64,9 @@ class StudRails:
     n : int — studs on each rail
     rails_x : int — rails leaving each face at ±x, spread along y
     rails_y : int — rails leaving each face at ±y, spread along x
-    width_x : Quantity — between the outer two of the ``rails_x``; the side of
-        the column along y by default
-    width_y : Quantity — between the outer two of the ``rails_y``; the side of
-        the column along x by default
+    width_x : Quantity — between the outer two of the ``rails_x``, centred on the
+        column; its side along y by default, less the cover at a flush free edge
+    width_y : Quantity — the same for the ``rails_y``, along x
     """
 
     d_b: Quantity
@@ -102,10 +101,9 @@ class StirrupStrips:
     n : int — rows
     legs_x : int — legs of a row in the strips at ±x, spread along y; even
     legs_y : int — legs of a row in the strips at ±y, spread along x; even
-    width_x : Quantity — between the outer legs of the strips at ±x; the side of
-        the column along y by default
-    width_y : Quantity — between the outer legs of the strips at ±y; the side of
-        the column along x by default
+    width_x : Quantity — between the outer legs of the strips at ±x, centred on the
+        column; its side along y by default, less the cover at a flush free edge
+    width_y : Quantity — the same for the strips at ±y, along x
     d_b_long : Quantity — diameter of the longitudinal bars in the corners
     l_long : Quantity — how far the top ones go past the face of the column
     """
@@ -170,6 +168,8 @@ def _check_rows(rebar: PunchingReinforcement) -> None:
     for name in ("d_b", "s_0", "s"):
         _check_length(name, getattr(rebar, name))
     _check_count("n", rebar.n, 1)
+    if _mm(rebar.s) < _mm(rebar.d_b):
+        raise ValueError("s must be at least d_b: the legs of two rows would overlap.")
 
 
 def _check_widths(rebar: Union[StudRails, StirrupStrips]) -> None:
@@ -271,14 +271,16 @@ def place(
     fits: Fits,
     bar_ends: Callable[[Segment], List[Segment]],
     shadows: Sequence[Tuple[float, float]] = (),
+    last: XY = (inf, inf),
 ) -> PunchingLayout:
     """Place an arrangement around a column of half sides ``half``.
 
-    ``fits`` says whether a leg can stand somewhere; ``bar_ends`` cuts a
-    longitudinal bar to the pieces that stay in the slab.
+    ``fits`` says whether some legs and what joins them can stand somewhere;
+    ``bar_ends`` cuts a longitudinal bar to the pieces that stay in the slab.
+    ``last`` are the largest x and y a leg can have by the free edges.
     """
     rows, links, rails = (
-        _place_grid(rebar, half, fits) if isinstance(rebar, StirrupGrid) else _place_strips(rebar, half, fits)
+        _place_grid(rebar, half, fits) if isinstance(rebar, StirrupGrid) else _place_strips(rebar, half, fits, last)
     )
     while rows and not rows[-1]:
         rows.pop()
@@ -299,35 +301,40 @@ def place(
 _Placed = Tuple[List[List[XY]], List[Segment], List[Segment]]
 
 
-def _spread(count: int, width: float) -> List[float]:
-    """``count`` positions spread evenly over ``width``, centred."""
+def _spread(count: int, width: Optional[Quantity], side: float, last: float) -> List[float]:
+    """The lines of a strip across it: ``count`` positions, evenly over ``width`` and centred.
+
+    Without a width they take the side of the column, up to where a free edge
+    lets a leg stand.
+    """
     if count == 1:
         return [0.0]
-    return [-width / 2 + width * i / (count - 1) for i in range(count)]
+    low, high = (-side, min(side, last)) if width is None else (-_mm(width) / 2, _mm(width) / 2)
+    return [low + (high - low) * i / (count - 1) for i in range(count)]
 
 
-def _place_strips(rebar: Union[StudRails, StirrupStrips], half: XY, fits: Fits) -> _Placed:
+def _place_strips(rebar: Union[StudRails, StirrupStrips], half: XY, fits: Fits, last: XY) -> _Placed:
     """Lines perpendicular to the four faces. A line stops at the first leg that does not fit.
 
-    The two legs of a hairpin stop together. The first half of the lines of a
+    The two legs of a hairpin stop together, and also where only what joins
+    them does not fit. The first half of the lines of a
     strip pairs with the second half, so hairpins side by side overlap and
     every one is as wide as the strip allows.
     """
     studs = isinstance(rebar, StudRails)
     counts = (rebar.rails_x, rebar.rails_y) if isinstance(rebar, StudRails) else (rebar.legs_x, rebar.legs_y)
-    widths = (
-        2 * half[1] if rebar.width_x is None else _mm(rebar.width_x),
-        2 * half[0] if rebar.width_y is None else _mm(rebar.width_y),
-    )
+    widths = (rebar.width_x, rebar.width_y)
     s_0, s = _mm(rebar.s_0), _mm(rebar.s)
-    for name, width, side in (("width_x", widths[0], half[1]), ("width_y", widths[1], half[0])):
-        if width / 2 > side + s_0 - _TOUCH:
-            raise ValueError(f"{name} is too wide: the strips of two faces would cross at the corner of the column.")
     rows: List[List[XY]] = [[] for _ in range(rebar.n)]
     links: List[Segment] = []
     rails: List[Segment] = []
     for axis in (0, 1):
-        across = _spread(counts[axis], widths[axis])
+        side_of_strip, name = half[1 - axis], ("width_x", "width_y")[axis]
+        across = _spread(counts[axis], widths[axis], side_of_strip, last[1 - axis])
+        if across[-1] > side_of_strip + s_0 - _TOUCH:
+            raise ValueError(f"{name} is too wide: the strips of two faces would cross at the corner of the column.")
+        if len(across) > 1 and across[1] - across[0] < _mm(rebar.d_b):
+            raise ValueError(f"{name} is too narrow: the legs of two lines would overlap.")
         if studs:
             groups = [(position,) for position in across]
         else:
@@ -339,7 +346,7 @@ def _place_strips(rebar: Union[StudRails, StirrupStrips], half: XY, fits: Fits) 
                 for k in range(rebar.n):
                     along = side * (half[axis] + s_0 + k * s)
                     legs = [(along, w) if axis == 0 else (w, along) for w in group]
-                    if not all(fits(leg) for leg in legs):
+                    if not fits([*line[-1:], *legs] if studs else legs):
                         break
                     rows[k].extend(legs)
                     line.append(legs[0])
@@ -364,13 +371,15 @@ def _place_grid(rebar: StirrupGrid, half: XY, fits: Fits) -> _Placed:
     rows: List[List[XY]] = [[] for _ in range(n)]
     links: List[Segment] = []
     for x in lines[0]:
-        # Legs next to each other along y, with none missing in between.
+        # Legs next to each other along y, with nothing in between.
         runs: List[List[Tuple[XY, int]]] = [[]]
         for y in lines[1]:
             ring = max(abs(x) - half[0], abs(y) - half[1])
-            if ring < s_0 - _TOUCH or not fits((x, y)):
+            if ring < s_0 - _TOUCH or not fits([(x, y)]):
                 runs.append([])
                 continue
+            if runs[-1] and not fits([runs[-1][-1][0], (x, y)]):
+                runs.append([])
             runs[-1].append(((x, y), round((ring - s_0) / s)))
         for run in runs:
             if len(run) < 2:

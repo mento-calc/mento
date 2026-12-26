@@ -985,7 +985,7 @@ ES.update(
     }
 )
 
-# The report of a punching node (mento/reports/punching.py) and its plan view.
+# The detailed report of a punching node (mento/reports/punching.py).
 ES.update(
     {
         "===== PUNCHING DETAILED RESULTS =====": "===== RESULTADOS DETALLADOS DE PUNZONADO =====",
@@ -993,6 +993,8 @@ ES.update(
         "Punching node {id}": "Nudo de punzonado {id}",
         "Around the support": "Alrededor del apoyo",
         "Around the capital": "Alrededor del capitel",
+        "Past the reinforcement": "Más allá de la armadura",
+        "Combination: {label}": "Combinación: {label}",
         "Punching load": "Carga de punzonado",
         "Moment that loads the +y side": "Momento que carga el lado +y",
         "Moment that loads the +x side": "Momento que carga el lado +x",

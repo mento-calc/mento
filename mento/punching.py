@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Callable, Literal, Optional, Tuple
+from math import inf
+from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Tuple
 
 from shapely.affinity import translate
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
+from shapely.prepared import prep
 
 from mento.units import Quantity
 
@@ -15,7 +19,7 @@ from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
-from mento.punching_rebar import PunchingLayout, PunchingReinforcement, place
+from mento.punching_rebar import PunchingLayout, PunchingReinforcement, StudRails, place
 from mento.punching_geometry import (
     NodeSection,
     PunchingPerimeterCandidate,
@@ -516,9 +520,11 @@ class PunchingNode:
         self.openings = openings if openings is not None else []
         self.capital = capital
         self.reinforcement = reinforcement
+        if reinforcement is not None:
+            self._reinforceable()
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
         self._checked_forces: Tuple[Forces, ...] = ()
-        self._punching_checked = False
+        self._checked_inputs: Optional[Tuple[object, ...]] = None
 
     @property
     def id(self) -> int:
@@ -534,6 +540,7 @@ class PunchingNode:
         returns their envelope, which for punching *is* one of them — a single
         stress against a single resistance on one perimeter, not a mixture.
         """
+        self._punching_checks, self._checked_forces, self._checked_inputs = (), (), None
         if not self.forces:
             raise ValueError("check() requires at least one Forces object.")
         code = design_code(self.slab.concrete)
@@ -541,14 +548,33 @@ class PunchingNode:
         forces = tuple(self.forces)
         self._punching_checks = tuple(checker(self, force) for force in forces)
         self._checked_forces = forces
-        self._punching_checked = True
+        self._checked_inputs = self._inputs()
         return envelope_punching(self._punching_checks)
+
+    def _inputs(self) -> Tuple[object, ...]:
+        """A copy of what a check reads, to tell whether a result is still the one of this node."""
+        slab = self.slab
+        return copy.deepcopy(
+            (
+                (vars(slab.concrete), vars(slab.steel_bar)),
+                (slab.h, slab.c_c, slab.d_x, slab.d_y, slab.rho_x, slab.rho_y),
+                (self.column, self.capital, list(self.openings), self.reinforcement),
+                [(force.label, force.get_forces()) for force in self.forces],
+            )
+        )
+
+    @property
+    def is_checked(self) -> bool:
+        """Whether ``check()`` has run and nothing it read has changed since."""
+        return self._checked_inputs is not None and self._checked_inputs == self._inputs()
 
     @property
     def punching_checks(self) -> Tuple[PunchingCheck, ...]:
         """One result per load combination, in the order they were given."""
-        if not self._punching_checked:
+        if self._checked_inputs is None:
             raise PunchingCheckNotRunError("No punching results yet: call check() first.")
+        if not self.is_checked:
+            raise PunchingCheckNotRunError("The node changed since its last check: call check() again.")
         return self._punching_checks
 
     def design(self) -> None:
@@ -571,7 +597,7 @@ class PunchingNode:
     def results(self) -> None:
         """Show the node's data and, once ``check()`` has run, the combination that governs."""
         punching_reports.node_data(self)
-        if self._punching_checked:
+        if self._checked_inputs is not None:
             punching_reports.node_results(self)
         return None
 
@@ -688,8 +714,9 @@ class PunchingNode:
 
         Args:
             offset: distance from the support, or from the edge of the capital,
-                for an effective depth. Floats in mm. Each section has its own
-                depth and so its own distance.
+                for an effective depth. It takes and returns mm, whatever the
+                units of the concrete. Each section has its own depth and so its
+                own distance.
             corner_style, quad_segs, opening_reach: as in :meth:`critical_section`.
 
         Returns:
@@ -762,7 +789,8 @@ class PunchingNode:
         """Where every leg of the declared reinforcement goes, as the node is now.
 
         A leg is left out where the slab ends or an opening is, with the cover
-        of the slab around it, and its hairpin with it.
+        of the slab around it, and its hairpin with it. So is a hairpin whose
+        two legs fit with an opening in between.
 
         Args:
             opening_reach: as in :meth:`critical_section`; it decides which
@@ -775,50 +803,62 @@ class PunchingNode:
         rebar = self.reinforcement
         if rebar is None:
             raise ValueError("This node has no punching reinforcement: pass reinforcement= to PunchingNode.")
-        if isinstance(self.column, WallSupport) or self.capital is not None:
-            raise NotImplementedError("Punching reinforcement around a wall or a capital is not supported yet.")
+        self._reinforceable()
+        assert isinstance(self.column, Column)
 
-        cover = _mm(self.slab.c_c)
-        slab = self._slab_outline(cover)
-        blocked = [opening.outline().buffer(cover) for opening in self.openings]
-        support = self._support_outline()
+        c_c, half_leg = _mm(self.slab.c_c), _mm(rebar.d_b) / 2
+        d_b_long = None if isinstance(rebar, StudRails) else rebar.d_b_long
+        half_bar = 0.0 if d_b_long is None else _mm(d_b_long) / 2
+        # The cover is to the surface of the steel and the legs are placed by their axis.
+        for_legs = prep(self._slab_outline(c_c + half_leg))
+        for_bars = self._slab_outline(c_c)
+        holes = unary_union([opening.outline() for opening in self.openings])
+        no_legs = prep(unary_union([holes.buffer(c_c + half_leg), self._support_outline()]))
+        no_bars = holes.buffer(c_c + half_bar)
 
-        def fits(leg: Tuple[float, float]) -> bool:
-            point = Point(leg)
-            return bool(slab.covers(point)) and not any(area.intersects(point) for area in (*blocked, support))
+        def fits(legs: Sequence[Tuple[float, float]]) -> bool:
+            steel = Point(legs[0]) if len(legs) == 1 else LineString(legs)
+            return bool(for_legs.covers(steel)) and not no_legs.intersects(steel)
 
         def bar_ends(bar: Segment) -> list[Segment]:
-            left = LineString(bar).intersection(slab)
-            for area in blocked:
-                left = left.difference(area)
+            left = LineString(bar).intersection(for_bars).difference(no_bars)
             pieces = [left] if isinstance(left, LineString) else list(left.geoms)
             ends = [sorted(piece.coords) for piece in pieces if not piece.is_empty]
             return [((start[0], start[1]), (end[0], end[1])) for start, *_, end in ends]
 
         c_x, c_y = self._column_size(self.column)
         shadows = self._opening_shadows((0.0, 0.0), "support", opening_reach)
-        return place(rebar, (c_x / 2, c_y / 2), fits, bar_ends, shadows)
+        last_x, last_y = (inf if edge is None else edge - c_c - half_leg for edge in self._edges(self.column))
+        return place(rebar, (c_x / 2, c_y / 2), fits, bar_ends, shadows, (last_x, last_y))
+
+    def _reinforceable(self) -> None:
+        """Refuse a support whose reinforcement has no arrangement yet."""
+        if isinstance(self.column, WallSupport) or self.capital is not None:
+            raise NotImplementedError("Punching reinforcement around a wall or a capital is not supported yet.")
 
     def outer_section(
         self,
         offset: Callable[[float], float],
         *,
         rows: Optional[int] = None,
-        corner_style: Literal["sharp", "round"] = "sharp",
+        corner_style: Literal["straight", "round"] = "straight",
         quad_segs: int = 32,
         opening_reach: Optional[Quantity] = None,
     ) -> NodeSection:
         """The critical section past the shear reinforcement, as the node is now.
 
-        Straight sides between the outermost legs, all at one distance from
-        them, closed or open towards the free edges: the shortest once the
-        shadows of the openings are out, as in :meth:`critical_section`.
+        Closed or open towards the free edges: the shortest once the shadows of
+        the openings are out, as in :meth:`critical_section`.
 
         Args:
             offset: distance from the outermost legs for the effective depth of
                 the slab. Floats in mm.
             rows: count only the first ``rows``; all of them by default.
-            corner_style, quad_segs, opening_reach: as in :meth:`critical_section`.
+            corner_style: ``"straight"`` for sides at the offset past the
+                outermost legs along x and y, joined by straight lines;
+                ``"round"`` for a contour at the offset from every leg. The
+                first one is shorter.
+            quad_segs, opening_reach: as in :meth:`critical_section`.
         """
         layout = self.reinforcement_layout(opening_reach=opening_reach)
         if rows is not None and not 1 <= rows <= len(layout.rows):
