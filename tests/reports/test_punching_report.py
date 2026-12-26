@@ -86,6 +86,9 @@ def test_inconsistent_results_are_rejected(steel):
     r = n.check()
     with pytest.raises(ValueError, match="length"):
         plot_check(n, replace(r, b_0=r.b_0 * 1.05))
+    damaged = replace(r.section, stress_gradient=(0 * r.section.stress_gradient[0], 0 * r.section.stress_gradient[1]))
+    with pytest.raises(ValueError, match="checked field"):
+        plot_check(n, replace(r, section=damaged))
     with pytest.raises(ValueError, match="Peak"):
         plot_check(n, replace(r, v_u=r.v_u * 0.5))
     with pytest.raises(ValueError, match="different governing sections"):

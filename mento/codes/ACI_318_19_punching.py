@@ -80,11 +80,17 @@ def check_punching(node: "PunchingNode", force: "PunchingForces") -> PunchingChe
     """Unreinforced two-way shear only. Check the minimum fitting gross
     perimeter at d/2 (§22.6.4.1). For equal minima retain the highest DCR.
     """
-    punching_load(force)
+    return check_punching_many(node, [force])[0]
+
+
+def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) -> tuple[PunchingCheck, ...]:
+    """Prepare the fixed sections once per run. Nothing survives a geometry edit."""
+    for force in forces:
+        punching_load(force)
+        if force.V_z.magnitude < 0:
+            raise NotImplementedError("Reversed punching is not supported.")
     if len({side[-1] for side in node.edges}) != len(node.edges):
         raise NotImplementedError("Opposite free edges are outside this punching check.")
-    if force.V_z.magnitude < 0:
-        raise NotImplementedError("Reversed punching is not supported.")
     unit = "inch" if node.slab.unit_system == "imperial" else "mm"
     h = float(node.slab.h.to(unit).magnitude)
     for depth in (node.slab.d_x, node.slab.d_y):
@@ -93,21 +99,24 @@ def check_punching(node: "PunchingNode", force: "PunchingForces") -> PunchingChe
     if node.column.shape == "rectangular" and node.column_model is not None:
         raise ValueError("Rebuild the node for the new rectangular column without a column_model.")
     if node.column.shape != "rectangular" or node.openings or node.capital is not None:
-        cases = tuple(
-            _section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in special_sections(node, unit)
-        )
-        worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
-        return replace(worst, section_checks=cases)
+        sections = special_sections(node, unit)
+        results = []
+        for force in forces:
+            cases = tuple(_section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in sections)
+            worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
+            results.append(replace(worst, section_checks=cases))
+        return tuple(results)
     options = node.fitting_perimeters(node.slab.d_avg / 2)
     perimeters = [section.floats(unit) for section in options]
     if not perimeters:
         raise ValueError("No fitting perimeter at d/2.")
     lengths = tuple(p.length for p in perimeters)
     shortest = min(lengths)
-    results = [
-        _section_check(node, force, p, lengths) for p in perimeters if math.isclose(p.length, shortest, rel_tol=1e-12)
-    ]
-    return max(results, key=lambda r: (r.DCR, -r.v_c.magnitude))
+    minima = [p for p in perimeters if math.isclose(p.length, shortest, rel_tol=1e-12)]
+    return tuple(
+        max((_section_check(node, force, p, lengths) for p in minima), key=lambda r: (r.DCR, -r.v_c.magnitude))
+        for force in forces
+    )
 
 
 def _section_check(
@@ -194,14 +203,15 @@ def _section_check(
         gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
     c, s = math.cos(angle), math.sin(angle)
     first, second = mx * c + my * s, -mx * s + my * c
+
+    def gradient(dx: float, dy: float) -> float:
+        return eq.shear_stress_coupled(0.0, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)
+
+    # In slab coordinates, including for checks performed in principal axes.
+    slopes = (gradient(1.0, 0.0), gradient(0.0, 1.0))
     points = p.vertices
     if p.arcs:
-        # Gradient in slab axes. A linear field on a circular quadrant can
-        # attain its maximum or minimum strictly between the end points.
-        def gradient(dx: float, dy: float) -> float:
-            return eq.shear_stress_coupled(0.0, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)
-
-        points += p.arcs.extrema((gradient(1.0, 0.0), gradient(0.0, 1.0)))
+        points += p.arcs.extrema(slopes)
     stresses = []
     for x, y in points:
         dx, dy = x - p.x_G, y - p.y_G
@@ -250,6 +260,7 @@ def _section_check(
         alpha_s=alpha,
         beta=beta,
         direct=direct * S,
+        stress_gradient=(slopes[0] * S / L, slopes[1] * S / L),
         candidate_lengths=tuple(length * L for length in lengths),
         vertex_stresses=tuple((a * L, b * L, value * S) for (a, b), value in zip(points, stresses)),
     )

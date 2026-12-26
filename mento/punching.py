@@ -23,6 +23,7 @@ from mento.punching_results import (
     PunchingComparison,
     PunchingDesign,
     envelope_punching,
+    identify_checks,
 )
 from mento.reports import punching as punching_reports
 from mento.units import mm, cm, inch, kNm, MPa
@@ -84,11 +85,7 @@ class PunchingSlab:
     c_c: Quantity
     outer_direction: Literal["x", "y"] = "x"
 
-    # Derived; never passed in.
-    _d_x: Quantity = field(init=False, repr=False)
-    _d_y: Quantity = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
+    def _validate_geometry(self) -> None:
         # Slab thickness must be a physical length.
         if not isinstance(self.h, Quantity) or not self.h.check("[length]"):
             raise TypeError("h must be a length Quantity.")
@@ -108,6 +105,7 @@ class PunchingSlab:
         if self.outer_direction not in ("x", "y"):
             raise ValueError(f"outer_direction must be 'x' or 'y', got {self.outer_direction!r}")
 
+    def __post_init__(self) -> None:
         zero = self._zero_diameter()
         # Two interleaved bar sets per direction: position 1 (base mat) and
         # position 3 (the extra bars over the column).
@@ -123,7 +121,7 @@ class PunchingSlab:
         # Filled by the Markdown view, as on every other element.
         self._md_data: str = ""
 
-        self._update_effective_depths()
+        self._depths()
 
     # ------------------------------------------------------------------
     # Reinforcement
@@ -170,7 +168,7 @@ class PunchingSlab:
         bars against the depth given here, so the two stay consistent, which is
         exactly what assigning to ``d_avg`` used to break.
 
-        Passing ``None`` for a direction leaves it derived from the bars.
+        Omitted directions retain their current setting. Use clear_effective_depth to derive again.
         """
         if d_x is None and d_y is None:
             raise ValueError("set_effective_depth needs d_x, d_y, or both.")
@@ -179,13 +177,30 @@ class PunchingSlab:
                 continue
             if not isinstance(value, Quantity) or not value.check("[length]"):
                 raise TypeError(f"{name} must be a length Quantity.")
-            if value.to("mm").magnitude <= 0:
+            if not math.isfinite(value.to("mm").magnitude) or value.magnitude <= 0:
                 raise ValueError(f"{name} must be greater than zero.")
+        candidate = copy(self)
         if d_x is not None:
-            self._d_x_override = d_x
+            candidate._d_x_override = d_x
         if d_y is not None:
-            self._d_y_override = d_y
-        self._update_effective_depths()
+            candidate._d_y_override = d_y
+        self._accept_depths(candidate)
+
+    def clear_effective_depth(self, direction: Literal["x", "y", "both"] = "both") -> None:
+        """Return selected directions to the depths derived from the bars."""
+        if direction not in ("x", "y", "both"):
+            raise ValueError("Choose x, y or both.")
+        candidate = copy(self)
+        if direction != "y":
+            candidate._d_x_override = None
+        if direction != "x":
+            candidate._d_y_override = None
+        self._accept_depths(candidate)
+
+    def _accept_depths(self, candidate: PunchingSlab) -> None:
+        candidate._depths()
+        self._d_x_override = candidate._d_x_override
+        self._d_y_override = candidate._d_y_override
 
     def _set_rebar(
         self,
@@ -197,11 +212,18 @@ class PunchingSlab:
     ) -> None:
         for position, d_b, s_b in ((1, d_b1, s_b1), (3, d_b3, s_b3)):
             self._validate_bar_set(direction, position, d_b, s_b)
-        setattr(self, f"_d_b1_{direction}", d_b1)
-        setattr(self, f"_s_b1_{direction}", s_b1)
-        setattr(self, f"_d_b3_{direction}", d_b3)
-        setattr(self, f"_s_b3_{direction}", s_b3)
-        self._update_effective_depths()
+        candidate = copy(self)
+        changes = {
+            f"_d_b1_{direction}": d_b1,
+            f"_s_b1_{direction}": s_b1,
+            f"_d_b3_{direction}": d_b3,
+            f"_s_b3_{direction}": s_b3,
+        }
+        for key, value in changes.items():
+            setattr(candidate, key, value)
+        candidate._depths()
+        for key, value in changes.items():
+            setattr(self, key, value)
 
     @staticmethod
     def _validate_bar_set(direction: str, position: int, d_b: Quantity, s_b: Quantity) -> None:
@@ -210,6 +232,8 @@ class PunchingSlab:
         for name, value in ((f"d_b{position}", d_b), (f"s_b{position}", s_b)):
             if not isinstance(value, Quantity) or not value.check("[length]"):
                 raise TypeError(f"{name} must be a length Quantity.")
+            if not math.isfinite(value.magnitude):
+                raise ValueError(f"{name} must be finite.")
             if value.magnitude < 0:
                 raise ValueError(f"{name} must be greater than or equal to zero.")
         has_bar = d_b.magnitude > 0
@@ -244,8 +268,9 @@ class PunchingSlab:
             return self._bar_estimate()
         return largest
 
-    def _update_effective_depths(self) -> None:
+    def _depths(self) -> tuple[Quantity, Quantity]:
         """Stack the two mats under the cover and record where each one sits."""
+        self._validate_geometry()
         d_b_x = self._governing_diameter("x")
         d_b_y = self._governing_diameter("y")
         free: Quantity = self.h - self.c_c
@@ -257,26 +282,28 @@ class PunchingSlab:
             d_y = free - d_b_y / 2
             d_x = free - d_b_y - d_b_x / 2
 
-        self._d_x = self._d_x_override if self._d_x_override is not None else d_x
-        self._d_y = self._d_y_override if self._d_y_override is not None else d_y
+        d_x = self._d_x_override if self._d_x_override is not None else d_x
+        d_y = self._d_y_override if self._d_y_override is not None else d_y
 
-        if self._d_x.to("mm").magnitude <= 0 or self._d_y.to("mm").magnitude <= 0:
+        if not all(0 < depth.to("mm").magnitude < math.inf for depth in (d_x, d_y)):
             raise ValueError("d_avg must be greater than zero: h is too small for the given c_c and bar layout.")
+        return d_x, d_y
 
     @property
     def d_x(self) -> Quantity:
         """Effective depth of the reinforcement spanning in x."""
-        return self._d_x
+        return self._depths()[0]
 
     @property
     def d_y(self) -> Quantity:
         """Effective depth of the reinforcement spanning in y."""
-        return self._d_y
+        return self._depths()[1]
 
     @property
     def d_avg(self) -> Quantity:
         """Mean effective depth, ``(d_x + d_y)/2`` — EN 1992-1-1 eq. (6.32)."""
-        return (self._d_x + self._d_y) / 2
+        dx, dy = self._depths()
+        return (dx + dy) / 2
 
     @d_avg.setter
     def d_avg(self, value: Quantity) -> None:
@@ -324,7 +351,7 @@ class PunchingSlab:
         A_s = self._A_s(direction)
         if A_s is None:
             return None
-        d = self._d_x if direction == "x" else self._d_y
+        d = self.d_x if direction == "x" else self.d_y
         return float((A_s / d).to("").magnitude)
 
     @property
@@ -835,7 +862,10 @@ class PunchingNode:
             raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
         code = design_code(self.slab.concrete)
         checker = code.requires("check_punching")
-        self._punching_checks = tuple(checker(self, force) for force in _punching_forces(self.forces))
+        forces = _punching_forces(self.forces)
+        batch = getattr(code, "check_punching_many", None)
+        checks = batch(self, forces) if batch else tuple(checker(self, force) for force in forces)
+        self._punching_checks = identify_checks(checks)
         self._punching_checked = True
         return envelope_punching(self._punching_checks)
 
@@ -859,7 +889,7 @@ class PunchingNode:
         ):
             raise ValueError("No governing L section for a corner comparison.")
         crossings = tuple(
-            x.label
+            x.combination
             for x, y in zip(first.punching_checks, second.punching_checks, strict=True)
             if (x.DCR > 1) != (y.DCR > 1)
         )

@@ -916,3 +916,61 @@ class TestJointReference:
         assert node.edges == edges
         with pytest.raises(NotImplementedError):
             node.check()
+
+
+def test_rechecking_after_edit_matches_new_slab(conc_aci, steel):
+    def make(cover):
+        slab = PunchingSlab(concrete=conc_aci, steel_bar=steel, h=250 * mm, c_c=cover * mm)
+        slab.set_rebar_x(16 * mm, 150 * mm)
+        slab.set_rebar_y(16 * mm, 150 * mm)
+        return PunchingNode(slab, Column("rectangular", 400 * mm, 400 * mm), PunchingForces(label="U", V_z=560 * kN))
+
+    n = make(25)
+    assert n.check().DCR == pytest.approx(0.8888311)
+    n.slab.c_c = 55 * mm
+    assert n.check().DCR == pytest.approx(1.0915691)
+    assert n.check().DCR == pytest.approx(make(55).check().DCR)
+    n.slab.h = 260 * mm
+    n.slab.outer_direction = "y"
+    assert n.slab.d_x == 181 * mm and n.slab.d_y == 197 * mm
+
+
+def test_invalid_rebar_does_not_change_slab(slab):
+    before = slab.d_x, slab.d_y, slab.A_s_x
+    with pytest.raises(ValueError):
+        slab.set_rebar_x(300 * mm, 400 * mm)
+    assert before == (slab.d_x, slab.d_y, slab.A_s_x)
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
+def test_nonfinite_bar_and_depth(slab, bad):
+    with pytest.raises(ValueError):
+        slab.set_rebar_x(16 * mm, bad * mm)
+    with pytest.raises(ValueError):
+        slab.set_rebar_y(bad * mm, 150 * mm)
+    with pytest.raises(ValueError):
+        slab.set_effective_depth(d_x=bad * mm)
+
+
+def test_release_one_depth(slab):
+    slab.set_effective_depth(d_x=180 * mm)
+    slab.set_effective_depth(d_y=190 * mm)
+    slab.clear_effective_depth("x")
+    assert slab.d_x.to("mm").magnitude == pytest.approx(217)
+    assert slab.d_y == 190 * mm
+
+
+def test_duplicate_labels_and_geometry_preparation(slab, col_interior):
+    from mento.codes import ACI_318_19_punching as engine
+
+    forces = [PunchingForces(label="U", V_z=v * kN) for v in (300, 600)]
+    op = Opening("rectangular", 60 * cm, 0 * cm, b=40 * cm, h=40 * cm)
+    n = PunchingNode(slab, col_interior, forces, openings=[op])
+    with patch.object(engine, "special_sections", wraps=engine.special_sections) as prepare:
+        r = n.check()
+        assert prepare.call_count == 1
+        assert r.load_index == 1 and r.combination == "#2 U"
+        assert n.punching_checks[0].label == "U"
+        assert r.section_checks[0].load_index == 1
+        n.check()
+        assert prepare.call_count == 2

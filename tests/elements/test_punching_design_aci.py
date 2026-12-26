@@ -46,7 +46,7 @@ def test_d3_outer_all_vertices(steel):
     # independently in principal axes, using the exact side and diagonal lengths.
     r = design(d3(steel), **D3, lines=7, spacing=2.5 * inch)
     assert r.status == "rejected"
-    assert r.issues == ("insufficient_strength", "outer_strength")
+    assert r.issues == ("insufficient_strength", "outer_strength", "shaft_outside_slab")
     assert r.inner_DCR == pytest.approx(1.000078, abs=1e-6)
     assert r.outer.combination == "II"
     assert r.outer.b_0.magnitude == pytest.approx(69.05509, abs=1e-5)
@@ -65,7 +65,12 @@ def test_d3_outer_all_vertices(steel):
 def test_search_uses_every_combination_and_records_trials(steel):
     node = d3(steel)
     r = design(node, **D3, spacing=2.375 * inch)
-    assert r.status == "sized" and r.layout.lines == 9
+    # D.3 passes shear at line 9 but its end shafts straddle the flush free edges.
+    assert r.status == "rejected" and r.issues == ("shaft_outside_slab",)
+    assert r.layout.lines == 9
+    centers = [pt for i in range(9) for pt in r.layout.centers(i)]
+    assert len(centers) == 54
+    assert sum(min(x, y) - r.layout.diameter / 2 < -10 * inch for x, y in centers) == 18
     assert r.trials[-2][2] > 1 and r.outer.DCR == pytest.approx(0.90269821)
     assert all(t[2] > 1 for t in r.trials[:-1])
     with pytest.raises(PunchingCheckNotRunError):
@@ -73,7 +78,7 @@ def test_search_uses_every_combination_and_records_trials(steel):
     node.check()
     old = node.punching_checks
     short = design(node, **D3, spacing=2.375 * inch, max_lines=8)
-    assert short.issues == ("search_limit",)
+    assert short.issues == ("search_limit", "shaft_outside_slab")
     assert node.punching_checks is old
     assert design(node, **D3, spacing=2.5 * inch).layout is None
 
@@ -232,3 +237,30 @@ def test_stud_auto_caps_and_cover_review(steel):
     assert r.layout.f_yt.magnitude == 60000
     assert "review_free_edge_cover" in r.advisories
     assert r.layout.legs_per_line == r.layout.legs_x + 2 * r.layout.legs_y
+
+
+def test_scheduled_pitch_rechecks_both_perimeters(steel):
+    from mento.reports.punching_doc import _dimension
+
+    n = us(steel, v=261)
+    opts = dict(diameter=0.375 * inch, legs_x=3, legs_y=3)
+    result = design(n, **opts)
+    assert result.status == "sized"
+    pitch = _dimension(result.layout.spacing, "inch")
+    assert pitch == "2,97"
+    fixed = design(n, **opts, lines=result.layout.lines, spacing=float(pitch.replace(",", ".")) * inch)
+    assert fixed.status == "sized"
+    assert fixed.inner_DCR == pytest.approx(result.inner_DCR)
+    assert fixed.outer.DCR == pytest.approx(result.outer.DCR)
+    assert _dimension(2.375 * inch, "inch") == "2,375"
+
+
+def test_rejected_plot_identifies_failure_even_when_outer_passes(steel):
+    n = us(steel, v=185)
+    opts = dict(system="studs", diameter=0.5 * inch, f_yt=50 * ksi, first=5 * inch, spacing=7 * inch, lines=6, legs_x=2)
+    result = n.design(**opts)
+    assert result.outer.DCR < 1 and result.status == "rejected"
+    fig = n.plot_results(design_options=opts)
+    text = " ".join(t.get_text() for t in fig.texts)
+    assert "RECHAZADO" in text and "Exterior" in text
+    assert "Primera línea" in text and "Paso radial" in text and "Separación transversal" in text

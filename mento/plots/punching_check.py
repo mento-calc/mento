@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mento.reports.punching_messages import diagnostics
+
 from copy import copy
 import math
 from typing import TYPE_CHECKING, Any
@@ -60,7 +62,7 @@ def _paths(result: PunchingCheck) -> list[tuple[Any, Any, Any]]:
     paths = []
     cumulative = 0.0
     while runs:
-        first = next(
+        start_index = next(
             (
                 (i, j)
                 for i, (run, _) in enumerate(runs)
@@ -74,7 +76,7 @@ def _paths(result: PunchingCheck) -> list[tuple[Any, Any, Any]]:
             ),
             (0, 0),
         )
-        i, j = first
+        i, j = start_index
         while True:
             run, length = runs.pop(i)
             if j:
@@ -102,17 +104,17 @@ def _paths(result: PunchingCheck) -> list[tuple[Any, Any, Any]]:
 
 
 def _signed(result: PunchingCheck, parts: list[tuple[Any, Any, Any]]) -> list[Any]:
-    """Reconstruct the published affine field and check it at all supplied extrema."""
+    """Sample the engine's signed field. Independently check its vertices and peak."""
     p = result.section
-    assert p is not None
+    if p is None or p.stress_gradient is None:
+        raise ValueError("A checked section with a stress gradient is required.")
+    origin = np.array([v.magnitude for v in p.centroid])
+    slopes = np.array([v.magnitude for v in p.stress_gradient])
     points = np.array([(x.magnitude, y.magnitude, v.magnitude) for x, y, v in p.vertex_stresses], dtype=float)
-    origin = points[:, :2].mean(axis=0)
-    scale = float(result.b_0.magnitude)
-    A = np.column_stack(((points[:, :2] - origin) / scale, np.ones(len(points))))
-    gradient, _, rank, _ = np.linalg.lstsq(A, points[:, 2], rcond=None)
-    if rank != 3 or not np.allclose(A @ gradient, points[:, 2], rtol=1e-9, atol=1e-9):
-        raise ValueError("Reported signed stresses do not define a linear field.")
-    values = [((np.column_stack((x, y)) - origin) / scale) @ gradient[:2] + gradient[2] for x, y, _s in parts]
+    direct = p.direct.magnitude
+    if not np.allclose((points[:, :2] - origin) @ slopes + direct, points[:, 2], rtol=1e-9, atol=1e-9):
+        raise ValueError("Reported signed stresses disagree with the checked field.")
+    values = [(np.column_stack((x, y)) - origin) @ slopes + direct for x, y, _s in parts]
     if not math.isclose(
         max(float(abs(a).max()) for a in values), float(result.v_u.magnitude), rel_tol=1e-8, abs_tol=1e-9
     ):
@@ -120,20 +122,13 @@ def _signed(result: PunchingCheck, parts: list[tuple[Any, Any, Any]]) -> list[An
     return values
 
 
-def _reinforcement(ax: Any, node: PunchingNode, design: PunchingDesign, unit: str) -> None:
+def _reinforcement(ax: Any, design: PunchingDesign, unit: str) -> None:
     layout = design.layout
     assert layout and design.bare.section
-    half = [float(length.to(unit).magnitude) / 2 for length in (node.column.b, node.column.h)]
     radius = float(layout.diameter.to(unit).magnitude) / 2
-    for axis, n in enumerate((layout.legs_x, layout.legs_y)):
-        for sign in (-1, 1):
-            if ("+" if sign == 1 else "-") + "xy"[axis] in design.bare.section.edges:
-                continue
-            for line in range(layout.lines):
-                t = half[axis] + float((layout.first + line * layout.spacing).to(unit).magnitude)
-                for coord in np.linspace(-half[1 - axis], half[1 - axis], n):
-                    pt = (sign * t, coord) if axis == 0 else (coord, sign * t)
-                    ax.add_patch(Circle(pt, radius, fc=BLUE, ec=INK, lw=0.45, zorder=4))
+    for line in range(layout.lines):
+        for center in layout.centers(line):
+            ax.add_patch(Circle(_xy(center, unit), radius, fc=BLUE, ec=INK, lw=0.45, zorder=4))
     for start, end in design.bare.section.resisting_segments:
         ax.plot(*zip(_xy(start, unit), _xy(end, unit)), ls=":", lw=1.2, color=BLUE, zorder=3)
 
@@ -182,8 +177,32 @@ def plot_check(
     if other and not _comparable(result, other):
         raise ValueError("Draw different governing sections separately.")
     fig = Figure(figsize=(10.6, 4.7), facecolor="white")
+    if design is not None:
+        from textwrap import wrap
+
+        state = "RECHAZADO" if design.issues else "PREDIMENSIONADO"
+        heading = f"{state} · Exterior · {result.combination or 'Sin etiqueta'}"
+        notes = diagnostics((*design.issues, *design.advisories))
+        rows = wrap(heading, 88) + wrap(notes, 100)
+        extra = 0.19 * len(rows)
+        fig.set_figheight(4.7 + extra)
+        fig.text(
+            0.075,
+            0.99,
+            "\n".join(rows),
+            va="top",
+            fontsize=9,
+            color=RUST if design.issues else INK,
+            fontweight="bold",
+            parse_math=False,
+        )
     plan = fig.add_axes((0.075, 0.214, 0.31, 0.684))
     graph = fig.add_axes((0.495, 0.214, 0.478, 0.684))
+    if design is not None:
+        scale_height = 4.7 / fig.get_figheight()
+        for ax in (plan, graph):
+            x0, y0, w, h = ax.get_position().bounds
+            ax.set_position((x0, y0 * scale_height, w, h * scale_height))
     col = node.column
     face = col.face_distances(unit)
     span = max(face.values())
@@ -242,7 +261,7 @@ def plot_check(
         for start, end in p.gross_segments:
             plan.plot(*zip(_xy(start, unit), _xy(end, unit)), color=RUST, ls="--", lw=1.7)
     if design is not None:
-        _reinforcement(plan, node, design, unit)
+        _reinforcement(plan, design, unit)
     for x, y, _station in parts:
         plan.plot(x, y, color=TEAL, lw=3.1, solid_capstyle="round", zorder=5)
     gx, gy = _xy(p.centroid, unit)

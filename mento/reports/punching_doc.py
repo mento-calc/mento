@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mento.reports.punching_messages import diagnostics
+
 from copy import copy
 from io import BytesIO
 import math
@@ -46,6 +48,14 @@ def fmt(value: float, digits: int = 3) -> str:
 
 def _q(value: Any, unit: str, digits: int = 3) -> str:
     return fmt(float(value.to(unit).magnitude), digits)
+
+
+def _dimension(value: Any, unit: str) -> str:
+    """Preserve user-specified dimensions finer than the automatic schedule grid."""
+    magnitude = float(value.to(unit).magnitude)
+    if magnitude == round(magnitude, 2):
+        return fmt(magnitude, 2)
+    return str(magnitude).replace(".", ",")
 
 
 def _point(xy: Any, unit: str, digits: int = 3) -> str:
@@ -314,8 +324,8 @@ class PunchingReport:
         length, force, moment, stress, pressure = _units(n)
         mlabel = moment.replace("*", " ")
         qlabel = "psf" if length == "in" else "kPa"
-        idx = min(range(len(n.punching_checks)), key=lambda i: (-n.punching_checks[i].DCR, n.punching_checks[i].v_c))
-        f = n.forces[idx]
+        assert r.load_index is not None
+        f = n.forces[r.load_index]
         col = n.column
         shape = _FORM[col.shape]
         size = _q(col.b, length, 2)
@@ -528,13 +538,13 @@ class PunchingReport:
                 else "Se rechazó la disposición antes del control exterior."
             )
             if design.issues:
-                self.paragraph("Controles pendientes según Mento. " + ", ".join(design.issues))
+                self.paragraph("Controles pendientes según Mento. " + diagnostics(design.issues))
             return
         outer = design.outer
         assert outer.section and design.inner_DCR is not None
         kind = "pernos" if layout.system == "studs" else "ramas de estribo"
         self.paragraph(
-            f"{p.edition}, {_METHOD[p.method].lower()}. Se estudian {layout.lines} líneas de {layout.legs_per_line} {kind} de diámetro {_q(layout.diameter, length, 2)} {length}. Primera línea a {_q(layout.first, length, 2)} {length} de la cara y paso radial de {_q(layout.spacing, length, 2)} {length}."
+            f"{p.edition}, {_METHOD[p.method].lower()}. Se estudian {layout.lines} líneas de {layout.legs_per_line} {kind} de diámetro {_dimension(layout.diameter, length)} {length}. Primera línea a {_dimension(layout.first, length)} {length} de la cara y paso radial de {_dimension(layout.spacing, length)} {length}."
         )
         self.figure(
             plot_check(n, outer, design=design),
@@ -563,9 +573,9 @@ class PunchingReport:
             f"Área por línea requerida de {_q(design.A_v_required, length + '**2', 4)} {length}² y provista de {_q(design.A_v_provided, length + '**2', 4)} {length}². En el exterior se compara {_q(outer.v_u, stress)} con {_q(outer.v_c, stress)} {stress}."
         )
         if design.issues:
-            self.paragraph("Detalle rechazado. Controles pendientes según Mento, " + ", ".join(design.issues) + ".")
+            self.paragraph("Detalle rechazado. Controles pendientes según Mento, " + diagnostics(design.issues) + ".")
         if design.advisories:
-            self.paragraph("Advertencias del cálculo, " + ", ".join(design.advisories) + ".", note=True)
+            self.paragraph("Advertencias del cálculo, " + diagnostics(design.advisories) + ".", note=True)
         self.paragraph(
             "Esquema preliminar. Verificar por separado anclaje, interferencias, recubrimiento y requisitos del producto antes de considerar un detalle de obra.",
             note=True,

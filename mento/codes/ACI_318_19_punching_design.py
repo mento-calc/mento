@@ -11,7 +11,7 @@ from mento.codes.aci_318_19.equations import punching_reinforcement as eq
 from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.punching_perimeter import build_critical_perimeter
-from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching
+from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching, identify_checks
 from mento.units import MPa, psi, inch, mm, Quantity
 
 if TYPE_CHECKING:
@@ -33,6 +33,11 @@ def _count(value: int, minimum: int, name: str) -> int:
     if type(value) is not int or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}.")
     return value
+
+
+def _schedule_length(limit: float) -> float:
+    """Adopt hundredths of the active length unit without exceeding the limit."""
+    return math.floor(limit * 100) / 100
 
 
 def design_punching_ACI_318_19(
@@ -89,7 +94,7 @@ def design_punching_ACI_318_19(
     detail = eq.peripheral_spacing(d, vu, fc, phi, studs=studs, is_imperial=imper)
     demand, minimum = eq.steel_per_spacing(vu, phi, vc, fc, b0, fy, studs=studs, is_imperial=imper)
     need = max(demand, minimum)
-    s0 = d / 2 if first is None else _positive(first, L, "first")
+    s0 = _schedule_length(d / 2) if first is None else _positive(first, L, "first")
     target = detail if spacing is None else _positive(spacing, L, "spacing")
     b, h = (float(size.to(L).magnitude) for size in (node.column.b, node.column.h))
     nx = math.ceil(h / (2 * d)) + 1 if legs_x is None else _count(legs_x, 2, "legs_x")
@@ -120,8 +125,11 @@ def design_punching_ACI_318_19(
     count = nx * faces_x + ny * faces_y
     provided = count * ab
     smax = min(detail, provided / need) if need else detail
-    # Guard the strength boundary against rounding upward on division.
-    s = math.nextafter(smax, 0.0) if spacing is None and smax < detail else target
+    # Adopt a pitch representable in the schedule BEFORE checking both sections.
+    # Fixed layouts retain the supplied pitch, including finer precision.
+    s = _schedule_length(smax) if spacing is None else target
+    if s <= 0:
+        return PunchingDesign("rejected", bare, ("shaft_interference",), s_max=smax * L)
     vs = provided * fy / (b0 * s)
     ratio = vu / min(limit, phi * (vc + vs))
     # ACI 421.1R-20 §4.3.2 discusses close first stirrups. For studs flag for review only.
@@ -182,13 +190,19 @@ def design_punching_ACI_318_19(
             )
             for f in node.forces
         )
+        checks = identify_checks(checks)
         outer = envelope_punching(checks)
         history.append((n, outer.combination, outer.DCR))
         if outer.DCR <= 1:
             break
     if outer.DCR > 1:
         issues.append("outer_strength" if lines is not None else "search_limit")
-    layout = PunchingLayout(system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade)
+    layout = PunchingLayout(
+        system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade, (b / 2 * L, h / 2 * L), section.edges
+    )
+    # Keep numerical trials for diagnosis even if a shaft cannot fit.
+    if layout.crosses_edge(node.edges):
+        issues.append("shaft_outside_slab")
     return PunchingDesign(
         "rejected" if issues else "sized",
         bare,

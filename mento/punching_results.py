@@ -35,7 +35,7 @@ change meaning.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Iterator, Mapping
 
 from mento.units import Quantity
 
@@ -92,6 +92,8 @@ class PunchingSection:
     governing_rows: tuple[str, ...] = ()
     lambda_s: float | None = None
     fc_for_vc: Quantity | None = None
+    # Signed stress derivatives in slab x and y about the centroid.
+    stress_gradient: tuple[Quantity, Quantity] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,22 @@ class PunchingCheck:
     section: PunchingSection | None = None
     # One level only. Individual checks for the same load, including the non-governing section.
     section_checks: tuple[PunchingCheck, ...] = ()
+    # Position in the input sequence, independent of a possibly repeated label.
+    load_index: int | None = None
+
+
+def identify_checks(checks: Sequence[PunchingCheck]) -> tuple[PunchingCheck, ...]:
+    """Preserve raw labels and disambiguate repeated or blank combinations."""
+    from collections import Counter
+
+    counts = Counter(check.label for check in checks)
+    numbered = any(not name.strip() or count > 1 for name, count in counts.items())
+    results = []
+    for index, check in enumerate(checks):
+        name = f"#{index + 1} {check.label}".strip() if numbered else check.label
+        cases = tuple(replace(c, load_index=index, combination=name) for c in check.section_checks)
+        results.append(replace(check, load_index=index, combination=name, section_checks=cases))
+    return tuple(results)
 
 
 @dataclass(frozen=True)
@@ -144,6 +162,37 @@ class PunchingLayout:
     spacing: Quantity
     lines: int
     steel_grade: str = ""
+    # Column half widths and inactive faces in slab axes, fixed at design time.
+    half_widths: tuple[Quantity, Quantity] | None = None
+    inactive: tuple[str, ...] = ()
+
+    def centers(self, line: int) -> Iterator[tuple[Quantity, Quantity]]:
+        """Shaft centres on a zero-based peripheral line, measured from O."""
+        if self.half_widths is None or not 0 <= line < self.lines:
+            raise ValueError("Layout geometry and a valid line index are required.")
+        offset: Quantity = self.first + line * self.spacing
+        for axis, count in enumerate((self.legs_x, self.legs_y)):
+            half = self.half_widths[1 - axis]
+            for sign in (-1, 1):
+                if ("+" if sign > 0 else "-") + "xy"[axis] in self.inactive:
+                    continue
+                t: Quantity = sign * (self.half_widths[axis] + offset)
+                for i in range(count):
+                    coord: Quantity = half * ((2 * i - (count - 1)) / (count - 1))
+                    yield (t, coord) if axis == 0 else (coord, t)
+
+    def crosses_edge(self, edges: Mapping[str, Quantity]) -> bool:
+        """Only parallel rails can approach a free edge. Their clearance is constant on all lines."""
+        if not edges:
+            return False
+        assert self.half_widths is not None
+        for face, gap in edges.items():
+            axis = "xy".index(face[1])
+            sign = 1 if face[0] == "+" else -1
+            limit: Quantity = self.half_widths[axis] + gap
+            if any(sign * pt[axis] + self.diameter / 2 > limit for pt in self.centers(0)):
+                return True
+        return False
 
 
 @dataclass(frozen=True)
