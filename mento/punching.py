@@ -12,7 +12,17 @@ from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
-from mento.units import mm, cm, inch
+from mento.units import mm, cm, inch, deg
+from mento.punching_geometry import (
+    PunchingSectionProperties,
+    circular_opening_shadow_angles,
+    column_offset_perimeter,
+    rectangular_opening_shadow_angles,
+    section_properties,
+    segments_of,
+)
+from mento.units import ureg
+
 
 if TYPE_CHECKING:
     from mento.forces import Forces
@@ -371,9 +381,12 @@ class Opening:
     shape : "rectangular" | "circular"
     x : Quantity — x-offset of opening centre from column centroid (+ = right)
     y : Quantity — y-offset of opening centre from column centroid (+ = up)
-    b : Quantity — opening width in x (rectangular only)
-    h : Quantity — opening height in y (rectangular only)
+    b : Quantity — opening width along its local x-axis (rectangular only)
+    h : Quantity — opening height along its local y-axis (rectangular only)
     diameter : Quantity — opening diameter (circular only)
+    rotation : Quantity — counterclockwise rotation of the opening's local axes
+        relative to the global axes, about its own centre. Defaults to 0 degrees.
+        Has no geometric effect on circular openings.
     """
 
     shape: Literal["rectangular", "circular"]
@@ -382,11 +395,45 @@ class Opening:
     b: Quantity = field(default=0 * cm)
     h: Quantity = field(default=0 * cm)
     diameter: Quantity = field(default=0 * cm)
+    rotation: Quantity = field(default_factory=lambda: 0 * deg)
 
     def __post_init__(self) -> None:
         if self.shape not in ("rectangular", "circular"):
             raise ValueError(f"Opening shape must be 'rectangular' or 'circular', got {self.shape!r}")
 
+        if not isinstance(self.rotation, Quantity):
+            raise TypeError("Opening rotation must be an angular Quantity.")
+
+        if not math.isfinite(self.rotation.to("radian").magnitude):
+            raise ValueError("Opening rotation must be finite.")
+
+    def shadow_angles(self) -> Tuple[float, float]:
+        """Return the opening's geometric shadow angles in global radians.
+
+        Convert all lengths to millimetres before calling the float geometry.
+        This does not decide design-code applicability, check overlap with
+        the complete column footprint, or modify any perimeter.
+        """
+        x = float(self.x.to(mm).magnitude)
+        y = float(self.y.to(mm).magnitude)
+
+        if self.shape == "rectangular":
+            return rectangular_opening_shadow_angles(
+                x=x,
+                y=y,
+                b=float(self.b.to(mm).magnitude),
+                h=float(self.h.to(mm).magnitude),
+                rotation=float(self.rotation.to(ureg.radian).magnitude),
+            )
+
+        if self.shape == "circular":
+            return circular_opening_shadow_angles(
+                x=x,
+                y=y,
+                radius=float(self.diameter.to(mm).magnitude) / 2,
+            )
+
+        raise ValueError(f"Unsupported opening shape: {self.shape!r}")
 
 @dataclass
 class Capital:
@@ -498,3 +545,59 @@ class PunchingNode:
             cap = ""
         op = f", openings={n_openings}" if n_openings else ""
         return f"PunchingNode(id={self._id}, {self.column!r}, forces={n_forces}{op}{cap})"
+
+    def interior_section_properties(
+        self,
+        offset: Quantity,
+        *,
+        corner_style: Literal["sharp", "round"] = "sharp",
+        quad_segs: int = 32,
+    ) -> PunchingSectionProperties:
+        """Build an unobstructed interior section using the node's current data.
+
+        The column must be rectangular, with no declared free edges, openings
+        or capital. Offset is an explicit length, not a design-code default.
+        Use slab.d_avg as the effective depth. Return plain floats: lengths
+        in mm, area in mm**2 and J properties in mm**4.
+        This geometric helper does not run or store a punching check.
+        """
+        if self.column.shape != "rectangular":
+            raise NotImplementedError(
+                "Only rectangular columns are supported by this method."
+            )
+
+        if (
+            self.column.position != "interior"
+            or self.column.edge_distance_x is not None
+            or self.column.edge_distance_y is not None
+        ):
+            raise NotImplementedError(
+                "This method requires an interior column without declared free edges."
+            )
+
+        if self.openings:
+            raise NotImplementedError(
+                "Openings are not integrated into this method yet."
+            )
+
+        if self.capital is not None:
+            raise NotImplementedError(
+                "Capitals are not integrated into this method yet."
+            )
+
+        if not isinstance(offset, Quantity) or not offset.check("[length]"):
+            raise TypeError("offset must be a length Quantity.")
+
+        perimeter = column_offset_perimeter(
+            c_x=float(self.column.b.to(mm).magnitude),
+            c_y=float(self.column.h.to(mm).magnitude),
+            offset=float(offset.to(mm).magnitude),
+            corner_style=corner_style,
+            quad_segs=quad_segs,
+        )
+
+        return section_properties(
+            segments=segments_of(perimeter),
+            d=float(self.slab.d_avg.to(mm).magnitude),
+            parts=1,
+        )
