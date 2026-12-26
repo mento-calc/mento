@@ -25,6 +25,12 @@ from the release history and are summaries rather than complete lists.
   vertex, its centroid, `J` and the moments there. `PunchingNode.results`,
   `results_detailed()` and `results_detailed_doc()` show them, in English or Spanish, and
   `plot()` draws them.
+- **Punching reinforcement, placed around the column.** `PunchingNode(reinforcement=...)`
+  takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
+  longitudinal bars in their corners, in strips or in a square grid). `reinforcement_layout()`
+  returns every leg by row, without the ones that do not fit by a free edge or an opening, and
+  `outer_section()` the section past the last row. `data` and `plot()` show it. It is geometry
+  only: no design code checks it yet, and `check()` refuses a node that has it.
 - `WallSupport`: the end or the outer corner of a long wall as a punching support.
 - `Opening(rotation=...)` turns a rectangular opening, in the section and in `plot()`.
 - mento now depends on `shapely`. `import mento` does not load it.

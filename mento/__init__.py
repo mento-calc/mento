@@ -80,6 +80,9 @@ __all__ = [
     "Opening",
     "Capital",
     "PunchingNode",
+    "StudRails",
+    "StirrupStrips",
+    "StirrupGrid",
     "ShearWall",
     "ShearWallSummary",
     "set_language",
@@ -134,6 +137,7 @@ if TYPE_CHECKING:
     from mento.results import DocumentBuilder, Formatter, TablePrinter
     from mento.slab_summary import OneWaySlabSummary
     from mento.punching import Capital, Opening, PunchingNode, PunchingSlab
+    from mento.punching_rebar import StirrupGrid, StirrupStrips, StudRails
     from mento.reports.table_style import TableStyle, get_table_style, set_table_style
     from mento.section_geometry import SectionGeometry
     from mento.settings import BeamSettings
@@ -176,6 +180,9 @@ def __getattr__(name: str) -> object:
         "Opening": "punching",
         "Capital": "punching",
         "PunchingNode": "punching",
+        "StudRails": "punching_rebar",
+        "StirrupStrips": "punching_rebar",
+        "StirrupGrid": "punching_rebar",
         "ShearWall": "shear_wall",
         "ShearWallSummary": "shear_wall_summary",
         "set_language": "i18n",

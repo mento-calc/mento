@@ -101,6 +101,19 @@ def punching_load(force: "Forces") -> "Forces":
     return force
 
 
+def without_reinforcement(node: "PunchingNode") -> "PunchingNode":
+    """Refuse a declared shear reinforcement: the checks do not read it yet.
+
+    The result would be the one of the concrete alone, with nothing to say so.
+    """
+    if node.reinforcement is not None:
+        raise NotImplementedError(
+            "The check with punching reinforcement is not implemented yet: Phase 4 of "
+            "docs/architecture/punching-roadmap.md. PunchingNode.reinforcement_layout() places its legs."
+        )
+    return node
+
+
 def column_support(node: "PunchingNode") -> "PunchingNode":
     """Refuse the end and the corner of a wall, whose rule neither code prints.
 
@@ -268,6 +281,7 @@ def check_punching_ACI_318_19(node: "PunchingNode", force: "Forces") -> Punching
     between its tangents from the centroid of the column, §22.6.4.3.
     """
     column_support(node)
+    without_reinforcement(node)
     punching_load(force)
     concrete = cast("Concrete_ACI_318_19", node.slab.concrete)
     imperial = concrete.is_imperial

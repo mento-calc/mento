@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Callable, Literal, Optional, Tuple
 
 from shapely.affinity import translate
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
 from mento.units import Quantity
 
@@ -15,11 +15,14 @@ from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
 from mento.punching_results import PunchingCheck, PunchingCheckNotRunError, envelope_punching
 from mento.reports import punching as punching_reports
+from mento.punching_rebar import PunchingLayout, PunchingReinforcement, place
 from mento.punching_geometry import (
     NodeSection,
     PunchingPerimeterCandidate,
     PunchingSectionProperties,
+    Segment,
     circular_opening_shadow_angles,
+    enclosing_perimeter_candidates,
     perimeter_candidates_near_edges,
     plan_outline,
     rectangular_opening_shadow_angles,
@@ -491,6 +494,7 @@ class PunchingNode:
     forces : Forces or list[Forces]
     openings : list[Opening], optional
     capital : Capital, optional
+    reinforcement : StudRails, StirrupStrips or StirrupGrid, optional
     """
 
     _last_id: int = 0
@@ -502,6 +506,7 @@ class PunchingNode:
         forces: Forces | list[Forces],
         openings: Optional[list[Opening]] = None,
         capital: Optional[Capital] = None,
+        reinforcement: Optional[PunchingReinforcement] = None,
     ) -> None:
         PunchingNode._last_id += 1
         self._id = PunchingNode._last_id
@@ -510,6 +515,7 @@ class PunchingNode:
         self.forces = forces if isinstance(forces, list) else [forces]
         self.openings = openings if openings is not None else []
         self.capital = capital
+        self.reinforcement = reinforcement
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
         self._checked_forces: Tuple[Forces, ...] = ()
         self._punching_checked = False
@@ -707,12 +713,6 @@ class PunchingNode:
         opening_reach: Optional[Quantity],
     ) -> Optional[NodeSection]:
         """The governing contour in one place, or ``None`` where it leaves the capital."""
-        if opening_reach is not None:
-            if not isinstance(opening_reach, Quantity) or not opening_reach.check("[length]"):
-                raise TypeError("opening_reach must be a length Quantity.")
-            if not _mm(opening_reach) >= 0:
-                raise ValueError("opening_reach must be greater than or equal to zero.")
-
         if isinstance(self.column, WallSupport):
             origin, candidates = self._wall_contour(self.column, offset, corner_style, quad_segs)
         else:
@@ -721,11 +721,25 @@ class PunchingNode:
             if not candidates:
                 return None
 
-        shadows = self._opening_shadows(origin, around, opening_reach)
+        return self._governing_section(
+            around, offset, _mm(self.section_depth(around)), candidates, origin, opening_reach
+        )
+
+    def _governing_section(
+        self,
+        around: Literal["support", "capital", "reinforcement"],
+        offset: float,
+        d: float,
+        candidates: list[PunchingPerimeterCandidate],
+        origin: Tuple[float, float],
+        opening_reach: Optional[Quantity],
+    ) -> NodeSection:
+        """The shortest candidate once the openings are out, with its properties."""
+        seen_from: Literal["support", "capital"] = "capital" if around == "capital" else "support"
+        shadows = self._opening_shadows(origin, seen_from, opening_reach)
         contour, left = shortest_perimeter(candidates, shadows)
         xmin, ymin, xmax, ymax = contour.perimeter.bounds
         perimeter = translate(left, *origin)
-        d = _mm(self.section_depth(around))
         return NodeSection(
             around=around,
             offset=offset,
@@ -736,9 +750,105 @@ class PunchingNode:
                 parts=1 if isinstance(perimeter, LineString) else len(perimeter.geoms),
             ),
             widths=(xmax - xmin, ymax - ymin),
-            loaded=self._loaded_sides(around),
+            loaded=self._loaded_sides(seen_from),
             free_edges=len(contour.reached_edges),
         )
+
+    # ------------------------------------------------------------------
+    # Shear reinforcement — where it goes, no design code
+    # ------------------------------------------------------------------
+
+    def reinforcement_layout(self, *, opening_reach: Optional[Quantity] = None) -> PunchingLayout:
+        """Where every leg of the declared reinforcement goes, as the node is now.
+
+        A leg is left out where the slab ends or an opening is, with the cover
+        of the slab around it, and its hairpin with it.
+
+        Args:
+            opening_reach: as in :meth:`critical_section`; it decides which
+                openings hide legs from the column, and so which are effective.
+
+        Raises:
+            ValueError: the node declares no reinforcement, or no leg fits.
+            NotImplementedError: around a wall or a capital.
+        """
+        rebar = self.reinforcement
+        if rebar is None:
+            raise ValueError("This node has no punching reinforcement: pass reinforcement= to PunchingNode.")
+        if isinstance(self.column, WallSupport) or self.capital is not None:
+            raise NotImplementedError("Punching reinforcement around a wall or a capital is not supported yet.")
+
+        cover = _mm(self.slab.c_c)
+        slab = self._slab_outline(cover)
+        blocked = [opening.outline().buffer(cover) for opening in self.openings]
+        support = self._support_outline()
+
+        def fits(leg: Tuple[float, float]) -> bool:
+            point = Point(leg)
+            return bool(slab.covers(point)) and not any(area.intersects(point) for area in (*blocked, support))
+
+        def bar_ends(bar: Segment) -> list[Segment]:
+            left = LineString(bar).intersection(slab)
+            for area in blocked:
+                left = left.difference(area)
+            pieces = [left] if isinstance(left, LineString) else list(left.geoms)
+            ends = [sorted(piece.coords) for piece in pieces if not piece.is_empty]
+            return [((start[0], start[1]), (end[0], end[1])) for start, *_, end in ends]
+
+        c_x, c_y = self._column_size(self.column)
+        shadows = self._opening_shadows((0.0, 0.0), "support", opening_reach)
+        return place(rebar, (c_x / 2, c_y / 2), fits, bar_ends, shadows)
+
+    def outer_section(
+        self,
+        offset: Callable[[float], float],
+        *,
+        rows: Optional[int] = None,
+        corner_style: Literal["sharp", "round"] = "sharp",
+        quad_segs: int = 32,
+        opening_reach: Optional[Quantity] = None,
+    ) -> NodeSection:
+        """The critical section past the shear reinforcement, as the node is now.
+
+        Straight sides between the outermost legs, all at one distance from
+        them, closed or open towards the free edges: the shortest once the
+        shadows of the openings are out, as in :meth:`critical_section`.
+
+        Args:
+            offset: distance from the outermost legs for the effective depth of
+                the slab. Floats in mm.
+            rows: count only the first ``rows``; all of them by default.
+            corner_style, quad_segs, opening_reach: as in :meth:`critical_section`.
+        """
+        layout = self.reinforcement_layout(opening_reach=opening_reach)
+        if rows is not None and not 1 <= rows <= len(layout.rows):
+            raise ValueError(f"rows must be between 1 and {len(layout.rows)}, got {rows}.")
+        assert isinstance(self.column, Column)
+        d = _mm(self.slab.d_avg)
+        edge_x, edge_y = self._edges(self.column)
+        candidates = enclosing_perimeter_candidates(
+            [leg for row in layout.rows[:rows] for leg in row],
+            self._support_outline(),
+            offset(d),
+            edge_x=edge_x,
+            edge_y=edge_y,
+            corner_style=corner_style,
+            quad_segs=quad_segs,
+        )
+        return self._governing_section("reinforcement", offset(d), d, candidates, (0.0, 0.0), opening_reach)
+
+    @staticmethod
+    def _edges(column: Column) -> Tuple[Optional[float], Optional[float]]:
+        """Coordinates of the free edges, ``None`` where the slab goes on."""
+        x, y = column.edge_distance_x, column.edge_distance_y
+        return None if x is None else _mm(x), None if y is None else _mm(y)
+
+    def _slab_outline(self, inset: float) -> Polygon:
+        """The slab in plan, ``inset`` from its free edges and without end elsewhere."""
+        assert isinstance(self.column, Column)
+        edge_x, edge_y = self._edges(self.column)
+        far = 1e6
+        return box(-far, -far, far if edge_x is None else edge_x - inset, far if edge_y is None else edge_y - inset)
 
     def _loaded_sides(self, around: Literal["support", "capital"]) -> Tuple[float, float]:
         """Sides along x and y of the area the slab sits on."""
@@ -781,8 +891,7 @@ class PunchingNode:
 
         Empty when every contour around the column leaves its capital.
         """
-        edge_x = None if column.edge_distance_x is None else _mm(column.edge_distance_x)
-        edge_y = None if column.edge_distance_y is None else _mm(column.edge_distance_y)
+        edge_x, edge_y = self._edges(column)
         x = y = 0.0
         c_x, c_y = self._column_size(column)
         shape = column.shape
@@ -842,6 +951,11 @@ class PunchingNode:
         reach: Optional[Quantity],
     ) -> list[Tuple[float, float]]:
         """The angles hidden by the openings near enough to count, seen from the origin."""
+        if reach is not None:
+            if not isinstance(reach, Quantity) or not reach.check("[length]"):
+                raise TypeError("opening_reach must be a length Quantity.")
+            if not _mm(reach) >= 0:
+                raise ValueError("opening_reach must be greater than or equal to zero.")
         support = self._support_outline()
         area = support
         if around == "capital" and isinstance(self.column, Column):

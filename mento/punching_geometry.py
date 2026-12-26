@@ -10,8 +10,9 @@ from dataclasses import dataclass, replace
 from math import asin, atan2, cos, hypot, inf, isclose, isfinite, pi, sin, ulp
 from typing import List, Literal, Sequence, Tuple
 from shapely import line_merge
-from shapely.affinity import rotate
-from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
+from shapely.affinity import rotate, translate
+from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, Polygon, box
+from shapely.ops import unary_union
 
 XY = Tuple[float, float]
 Segment = Tuple[XY, XY]
@@ -115,6 +116,8 @@ class NodeSection:
     """One critical section of a node, with what a design code asks about it.
 
     Plain floats in the units of ``properties``: ``PunchingNode`` gives mm.
+    ``offset`` is measured from what the section goes around: the support, its
+    capital, or the outermost legs of the shear reinforcement.
 
     ``widths`` are the overall widths of the contour along x and y before the
     openings take their shadow out: an opening makes a stretch ineffective, it
@@ -125,7 +128,7 @@ class NodeSection:
     when it ends at them, whatever the ``position`` declared for the column.
     """
 
-    around: Literal["support", "capital"]
+    around: Literal["support", "capital", "reinforcement"]
     offset: float
     d: float
     properties: PunchingSectionProperties
@@ -873,6 +876,59 @@ def perimeter_candidates_near_edges(
         return (edge_x is not None and x1 == x2 == edge_x) or (edge_y is not None and y1 == y2 == edge_y)
 
     return [candidate for candidate in candidates if all(is_free(edge) for edge in candidate.reached_edges)]
+
+
+def enclosing_perimeter_candidates(
+    points: Sequence[XY],
+    support: Polygon,
+    offset: float,
+    *,
+    edge_x: float | None = None,
+    edge_y: float | None = None,
+    corner_style: Literal["sharp", "round"] = "sharp",
+    quad_segs: int = 32,
+) -> List[PunchingPerimeterCandidate]:
+    """Generate the contours at a distance from a set of legs and the support they surround.
+
+    Straight sides between the outermost legs, all of them ``offset`` away: the
+    section past the last row of a shear reinforcement. Closed where it fits
+    before the free edges at +x and +y, and open towards them, square to the
+    edge.
+    """
+    if not isfinite(offset) or offset <= 0:
+        raise ValueError("Offset must be finite and greater than zero.")
+    hull = unary_union([support, MultiPoint(list(points))]).convex_hull
+    around = hull.buffer(
+        offset,
+        join_style="mitre" if corner_style == "sharp" else "round",
+        mitre_limit=10,
+        quad_segs=quad_segs,
+    )
+    xmin, ymin, xmax, ymax = around.bounds
+    far = 10 * max(xmax - xmin, ymax - ymin)
+    slab_inside = box(-far, -far, far if edge_x is None else edge_x, far if edge_y is None else edge_y)
+
+    candidates = []
+    for to_x in (False,) if edge_x is None else (False, True):
+        for to_y in (False,) if edge_y is None else (False, True):
+            opened, reached = around, []
+            if edge_x is not None:
+                if to_x:
+                    opened = unary_union([opened, translate(opened, 2 * far, 0)]).convex_hull
+                    reached.append(((edge_x, -far), (edge_x, far)))
+                elif xmax > edge_x:
+                    continue
+            if edge_y is not None:
+                if to_y:
+                    opened = unary_union([opened, translate(opened, 0, 2 * far)]).convex_hull
+                    reached.append(((-far, edge_y), (far, edge_y)))
+                elif ymax > edge_y:
+                    continue
+            contour = LineString(opened.exterior.coords)
+            if reached:
+                contour = line_merge(contour.intersection(slab_inside))
+            candidates.append(PunchingPerimeterCandidate(perimeter=contour, reached_edges=tuple(reached)))
+    return candidates
 
 
 def wall_end_perimeter(

@@ -1,9 +1,10 @@
 # Punching shear — module roadmap
 
 Status: **accepted** (2026-09-06); Phase 1 done the same day, the geometry of Phase 3 on
-2026-12-26, ahead of the equations, and the checker around those of ACI the same day. Supersedes the eight-phase
-plan drafted in August 2026, which was written against the pre-migration architecture and
-is no longer buildable as written.
+2026-12-26, ahead of the equations, with the checker around those of ACI and the placement of
+the reinforcement (Phase 4) the same day. Supersedes the eight-phase plan drafted in August
+2026, which was written against the pre-migration architecture and is no longer buildable as
+written.
 
 Companion documents: [`ROADMAP.md`](ROADMAP.md) (Phases 0–4, all done) and
 [`adr/`](adr/) — in particular [ADR-0001](adr/0001-immutable-result-dataclasses.md),
@@ -400,9 +401,28 @@ amount, and the centroid has its own tests (`tests/elements/test_punching_sectio
 
 ### Phase 4 — Shear reinforcement design
 
-Closed stirrups and headed studs; ACI §22.6.6 / §22.6.7 upper limits, `A_v` per
-perimeter, iteration outward until an unreinforced perimeter passes, `s_r ≤ 0.5d`,
-`s_t ≤ 2d`. Returns a `PunchingDesign` frozen result.
+**Placement done 2026-12-26**, with no design code in it (`mento/punching_rebar.py`):
+
+- `PunchingNode(reinforcement=...)` takes `StudRails`, `StirrupStrips` or `StirrupGrid`. The
+  first is the usual practice with ACI in the United States; hairpin stirrups with
+  longitudinal bars in their corners, in strips or in a square grid, the one with CIRSOC and
+  Eurocode. There is no circular or diagonal arrangement of stirrups, on purpose: it is not
+  practical to tie. Around a circular column all three follow the square that encloses it.
+- `node.reinforcement_layout()` returns every leg by row, the hairpins or rails, and the
+  longitudinal bars. A leg is dropped where the slab ends or an opening is, its hairpin with
+  it, and the ones an opening hides from the column are kept apart as not effective.
+- `node.outer_section(offset)` is the section past the last row, or past any earlier one.
+- `layout.top_bars_area(...)` gives the longitudinal bars that cross a section whole. They
+  count as flexural reinforcement of the slab: ρ_l in EN, `A_s,min` of §8.6.1.2 in ACI.
+
+Both checkers refuse a node with reinforcement: a result for the concrete alone would look
+like the reinforced one. **Left**: the equations of each code, the limits on `s_0`, `s` and
+the distance between legs, reinforcement around a wall or a capital, and lengths and weights,
+which need the hook of each code.
+
+What is left, in the terms of ACI: closed stirrups and headed studs; §22.6.6 / §22.6.7
+upper limits, `A_v` per perimeter, iteration outward until an unreinforced perimeter passes,
+`s_r ≤ 0.5d`, `s_t ≤ 2d`. Returns a `PunchingDesign` frozen result.
 
 ### Phase 5 — EN 1992-1-1 check and design
 

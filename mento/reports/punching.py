@@ -24,6 +24,7 @@ from mento.codes.registry import design_code
 from mento.column import Column, WallSupport
 from mento.i18n import get_language, translate
 from mento.precompute import shown, unit_label
+from mento.punching_rebar import PunchingReinforcement, StirrupStrips, StudRails
 from mento.punching_results import governing_check
 from mento.results import DocumentBuilder, Formatter, TablePrinter
 from mento.units import Quantity, cm, inch
@@ -158,6 +159,27 @@ def _support_label(support: Column | WallSupport, imperial: bool) -> str:
     return label
 
 
+def _reinforcement_label(rebar: PunchingReinforcement, imperial: bool) -> str:
+    """The shear reinforcement as declared: kind, rows, spacing and longitudinal bars."""
+    bar = f"Ø{_diameter(rebar.d_b, imperial)}"
+    if isinstance(rebar, StudRails):
+        kind = f"studs {bar} on rails, {rebar.rails_x} at each face along x and {rebar.rails_y} along y"
+    elif isinstance(rebar, StirrupStrips):
+        kind = f"stirrups {bar} in strips, {rebar.legs_x} legs per row along x and {rebar.legs_y} along y"
+    else:
+        kind = f"stirrups {bar} in a square grid"
+    label = (
+        f"Punching reinforcement: {kind}; {rebar.n} rows every {_length(rebar.s, imperial)}, "
+        f"the first at {_length(rebar.s_0, imperial)}."
+    )
+    if not isinstance(rebar, StudRails) and rebar.d_b_long is not None and rebar.l_long is not None:
+        label += (
+            f" Longitudinal bars Ø{_diameter(rebar.d_b_long, imperial)}, the top ones "
+            f"{_length(rebar.l_long, imperial)} past the column."
+        )
+    return label
+
+
 def node_data(self: "PunchingNode") -> None:
     """The slab, the column or wall it sits on, and the forces at the node.
 
@@ -178,6 +200,8 @@ def node_data(self: "PunchingNode") -> None:
 
     _show(header)
     slab_data(self.slab)
+    if self.reinforcement is not None:
+        _show(_reinforcement_label(self.reinforcement, imperial))
     _show("Forces:\n\n" + _forces_label(self))
     return None
 

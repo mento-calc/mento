@@ -35,6 +35,32 @@ def _wall_rectangles(wall: WallSupport, extent: float) -> list[tuple[float, floa
     return [(-extent, -b, extent, b), (-b, -extent, b, extent - b)]
 
 
+def _draw_reinforcement(node: "PunchingNode", ax: Any) -> None:
+    """The legs, the hairpins or rails that join them and the longitudinal bars."""
+    layout = node.reinforcement_layout()
+
+    def line(a: tuple[float, float], b: tuple[float, float], **style: Any) -> None:
+        ax.plot([a[0] / 10, b[0] / 10], [a[1] / 10, b[1] / 10], solid_capstyle="round", zorder=5, **style)
+
+    for number, bar in enumerate(bar for bar in layout.bars if bar.layer == "top"):
+        line(bar.start, bar.end, color="#6b8fb3", linewidth=0.8, label="Longitudinal bars" if number == 0 else None)
+    for a, b in layout.links:
+        line(a, b, color="#1f4e79", linewidth=2)
+    for a, b in layout.rails:
+        line(a, b, color="#8c8c8c", linewidth=4)
+    legs = [leg for row in layout.rows for leg in row]
+    ax.plot(
+        [x / 10 for x, _ in legs],
+        [y / 10 for _, y in legs],
+        marker="o",
+        markersize=4.5,
+        color="#1f4e79",
+        linestyle="none",
+        label="Studs" if layout.rails else "Stirrup legs",
+        zorder=6,
+    )
+
+
 def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
     """The sections of the governing combination, the one that governs in red, as they were checked."""
     check = envelope_punching(node.punching_checks)
@@ -64,7 +90,7 @@ def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
 
 
 def plot_punching_node(self: "PunchingNode") -> None:
-    """Plan view: column or wall, capital, openings and free edges.
+    """Plan view: column or wall, capital, openings, free edges and shear reinforcement.
 
     Once ``check()`` has run, also the critical sections of the combination
     that governs, with the point of the largest stress.
@@ -239,6 +265,8 @@ def plot_punching_node(self: "PunchingNode") -> None:
                 zorder=6,
             )
 
+    if self.reinforcement is not None:
+        _draw_reinforcement(self, ax)
     if self._punching_checked:
         _draw_critical_sections(self, ax)
 

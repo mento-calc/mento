@@ -84,8 +84,8 @@ class PunchingPoint:
 class PunchingSectionCheck:
     """One critical section under one combination.
 
-    ``around`` is what the section goes around, the support or its capital, and
-    ``offset`` how far from it. ``b_x`` and ``b_y`` are its overall widths with
+    ``around`` is what the section goes around -- the support, its capital or the
+    last row of the shear reinforcement -- and ``offset`` how far from it. ``b_x`` and ``b_y`` are its overall widths with
     the openings ignored, and ``free_edges`` how many free edges of the slab it
     runs to. ``x_g`` and ``y_g`` place its centroid from the axis of the
     column. ``J_x`` belongs to ``M_x`` and ``J_y`` to ``M_y``; ``J_xy`` is zero
@@ -100,7 +100,7 @@ class PunchingSectionCheck:
     leave, with the stress at every vertex; the stress is linear in between.
     """
 
-    around: Literal["support", "capital"]
+    around: Literal["support", "capital", "reinforcement"]
     offset: Quantity
     d: Quantity
     b_0: Quantity

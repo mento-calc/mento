@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mento.codes.ACI_318_19_punching import punching_load, supported_geometry
+from mento.codes.ACI_318_19_punching import punching_load, supported_geometry, without_reinforcement
 from mento.punching_results import PunchingCheck
 
 if TYPE_CHECKING:
@@ -47,6 +47,7 @@ def check_punching_EN_1992_2004(node: "PunchingNode", force: "Forces") -> Punchi
     eq. (6.47), and β for the eccentricity of the transfer from §6.4.3.
     """
     supported_geometry(node)
+    without_reinforcement(node)
     declared_reinforcement(node)
     punching_load(force)
     raise NotImplementedError(
