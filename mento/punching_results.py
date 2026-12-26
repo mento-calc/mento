@@ -1,11 +1,12 @@
-"""Public, read-only result of a punching shear check.
+"""Public, read-only results of the local slab-column connection check.
 
 The counterpart of :mod:`mento.design_results` for a slab-column connection.
-A check returns one of these per load combination and an envelope across them,
-rather than a DataFrame: the tables are presentation and are built in
-:mod:`mento.reports.punching` from these values (ADR-0001, ADR-0004)::
+A connection collects the applicable requirements across load combinations.
+The unreinforced shear envelope remains available separately::
 
-    governing = node.check()
+    result = node.check()
+    result.status, result.governing
+    governing = result.shear
 
     governing.DCR
     governing.v_u        # design shear stress on the critical perimeter
@@ -26,16 +27,13 @@ This module  ACI 318-19 / CIRSOC 201-25    EN 1992-1-1:2004
 ``v_c``      ``φv_c`` (§22.6.5)             ``v_Rd,c`` (eq. 6.47)
 ===========  ============================  ==============================
 
-The field set is deliberately the intersection that both codes report and that
-an engineer reads off a check. Phase 2 may add to it as the equations land --
-mento is pre-1.0 and ADR-0003 allows that -- but nothing here is expected to
-change meaning.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
-from typing import Optional, Sequence, Iterator, Mapping
+from typing import Literal, Optional, Sequence, Iterator, Mapping
 
 from mento.units import Quantity
 
@@ -95,6 +93,31 @@ class PunchingSection:
     # Signed stress derivatives in slab x and y about the centroid.
     stress_gradient: tuple[Quantity, Quantity] | None = None
 
+    @property
+    def flexural_moments(self) -> tuple[Quantity, Quantity]:
+        """Signed M − M_shear about slab x and y, including transverse transfer.
+
+        gamma_v acts in the calculation axes. Rotate the vector back *before*
+        assigning it to the slab reinforcement. Equal shares need no rotation.
+        """
+        x, y = self.M_x_G, self.M_y_G
+        gx, gy = self.gamma_v
+        if self.angle == 0 or gx == gy:
+            return (1 - gx) * x, (1 - gy) * y
+        c, s = math.cos(self.angle), math.sin(self.angle)
+        vx: Quantity = gx * (c * x + s * y)
+        vy: Quantity = gy * (-s * x + c * y)
+        return x - (c * vx - s * vy), y - (s * vx + c * vy)
+
+    @property
+    def flexural_fractions(self) -> tuple[float | None, float | None]:
+        """Component ratios in slab axes. Undefined for zero M and never clipped."""
+        x, y = self.flexural_moments
+        return (
+            float(x / self.M_x_G) if self.M_x_G.magnitude else None,
+            float(y / self.M_y_G) if self.M_y_G.magnitude else None,
+        )
+
 
 @dataclass(frozen=True)
 class PunchingCheck:
@@ -145,6 +168,64 @@ class PunchingComparison:
     def different_outcome(self) -> bool:
         """Compare full precision, even when both displayed ratios round to one."""
         return (self.slab_axes.DCR > 1.0) != (self.principal_axes.DCR > 1.0)
+
+
+RequirementStatus = Literal["pass", "fail", "incomplete", "not_applicable"]
+
+
+@dataclass(frozen=True)
+class PunchingRequirement:
+    """One local check. load_index is zero-based and independent of the label.
+
+    Direction denotes the moment axis for signed flexural demand and the
+    bar direction for steel areas. DCR compares magnitudes at full precision.
+    """
+
+    name: str
+    clause: str
+    status: RequirementStatus
+    reason: str | None = None
+    demand: Quantity | None = None
+    capacity: Quantity | None = None
+    DCR: float | None = None
+    load_index: int | None = None
+    direction: Literal["x", "y"] | None = None
+
+    @classmethod
+    def for_shear(cls, check: PunchingCheck, clause: str = "") -> PunchingRequirement:
+        """Use the resistance and demand from the same shear check."""
+        return cls(
+            "shear_stress",
+            clause,
+            "fail" if check.DCR > 1 else "pass",
+            demand=check.v_u,
+            capacity=check.v_c,
+            DCR=check.DCR,
+            load_index=check.load_index,
+        )
+
+
+@dataclass(frozen=True)
+class PunchingConnection:
+    """Local shear, transfer flexure and strip steel only, before shear reinforcement."""
+
+    status: RequirementStatus
+    governing: PunchingRequirement
+    requirements: tuple[PunchingRequirement, ...]
+    shear: PunchingCheck | None
+    method: str | None
+    comparison: PunchingComparison | None = None
+
+    @classmethod
+    def from_checks(cls, shear: PunchingCheck, requirements: tuple[PunchingRequirement, ...]) -> PunchingConnection:
+        """Failures outrank missing data. Equal ratios keep input order."""
+        rank = {"fail": 2, "incomplete": 1, "pass": 0}
+        applicable = [r for r in requirements if r.status != "not_applicable"]
+        if not applicable:
+            raise ValueError("A connection needs at least one applicable requirement.")
+        governing = max(applicable, key=lambda r: (rank[r.status], r.DCR if r.DCR is not None else -1.0))
+        method = shear.section.method if shear.section is not None else None
+        return cls(governing.status, governing, requirements, shear, method)
 
 
 @dataclass(frozen=True)

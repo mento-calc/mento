@@ -250,7 +250,8 @@ class PunchingReport:
 
     def check(self, node: PunchingNode, *, compare: bool = False, source: str = "") -> None:
         n = copy(node)
-        r = n.check()
+        r = n.check().shear
+        assert r is not None
         p = r.section
         assert p
         length, force, moment, stress, pressure = _units(n)

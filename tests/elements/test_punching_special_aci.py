@@ -37,8 +37,8 @@ def circle(x, y=0, r=10):
 
 @pytest.mark.parametrize("op", [circle(130), circle(131), box(130), box(-130), box(90, 110), circle(140, 60)])
 def test_at_or_beyond_four_h(steel, op):
-    regular = node(steel).check()
-    r = node(steel, [op]).check()
+    regular = node(steel).check().shear
+    r = node(steel, [op]).check().shear
     assert not r.section.active_openings
     assert r.b_0 == regular.b_0
     assert r.DCR == pytest.approx(regular.DCR, abs=1e-13)
@@ -46,13 +46,13 @@ def test_at_or_beyond_four_h(steel, op):
 
 @pytest.mark.parametrize("op", [circle(129.999), box(129.999), box(89.99, 110)])
 def test_strict_shortest_distance_not_to_centre(steel, op):
-    r = node(steel, [op]).check()
+    r = node(steel, [op]).check().shear
     assert r.section.active_openings == (1,)
     assert r.b_0.magnitude < 2400
 
 
 def test_asymmetric_redistribution(steel):
-    r = node(steel, [box(80, 0, 40)]).check()
+    r = node(steel, [box(80, 0, 40)]).check().shear
     sec = r.section
     assert r.b_0.magnitude == pytest.approx(2300)
     assert sec.centroid[0].magnitude == pytest.approx(-300 * 100 / 2300)
@@ -66,7 +66,7 @@ def test_asymmetric_redistribution(steel):
 
 
 def test_tensor_off_axis_and_multiple_cuts(steel):
-    r = node(steel, [circle(100, 0, 20), circle(100, 25, 12), box(0, 90, 40), box(0, 95, 10, 10)]).check()
+    r = node(steel, [circle(100, 0, 20), circle(100, 25, 12), box(0, 90, 40), box(0, 95, 10, 10)]).check().shear
     assert r.b_0.magnitude == pytest.approx(2400 - 324.73, abs=0.005)
     assert r.section.method == "coupled_tensor"
     assert r.section.J_xy_slab.magnitude != 0
@@ -83,7 +83,7 @@ def test_tensor_off_axis_and_multiple_cuts(steel):
 
 def test_uniform_pressure_only_on_real_area(steel):
     f = PunchingForces(label="Q", V_z=500 * kN, q_u=0.01 * MPa)
-    r = node(steel, [circle(30, 0, 5), circle(30, 0, 5)], forces=f).check()
+    r = node(steel, [circle(30, 0, 5), circle(30, 0, 5)], forces=f).check().shear
     z = r.section
     hole = math.pi * 50**2 / 2
     assert z.pressure_area.magnitude == pytest.approx(360000 - hole)
@@ -96,7 +96,7 @@ def test_uniform_pressure_only_on_real_area(steel):
 
 @pytest.mark.parametrize("width,governs", [(1000, "shear_cap"), (2000, "column")])
 def test_two_levels_by_hand(steel, width, governs):
-    r = node(steel, cap=Capital(width * mm, width * mm, 200 * mm)).check()
+    r = node(steel, cap=Capital(width * mm, width * mm, 200 * mm)).check().shear
     inside, outside = r.section_checks
     assert r.section.reference == governs
     assert inside.d.magnitude == 400 and outside.d.magnitude == 200
@@ -112,7 +112,7 @@ def test_two_levels_by_hand(steel, width, governs):
 def test_drop_dimensions_and_clear_old_snapshot(steel):
     cap = Capital(2000 * mm, 1800 * mm, 62.5 * mm, kind="drop_panel", span_x=6000 * mm, span_y=5400 * mm)
     n = node(steel, cap=cap)
-    r = n.check()
+    r = n.check().shear
     assert r.section_checks[1].section.reference == "drop_panel"
     assert r.section_checks[1].section.beta == pytest.approx(2 / 1.8)
     n.capital = replace(cap, span_x=6001 * mm)
@@ -129,7 +129,7 @@ def test_cap_with_combined_holes_and_loads(steel):
     f = PunchingForces(label="V", V_z=500 * kN, q_u=0.005 * MPa)
     g = PunchingForces(label="M", V_z=450 * kN, M_x=140 * kNm)
     n = node(steel, [box(88)], Capital(100 * cm, 100 * cm, 20 * cm), forces=[f, g])
-    r = n.check()
+    r = n.check().shear
     assert len(n.punching_checks) == 2
     a, b = n.punching_checks[0].section_checks
     assert a.b_0.magnitude == pytest.approx(3200 - 800 * 100 / 780)
@@ -155,7 +155,7 @@ def test_clipped_corner_both_methods(steel, sx, sy):
 
 def test_edge_notch_and_guard_against_unsafe_design(steel):
     n = node(steel, [circle(100)], edges={"-y": 0 * mm})
-    r = n.check()
+    r = n.check().shear
     assert r.section.edges == ("-y",)
     assert r.section.gross_length.magnitude == pytest.approx(1600)
     with pytest.raises(NotImplementedError, match="layout"):
@@ -188,6 +188,6 @@ def test_imperial_mixed_units(steel):
         PunchingForces(label="US", V_z=100 * kip),
         openings=[Opening("rectangular", 762 * mm, 0 * mm, b=10 * inch, h=10 * inch)],
     )
-    r = n.check()
+    r = n.check().shear
     assert r.b_0.to("inch").magnitude == pytest.approx(96 - 24 / 5)
     assert r.v_c.to("psi").magnitude == pytest.approx(0.75 * 4 * math.sqrt(4000))

@@ -31,7 +31,7 @@ def joint(steel, cls=CIR, b=400, h=400, depth=200, fc=25 * MPa, v=500, column=No
 )
 @pytest.mark.parametrize("cls", [CIR, ACI])
 def test_full_rows_and_control(steel, b, h, d, row, cls):
-    r = joint(steel, cls, b, h, d).check()
+    r = joint(steel, cls, b, h, d).check().shear
     sec = r.section
     beta = max(b, h) / min(b, h)
     length = 2 * (b + h + 2 * d)
@@ -53,20 +53,20 @@ def test_full_rows_and_control(steel, b, h, d, row, cls):
 
 @pytest.mark.parametrize("cls,b", [(CIR, 637.5), (ACI, 618.75)])
 def test_ab_tie(steel, cls, b):
-    assert joint(steel, cls, b, 300).check().section.governing_rows == ("a", "b")
+    assert joint(steel, cls, b, 300).check().shear.section.governing_rows == ("a", "b")
 
 
 def test_change_of_control_close_to_transition(steel):
-    assert joint(steel, ACI, 630, 300).check().section.governing_rows == ("b",)
-    assert joint(steel, CIR, 630, 300).check().section.governing_rows == ("a",)
-    assert joint(steel, ACI, 825, 825).check().section.governing_rows == ("a",)
-    assert joint(steel, CIR, 825, 825).check().section.governing_rows == ("c",)
+    assert joint(steel, ACI, 630, 300).check().shear.section.governing_rows == ("b",)
+    assert joint(steel, CIR, 630, 300).check().shear.section.governing_rows == ("a",)
+    assert joint(steel, ACI, 825, 825).check().shear.section.governing_rows == ("a",)
+    assert joint(steel, CIR, 825, 825).check().shear.section.governing_rows == ("c",)
 
 
 @pytest.mark.parametrize("b,h,v,exceeds_aci", [(900, 300, 676, True), (1200, 1200, 1208, False)])
 def test_opposite_directions_across_one(steel, b, h, v, exceeds_aci):
-    a = joint(steel, ACI, b, h, v=v).check()
-    c = joint(steel, CIR, b, h, v=v).check()
+    a = joint(steel, ACI, b, h, v=v).check().shear
+    c = joint(steel, CIR, b, h, v=v).check().shear
     assert a.v_u == c.v_u and a.section.J == c.section.J
     assert (a.DCR > 1) == exceeds_aci and (c.DCR > 1) != exceeds_aci
 
@@ -85,7 +85,7 @@ def test_opposite_directions_across_one(steel, b, h, v, exceeds_aci):
 def test_minimum_material_strength(steel, cls, fc, permitted):
     n = joint(steel, cls, fc=fc)
     if permitted:
-        assert n.check().DCR > 0
+        assert n.check().shear.DCR > 0
     else:
         with pytest.raises(ValueError, match="19.2.1.1"):
             n.check()
@@ -104,7 +104,7 @@ def test_metric_boundary(steel):
         column=Column("rectangular", 12 * inch, 24 * inch),
         load=PunchingForces(label="mixed", V_z=100 * kip),
     )
-    r = n.check()
+    r = n.check().shear
     assert r.b_0.magnitude == pytest.approx(2 * (36 * 25.4 + 400))
     assert r.section.edition == "CIRSOC 201-25"
 
@@ -116,7 +116,9 @@ def test_actions_numerically_independent_of_strength(steel, edges, alpha, method
         PunchingForces(label="A", V_z=310 * kN),
         PunchingForces(label="B", V_z=430 * kN, M_x=62 * kNm, M_y=-39 * kNm, q_u=10 * kPa),
     ]
-    a, c = [joint(steel, cls, 1200, 1200, edges=edges, corner_method=method, load=loads).check() for cls in (ACI, CIR)]
+    a, c = [
+        joint(steel, cls, 1200, 1200, edges=edges, corner_method=method, load=loads).check().shear for cls in (ACI, CIR)
+    ]
     assert a.combination == c.combination
     assert c.section.alpha_s == alpha
     assert a.section.vertex_stresses == c.section.vertex_stresses
@@ -127,7 +129,7 @@ def test_actions_numerically_independent_of_strength(steel, edges, alpha, method
 
 @pytest.mark.parametrize("model", ["circular_arc", "equivalent_square"])
 def test_circle_branch(steel, model):
-    c = joint(steel, column=Column("circular", 150 * cm), column_model=model).check()
+    c = joint(steel, column=Column("circular", 150 * cm), column_model=model).check().shear
     assert c.section.column_model == model and c.section.governing_rows == ("c",)
     assert c.v_c.magnitude == pytest.approx(0.75 * 5 * 0.083 * (2 + 40 * 200 / c.b_0.magnitude))
 
@@ -138,7 +140,7 @@ def test_non_governing_level_keeps_code_and_local_size(steel):
         capital=Capital(180 * cm, 180 * cm, 20 * cm),
         openings=[Opening("circular", 100 * cm, 0 * cm, diameter=15 * cm)],
     )
-    r = n.check()
+    r = n.check().shear
     assert len(r.section_checks) == 2
     for a in r.section_checks:
         p = a.section
@@ -221,7 +223,7 @@ def test_registry_report(steel, monkeypatch):
     messages = []
     monkeypatch.setattr("mento.reports.punching._show", messages.append)
     n = joint(steel, CIR, 900, 300, v=800)
-    show_check(n.check())
+    show_check(n.check().shear)
     show_design(n.design(system="stirrups", diameter=10 * mm, f_yt=420 * MPa, lines=2))
     lines = " ".join(messages)
     for expected in ["CIRSOC 201-25", "22.6.5.2", "22.6.6.1", "ADN 420", "Governing b"]:

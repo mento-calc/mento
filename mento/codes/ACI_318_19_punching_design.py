@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import copy
 import math
 from typing import TYPE_CHECKING, cast
 
@@ -77,8 +76,7 @@ def design_punching_ACI_318_19(
     _count(max_lines, 1, "max_lines")
     if lines is not None:
         _count(lines, 1, "lines")
-    trial_node = copy(node)
-    bare = trial_node.check()
+    bare = envelope_punching(node._shear_checks())
     section = bare.section
     assert section is not None
     d = float(bare.d.to(L).magnitude)

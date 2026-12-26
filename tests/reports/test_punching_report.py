@@ -60,7 +60,7 @@ def test_corner_lines_include_both_extrema(steel, x, y):
 @pytest.mark.parametrize("edges", [None, {"+y": 0 * mm}, {"-x": 0 * mm, "+y": 0 * mm}])
 def test_arc_length_and_oblique_maximum(steel, edges):
     n = node(steel, circular=True, edges=edges)
-    r = n.check()
+    r = n.check().shear
     parts = _paths(r)
     assert parts[-1][2][-1] == pytest.approx(r.b_0.magnitude)
     if not edges:
@@ -72,7 +72,7 @@ def test_arc_length_and_oblique_maximum(steel, edges):
 def test_holes_do_not_bridge_gaps(steel):
     holes = [Opening("rectangular", x * cm, 0 * mm, b=40 * cm, h=20 * cm) for x in (-80, 80)]
     n = node(steel, openings=holes)
-    r = n.check()
+    r = n.check().shear
     assert len(_paths(r)) == 6
     curves = [
         line for line in n.plot_results().axes[1].lines if line.get_color() == "#00796f" and len(line.get_xdata()) > 1
@@ -83,7 +83,7 @@ def test_holes_do_not_bridge_gaps(steel):
 
 def test_inconsistent_results_are_rejected(steel):
     n = node(steel)
-    r = n.check()
+    r = n.check().shear
     with pytest.raises(ValueError, match="length"):
         plot_check(n, replace(r, b_0=r.b_0 * 1.05))
     damaged = replace(r.section, stress_gradient=(0 * r.section.stress_gradient[0], 0 * r.section.stress_gradient[1]))
@@ -92,7 +92,7 @@ def test_inconsistent_results_are_rejected(steel):
     with pytest.raises(ValueError, match="Peak"):
         plot_check(n, replace(r, v_u=r.v_u * 0.5))
     with pytest.raises(ValueError, match="different governing sections"):
-        plot_check(n, r, other=node(steel, edges={"+x": 0 * mm}).check())
+        plot_check(n, r, other=node(steel, edges={"+x": 0 * mm}).check().shear)
     with pytest.raises(ValueError, match="comparison or"):
         n.plot_results(compare=True, design_options={})
 
@@ -100,7 +100,7 @@ def test_inconsistent_results_are_rejected(steel):
 @pytest.mark.parametrize("metric,cirsoc,unit", [(False, False, "psi"), (True, False, "MPa"), (True, True, "MPa")])
 def test_word_equations_tables_and_figures(steel, tmp_path, metric, cirsoc, unit):
     n = node(steel, metric=metric, cirsoc=cirsoc, edges={"-x": 0 * mm, "+y": 0 * mm})
-    r = n.check()
+    r = n.check().shear
     original = n.punching_checks
     path = n.punching_results_detailed_doc(tmp_path / "memo.docx", title="Revisión", compare=True)
     assert n.punching_checks is original

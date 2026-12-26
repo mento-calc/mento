@@ -543,7 +543,7 @@ class TestPunchingNode:
 
     def test_check_interior_area(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        result = node.check()
+        result = node.check().shear
         assert result.b_0.to("mm").magnitude == pytest.approx(2440)
         assert result.v_u.to("MPa").magnitude == pytest.approx(500000 / (2440 * 210))
 
@@ -779,7 +779,7 @@ class TestPunchingCheckWiring:
 
     def test_aci_check_reaches_the_resistance(self, slab, col_interior, f1):
         node = PunchingNode(slab=slab, column=col_interior, forces=f1)
-        result = node.check()
+        result = node.check().shear
         assert result.v_c.to("MPa").magnitude == pytest.approx(0.75 * 0.33 * 5)
         assert result.DCR == pytest.approx(500000 / (2440 * 210 * 1.2375))
 
@@ -807,18 +807,18 @@ class TestPunchingCheckWiring:
     def test_aci_does_not_need_rho(self, bare_slab, col_interior, f1):
         """ACI's v_c never reads rho, so an undeclared one must not block the check."""
         node = PunchingNode(slab=bare_slab, column=col_interior, forces=f1)
-        assert node.check().d.to("mm").magnitude == pytest.approx(209.0)
+        assert node.check().shear.d.to("mm").magnitude == pytest.approx(209.0)
 
     def test_capital_uses_two_sections(self, slab, col_interior, f1):
         cap = Capital(b=100 * cm, h=100 * cm, thickness=25 * cm)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1, capital=cap)
-        result = node.check()
+        result = node.check().shear
         assert [r.section.reference for r in result.section_checks] == ["column", "shear_cap"]
 
     def test_opening_reduces_resisting_perimeter(self, slab, col_interior, f1):
         op = Opening(shape="rectangular", x=60 * cm, y=0 * cm, b=40 * cm, h=40 * cm)
         node = PunchingNode(slab=slab, column=col_interior, forces=f1, openings=[op])
-        result = node.check()
+        result = node.check().shear
         assert result.b_0 < result.section.gross_length
 
     def test_the_node_keeps_every_combination_and_returns_their_envelope(self, slab, col_interior, monkeypatch):
@@ -840,7 +840,7 @@ class TestPunchingCheckWiring:
         fb = PunchingForces(label="b", V_z=900 * kN)
         node = PunchingNode(slab=slab, column=col_interior, forces=[fa, fb])
 
-        envelope = node.check()
+        envelope = node.check().shear
         assert envelope.DCR == pytest.approx(0.90)
         assert [c.label for c in node.punching_checks] == ["a", "b"]
 
@@ -926,10 +926,10 @@ def test_rechecking_after_edit_matches_new_slab(conc_aci, steel):
         return PunchingNode(slab, Column("rectangular", 400 * mm, 400 * mm), PunchingForces(label="U", V_z=560 * kN))
 
     n = make(25)
-    assert n.check().DCR == pytest.approx(0.8888311)
+    assert n.check().shear.DCR == pytest.approx(0.8888311)
     n.slab.c_c = 55 * mm
-    assert n.check().DCR == pytest.approx(1.0915691)
-    assert n.check().DCR == pytest.approx(make(55).check().DCR)
+    assert n.check().shear.DCR == pytest.approx(1.0915691)
+    assert n.check().shear.DCR == pytest.approx(make(55).check().shear.DCR)
     n.slab.h = 260 * mm
     n.slab.outer_direction = "y"
     assert n.slab.d_x == 181 * mm and n.slab.d_y == 197 * mm
@@ -967,7 +967,7 @@ def test_duplicate_labels_and_geometry_preparation(slab, col_interior):
     op = Opening("rectangular", 60 * cm, 0 * cm, b=40 * cm, h=40 * cm)
     n = PunchingNode(slab, col_interior, forces, openings=[op])
     with patch.object(engine, "special_sections", wraps=engine.special_sections) as prepare:
-        r = n.check()
+        r = n.check().shear
         assert prepare.call_count == 1
         assert r.load_index == 1 and r.combination == "#2 U"
         assert n.punching_checks[0].label == "U"

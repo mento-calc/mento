@@ -59,7 +59,7 @@ def test_chords_converge_from_below():
 @pytest.mark.parametrize("mx,my", [(30, 40), (-40, 30), (-30, -40), (40, -30), (50, 0), (0, 50)])
 def test_peak_of_affine_field_on_circle(steel, mx, my):
     f = PunchingForces(label="Q", V_z=500 * kN, M_x=mx * kNm, M_y=my * kNm, q_u=0.01 * MPa)
-    r = node(steel, force=f).check()
+    r = node(steel, force=f).check().shear
     p = r.section
     j = 200 * math.pi * 300**3 + 200**3 * math.pi * 300 / 12
     direct = (500000 - 0.01 * math.pi * 300**2) / (math.tau * 300 * 200)
@@ -73,7 +73,7 @@ def test_peak_of_affine_field_on_circle(steel, mx, my):
 
 @pytest.mark.parametrize("k", ["+x", "-x", "+y", "-y"])
 def test_semicircle_and_two_legs(steel, k):
-    r = node(steel, edges={k: 20 * mm}).check()
+    r = node(steel, edges={k: 20 * mm}).check().shear
     p = r.section
     assert r.b_0.magnitude == pytest.approx(math.pi * 300 + 440)
     assert p.pressure_area.magnitude == pytest.approx(math.pi * 300**2 / 2 + 440 * 300)
@@ -91,7 +91,7 @@ def test_reflections_with_biaxial_moments(steel, sx, sy, method):
     def solve(x, y):
         edges = {("+" if x > 0 else "-") + "x": 0 * cm, ("+" if y > 0 else "-") + "y": 30 * mm}
         f = PunchingForces(label="ELU", V_z=420 * kN, M_x=65 * y * kNm, M_y=32 * x * kNm, q_u=0.006 * MPa)
-        return node(steel, edges=edges, method=method, force=f).check()
+        return node(steel, edges=edges, method=method, force=f).check().shear
 
     r = solve(sx, sy)
     p = r.section
@@ -105,9 +105,9 @@ def test_reflections_with_biaxial_moments(steel, sx, sy, method):
 
 
 def test_free_edge_choice_and_tie(steel):
-    r = node(steel, edges={"+y": 400 * mm}).check()
+    r = node(steel, edges={"+y": 400 * mm}).check().shear
     assert not r.section.edges and len(r.section.candidate_lengths) == 2
-    r = node(steel, edges={"+y": (math.pi * 150 - 200) * mm}).check()
+    r = node(steel, edges={"+y": (math.pi * 150 - 200) * mm}).check().shear
     assert len(r.section_checks) == 2
     assert r.DCR == max(s.DCR for s in r.section_checks)
 
@@ -117,15 +117,19 @@ def test_free_edge_choice_and_tie(steel):
 def test_square_preserves_actual_edge_locations(steel, edges, method):
     a = 200 * math.sqrt(math.pi)
     f = PunchingForces(label="V", V_z=450 * kN, M_x=35 * kNm, M_y=-20 * kNm, q_u=0.02 * MPa)
-    r = node(steel, SQ, edges, method, force=f).check()
-    manual = node(
-        steel,
-        None,
-        {k: v + (200 - a / 2) * mm for k, v in edges.items()},
-        method,
-        Column("rectangular", a * mm, a * mm),
-        f,
-    ).check()
+    r = node(steel, SQ, edges, method, force=f).check().shear
+    manual = (
+        node(
+            steel,
+            None,
+            {k: v + (200 - a / 2) * mm for k, v in edges.items()},
+            method,
+            Column("rectangular", a * mm, a * mm),
+            f,
+        )
+        .check()
+        .shear
+    )
     assert r.DCR == pytest.approx(manual.DCR)
     assert r.section.equivalent_side.magnitude == pytest.approx(a)
     assert r.section.column_model == SQ and not r.section.arcs
@@ -137,7 +141,7 @@ def test_regular_polygon(steel, n):
     col = Column("regular_polygon", 40 * cm, sides=n)
     pts = col.polygon_vertices("mm")
     area = sum(x * v - y * u for (x, y), (u, v) in zip(pts, pts[1:] + pts[:1])) / 2
-    r = node(steel, SQ, column=col).check()
+    r = node(steel, SQ, column=col).check().shear
     assert r.section.equivalent_side.magnitude**2 == pytest.approx(area)
     assert r.b_0.magnitude == pytest.approx(4 * (math.sqrt(area) + 200))
     assert col.face_distances("mm")["-x"] == pytest.approx(-min(x for x, y in pts))
@@ -176,9 +180,9 @@ def test_circle_clearance_real_face(steel):
     def opening(x, y=0):
         return Opening("circular", x * mm, y * mm, diameter=200 * mm)
 
-    assert node(steel, SQ, openings=[opening(1299)]).check().section.active_openings == (1,)
-    assert not node(steel, SQ, openings=[opening(1300)]).check().section.active_openings
-    assert not node(steel, SQ, openings=[opening(930, 930)]).check().section.active_openings
+    assert node(steel, SQ, openings=[opening(1299)]).check().shear.section.active_openings == (1,)
+    assert not node(steel, SQ, openings=[opening(1300)]).check().shear.section.active_openings
+    assert not node(steel, SQ, openings=[opening(930, 930)]).check().shear.section.active_openings
     with pytest.raises(ValueError, match="intersecting"):
         node(steel, SQ, openings=[opening(299)]).check()
     with pytest.raises(NotImplementedError, match="equivalent_square"):
@@ -187,7 +191,7 @@ def test_circle_clearance_real_face(steel):
 
 def test_two_levels(steel):
     cap = Capital(100 * cm, 100 * cm, 20 * cm)
-    r = node(steel, SQ, capital=cap).check()
+    r = node(steel, SQ, capital=cap).check().shear
     inner, outer = r.section_checks
     assert inner.d.magnitude == 400 and inner.section.equivalent_side is not None
     assert outer.b_0.magnitude == 4800 and outer.section.equivalent_side is None
@@ -198,7 +202,7 @@ def test_two_levels(steel):
 @pytest.mark.parametrize("model", [SQ, ARC])
 def test_design_guard_and_envelope(steel, model):
     n = node(steel, model, force=[PunchingForces(label="A", V_z=300 * kN), PunchingForces(label="B", V_z=400 * kN)])
-    assert n.check().combination == "B"
+    assert n.check().shear.combination == "B"
     with pytest.raises(NotImplementedError, match="rectangular"):
         n.design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
 
@@ -209,6 +213,6 @@ def test_imperial_circle_and_mixed_units(steel):
     )
     slab.set_effective_depth(8 * inch, 8 * inch)
     n = PunchingNode(slab, Column("circular", 406.4 * mm), PunchingForces(label="US", V_z=80 * kip), column_model=ARC)
-    r = n.check()
+    r = n.check().shear
     assert r.b_0.to("inch").magnitude == pytest.approx(24 * math.pi)
     assert r.v_u.to("psi").magnitude == pytest.approx(80000 / (8 * 24 * math.pi))

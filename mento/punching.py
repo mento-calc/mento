@@ -21,7 +21,9 @@ from mento.punching_results import (
     PunchingCheck,
     PunchingCheckNotRunError,
     PunchingComparison,
+    PunchingConnection,
     PunchingDesign,
+    PunchingRequirement,
     envelope_punching,
     identify_checks,
 )
@@ -772,11 +774,11 @@ class PunchingNode:
         if self.column.shape != "rectangular":
             raise NotImplementedError(
                 f"critical_perimeter builds around a rectangular column only; this node's column is "
-                f"{self.column.shape}. Use check() with column_model and inspect section_checks."
+                f"{self.column.shape}. Use check() with column_model and inspect shear.section_checks."
             )
         if self.openings:
             raise NotImplementedError(
-                "For openings use check() and inspect section_checks. A gross perimeter omits the opening reductions."
+                "For openings use check() and inspect shear.section_checks. A gross perimeter omits the opening reductions."
             )
         return build_critical_perimeter(
             self.column.b,
@@ -845,19 +847,8 @@ class PunchingNode:
         )
         return tuple(candidate for candidate in candidates if candidate.fits)
 
-    def check(self) -> PunchingCheck:
-        """Check every load combination and return the governing result.
-
-        Dispatch goes through the registry, so the connection never names a
-        design code and a code that has no punching check says so by name.
-
-        The per-combination results stay on :attr:`punching_checks`; this
-        returns their envelope, which for punching *is* one of them — a single
-        stress against a single resistance on one perimeter, not a mixture.
-        """
-        # Do not expose a stale envelope or partial results after a failed recheck.
-        self._punching_checked = False
-        self._punching_checks = ()
+    def _shear_checks(self) -> tuple[PunchingCheck, ...]:
+        """Calculate one shear scenario without changing the saved run."""
         if not self.forces:
             raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
         code = design_code(self.slab.concrete)
@@ -865,9 +856,33 @@ class PunchingNode:
         forces = _punching_forces(self.forces)
         batch = getattr(code, "check_punching_many", None)
         checks = batch(self, forces) if batch else tuple(checker(self, force) for force in forces)
-        self._punching_checks = identify_checks(checks)
+        return identify_checks(checks)
+
+    def check(self) -> PunchingConnection:
+        """Check local shear, strip transfer flexure and minimum steel for all loads.
+
+        Read ``status`` and ``governing`` for the connection. The shear envelope
+        is ``result.shear`` and individual shear checks stay on ``punching_checks``.
+        Missing reinforcement can leave a connection incomplete even when
+        shear is within its limit. Declared top bars are assumed distributed
+        and developed across the strip. Anchorage, span design and shear
+        reinforcement design are outside this local check.
+        """
+        self._punching_checked = False
+        self._punching_checks = ()
+        checks = self._shear_checks()
+        evaluate = getattr(design_code(self.slab.concrete), "punching_requirements", None)
+        shear = envelope_punching(checks)
+        requirements: tuple[PunchingRequirement, ...]
+        if evaluate is None:
+            requirements = tuple(PunchingRequirement.for_shear(r) for r in checks)
+            requirements += (PunchingRequirement("strip", "", "incomplete", "strip_checks_unavailable"),)
+        else:
+            requirements = evaluate(self, checks)
+        result = PunchingConnection.from_checks(shear, requirements)
+        self._punching_checks = checks
         self._punching_checked = True
-        return envelope_punching(self._punching_checks)
+        return result
 
     @property
     def punching_checks(self) -> Tuple[PunchingCheck, ...]:
@@ -881,26 +896,24 @@ class PunchingNode:
         first, second = copy(self), copy(self)
         first._corner_method = "slab_axes_v11"
         second._corner_method = "principal_axes_421_20"
-        a, b = first.check(), second.check()
+        left, right = first._shear_checks(), second._shear_checks()
         if not any(
             case.section is not None and len(case.section.edges) == 2
-            for result in (*first.punching_checks, *second.punching_checks)
+            for result in (*left, *right)
             for case in result.section_checks or (result,)
         ):
             raise ValueError("No governing L section for a corner comparison.")
-        crossings = tuple(
-            x.combination
-            for x, y in zip(first.punching_checks, second.punching_checks, strict=True)
-            if (x.DCR > 1) != (y.DCR > 1)
-        )
-        return PunchingComparison(a, b, crossings)
+        crossings = tuple(x.combination for x, y in zip(left, right, strict=True) if (x.DCR > 1) != (y.DCR > 1))
+        return PunchingComparison(envelope_punching(left), envelope_punching(right), crossings)
 
     def show_results(self, *, compare: bool = False) -> None:
         """Recompute and show the selected check or both corner envelopes in a notebook."""
         if compare:
             punching_reports.show_comparison(self.compare_corner_methods())
         else:
-            punching_reports.show_check(self.check())
+            shear = self.check().shear
+            assert shear is not None
+            punching_reports.show_check(shear)
 
     def design(
         self,

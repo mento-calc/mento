@@ -56,6 +56,7 @@ from mento.codes.ACI_318_19_beam import (
 from mento.codes.ACI_318_19_column import check_column_shear_ACI_318_19
 from mento.codes.ACI_318_19_punching_design import design_punching_ACI_318_19
 from mento.codes.ACI_318_19_punching import check_punching, check_punching_many
+from mento.codes.aci_318_19.punching_connection import punching_requirements
 from mento.codes.aci_318_19.punching_rules import aci_rules, cirsoc_rules
 from mento.codes.ACI_318_19_wall import _check_shear_ACI_318_19_wall, _design_shear_ACI_318_19_wall
 from mento.codes.check_state import (
@@ -546,6 +547,7 @@ ACI_318_19 = register(
         title="ACI 318-19",
         check_punching=check_punching,
         check_punching_many=check_punching_many,
+        punching_requirements=punching_requirements,
         punching_rules=aci_rules,
         design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold,
@@ -569,6 +571,7 @@ CIRSOC_201_25 = register(
         title="CIRSOC 201-25",
         check_punching=check_punching,
         check_punching_many=check_punching_many,
+        punching_requirements=punching_requirements,
         punching_rules=cirsoc_rules,
         design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold_cirsoc,

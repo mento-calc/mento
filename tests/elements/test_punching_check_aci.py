@@ -36,7 +36,7 @@ def test_wight_A1(steel, method, expected):
     gap = 19.1 - 12 - 6.25 / 2
     e = 0.75 * 19.1 - 6 - gap
     f = load(23.8, 16.9 * 12 + 23.8 * e, -19.7 * 12 - 23.8 * e)
-    r = make(steel, 12, 6.25, f, {k: gap * inch for k in L}, method).check()
+    r = make(steel, 12, 6.25, f, {k: gap * inch for k in L}, method).check().shear
     assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.001)
     assert r.section.method == method
     assert r.section.M_x_G.to("kip*foot").magnitude == pytest.approx(16.9)
@@ -48,7 +48,7 @@ def test_wight_A1(steel, method, expected):
 def test_guide_D3_inner(steel, v, x, y, traditional, guide):
     # D.3 cases I and II, inner section only. Map the guide's signs to z up.
     for method, expected in ((D, traditional), (G, guide)):
-        r = make(steel, 20, 5.625, load(v, x, y), L, method).check()
+        r = make(steel, 20, 5.625, load(v, x, y), L, method).check().shear
         assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.01)
         assert r.section.alpha_s == 20
         if method == G:
@@ -58,7 +58,7 @@ def test_guide_D3_inner(steel, v, x, y, traditional, guide):
 
 @pytest.mark.parametrize("method,expected", [(D, 240.95217), (G, 302.72608)])
 def test_crc80_g2(steel, method, expected):
-    r = make(steel, 16, 6.6, load(40.4, 482.4, -482.4), L, method, 7090).check()
+    r = make(steel, 16, 6.6, load(40.4, 482.4, -482.4), L, method, 7090).check().shear
     assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.001)
     assert r.section.M_x_G.to("kip*inch").magnitude == pytest.approx(482.4 - 40.4 * 6.475)
 
@@ -67,7 +67,7 @@ def test_crc80_g2(steel, method, expected):
 def test_u65_as_gross_reaction_at_column(steel, method, ratio):
     # This is the alternative O hypothesis, not the v11 R:S input at G.
     f = load(25.982, -44.5956 * 12, -44.5035 * 12, 250 / 144)
-    r = make(steel, 18, 6.5, f, {"-x": 6 * inch, "+y": 6 * inch}, method, 5801.51).check()
+    r = make(steel, 18, 6.5, f, {"-x": 6 * inch, "+y": 6 * inch}, method, 5801.51).check().shear
     assert r.DCR == pytest.approx(ratio)
     assert r.section.V_net.to("lbf").magnitude == pytest.approx(25982 - 250 / 144 * 27.25**2)
     assert sorted(v.to("inch").magnitude for v in r.section.candidate_lengths) == pytest.approx([54.5, 79, 79, 98])
@@ -76,7 +76,7 @@ def test_u65_as_gross_reaction_at_column(steel, method, ratio):
 
 def test_minimum_perimeter_and_envelope(steel):
     node = make(steel, 16, 8, [load(40, label="gravity"), load(20, 400, -500, label="wind")], {"+x": 30 * inch})
-    env = node.check()
+    env = node.check().shear
     assert env.combination == "wind"
     assert env.label == "envelope"
     assert env.section == node.punching_checks[1].section
@@ -93,7 +93,7 @@ def test_minimum_perimeter_and_envelope(steel):
 def test_edge(steel):
     # U: G = (24*20 + 2*20*10)/64 = 13.75 in from edge, O at 8.
     f = load(40, 0, -40 * 5.75)
-    r = make(steel, 16, 8, f, {"-x": 0 * inch}).check()
+    r = make(steel, 16, 8, f, {"-x": 0 * inch}).check().shear
     assert r.section.alpha_s == 30
     assert r.section.centroid[0].to("inch").magnitude == pytest.approx(5.75)
     assert r.v_u.to("psi").magnitude == pytest.approx(40000 / (64 * 8))
@@ -101,7 +101,7 @@ def test_edge(steel):
 
 def test_tied_minima(steel):
     # 24+2*(20+16)=96, same as the closed perimeter.
-    r = make(steel, 16, 8, load(), {"-x": 16 * inch}).check()
+    r = make(steel, 16, 8, load(), {"-x": 16 * inch}).check().shear
     assert len(r.section.candidate_lengths) == 2
     assert r.section.edges == ("-x",)
     assert r.v_u > r.section.direct
@@ -115,7 +115,7 @@ def test_rotation_non_square_and_pressure(steel, method):
     b = make(steel, 22, 7, g, {"-y": 25.4 * mm, "-x": 5.08 * cm}, method)
     a.column.h = 22 * inch
     b.column.h = 14 * inch
-    assert a.check().DCR == pytest.approx(b.check().DCR)
+    assert a.check().shear.DCR == pytest.approx(b.check().shear.DCR)
 
 
 def test_explicit_method_and_unsupported_inputs(steel):
@@ -141,7 +141,7 @@ def test_comparison_keeps_the_selection_and_marks_the_crossing(steel, monkeypatc
     e = 0.75 * 19.1 - 6 - gap
     f = load(23.8, 16.9 * 12 + 23.8 * e, -19.7 * 12 - 23.8 * e, label="A1")
     n = make(steel, 12, 6.25, [load(2, label="low"), f], {k: gap * inch for k in L}, G)
-    initial = n.check()
+    initial = n.check().shear
     stored = n.punching_checks
     pair = n.compare_corner_methods()
     assert pair.different_outcome and pair.crossings == ("A1",)
@@ -184,7 +184,7 @@ def test_metric_pressure_units_and_strength_cap(steel):
         Column(shape="rectangular", b=40 * cm, h=40 * cm),
         PunchingForces(label="p", V_z=1000 * kN, q_u=0.01 * MPa),
     )
-    r = n.check()
+    r = n.check().shear
     assert r.section.V_net.to("kN").magnitude == pytest.approx(993.6)
     assert r.v_c.to("MPa").magnitude == pytest.approx(0.75 * 0.33 * 8.3 * math.sqrt(2 / 2.6))
     assert r.section.direct == r.v_u
@@ -195,6 +195,6 @@ def test_other_standard_has_distinct_coefficients(steel):
         concrete=Concrete_CIRSOC_201_25(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=25 * mm
     )
     n = PunchingNode(slab, Column(shape="rectangular", b=40 * cm, h=40 * cm), PunchingForces(label="x", V_z=40 * kN))
-    result = n.check()
+    result = n.check().shear
     assert result.section.edition == "CIRSOC 201-25"
     assert dict(result.section.strength_rows)["b"].magnitude == pytest.approx(0.75 * 0.17 * 3 * 5)

@@ -373,4 +373,6 @@ def plot_results(node: PunchingNode, *, compare: bool = False, design_options: d
         if design.outer is None or design.layout is None:
             raise ValueError("An outer diagram needs a calculated layout. Supply fixed lines to inspect a trial.")
         return plot_check(local, design.outer, design=design)
-    return plot_check(local, local.check())
+    shear = local.check().shear
+    assert shear is not None
+    return plot_check(local, shear)

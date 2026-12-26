@@ -49,6 +49,8 @@ __all__ = [
     "concrete_shear_limits",
     "moment_fraction_by_flexure",
     "moment_fraction_by_shear",
+    "effective_strip_width",
+    "minimum_strip_steel",
     "direct_shear_stress",
     "polar_moments_tensor",
     "polar_moments_projected",
@@ -313,6 +315,48 @@ def moment_fraction_by_shear(gamma_f: float) -> float:
         gamma_v = 1 - gamma_f, dimensionless.
     """
     return 1 - gamma_f
+
+
+def effective_strip_width(
+    column: float,
+    h: float,
+    gap_minus: float,
+    gap_plus: float,
+    *,
+    extra_depth: float = 0.0,
+    projection: float = 0.0,
+) -> float:
+    """Width transverse to the bars, ACI 318-19 / CIRSOC 201-25 Table 8.4.2.2.3.
+
+    Gaps are from the column faces to the slab edges (infinity if absent).
+    A centred drop or shear cap projects beyond each column face.
+    """
+    side = min(1.5 * (h + extra_depth), projection + 1.5 * h)
+    return column + min(side, gap_minus) + min(side, gap_plus)
+
+
+def minimum_strip_steel(
+    v_uv: float,
+    b_slab: float,
+    b_0: float,
+    phi: float,
+    alpha_s: float,
+    f_y: float,
+    lambda_s: float,
+    lam: float,
+    f_c: float,
+    *,
+    is_imperial: bool = False,
+) -> float | None:
+    """Additional minimum, ACI 318-19 / CIRSOC 201-25 §8.6.1.2, per strip.
+
+    Compare direct stress alone to the strict threshold using specified f'c.
+    None means the provision is inactive. SI uses 0.17 with MPa, US 2 with psi.
+    """
+    coefficient = 2.0 if is_imperial else 0.17
+    if v_uv <= phi * coefficient * lambda_s * lam * math.sqrt(f_c):
+        return None
+    return 5 * v_uv * b_slab * b_0 / (phi * alpha_s * f_y)
 
 
 def direct_shear_stress(V_u: float, b_0: float, d: float) -> float:
