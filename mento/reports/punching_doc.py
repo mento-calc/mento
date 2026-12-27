@@ -34,7 +34,7 @@ _METHOD = {
     "principal_axes_421_20": "Ejes principales",
     "coupled_tensor": "Tensor acoplado",
 }
-_REF = {"column": "Columna", "drop_panel": "Ábaco", "shear_cap": "Capitel", "reinforcement": "Exterior"}
+_REF = {"column": "Columna", "drop_panel": "Ábaco", "shear_cap": "Cabezal de corte", "reinforcement": "Exterior"}
 _FORM = {"rectangular": "Rectangular", "circular": "Circular", "regular_polygon": "Polígono regular"}
 
 
