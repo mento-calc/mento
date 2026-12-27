@@ -1128,7 +1128,11 @@ def _run_flexure_design(
         chosen = _best_visited_pair(self, bot_visited, top_visited, _assess)
         self.flexure_design_results_bot, self.flexure_design_results_top = chosen
         if not _layout_resists():
+            # Its searches only try layouts: whether the bars of a face fit is
+            # the verdict of the search the loop ran for it, not theirs.
+            verdicts = dict(infeasible)
             _closest_admissible_pair()
+            infeasible.update(verdicts)
 
     if getattr(settings, "symmetric_faces", False) and getattr(self, "mode", "beam") == "beam":
         _symmetric_layout()

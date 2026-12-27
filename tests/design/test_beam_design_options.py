@@ -865,16 +865,23 @@ def test_min_bars_per_face_no_cage_can_brace_steps_down() -> None:
     assert beam.warnings == ()
 
 
-def test_a_round_that_only_redesigned_the_stirrups_is_put_back_as_it_was() -> None:
-    """_redesign_from with shear_parity redoes the round, then the stirrups alone held to that count of legs."""
+def test_a_round_put_back_from_its_snapshot_is_the_section_it_was() -> None:
+    """The snapshot of a round holds through the rounds after it, what they change in place included."""
     concrete, steel = _aci()
     forces = [Forces(label="ULS", M_y=62.5 * kNm, V_z=150 * kN)]
     beam = RectangularBeam(label="B", concrete=concrete, steel_bar=steel, width=25 * cm, height=30 * cm, c_c=35 * mm)
     beam.design(forces)
     assert beam.reinforcement.transverse.n_legs == 3
+    before = (beam.reinforcement, beam.flexure_design, beam.shear_design, beam.warnings, beam._d_bot)
 
-    beam._redesign_from(None, forces, shear_parity=0)
-    assert beam.reinforcement.transverse.n_legs % 2 == 0
+    snapshot = beam._round_snapshot()
+    beam._infeasible_faces.add("bot")
+    beam._short_faces["bot"] = (2 * cm**2, 1 * cm**2)
+    beam._design_shear_with_parity(forces, 0)
+    assert beam.reinforcement.transverse.n_legs == 4
+
+    beam._restore_round(snapshot)
+    assert (beam.reinforcement, beam.flexure_design, beam.shear_design, beam.warnings, beam._d_bot) == before
 
 
 @pytest.mark.parametrize(("height", "M", "V"), [(30, 100.8, 120), (30, 79.2, 120), (40, 238.43, 170)])

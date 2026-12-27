@@ -461,7 +461,7 @@ def _add_skin_bars(beam: RectangularBeam, geometry: SectionGeometry) -> SectionG
             distance = (
                 math.hypot(float((bar.x - other.x).to(mm).magnitude), float((bar.y - other.y).to(mm).magnitude)) * mm
             )
-            minimum = (bar.d_b + other.d_b) / 2 + max(
+            minimum: Quantity = (bar.d_b + other.d_b) / 2 + max(
                 settings.clear_spacing, settings.vibrator_size, bar.d_b, other.d_b
             )
             if distance < minimum - 1e-8 * mm:

@@ -12,6 +12,21 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+### Changed
+
+- **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
+  function calls of 1.7.0: a design round that would start where the one before it did is
+  now skipped, the closest round is put back instead of designed again, and the area,
+  centroid and clear spacing of the bars are worked out in floats. The bars, DCRs and
+  warnings of `design()` do not change.
+- A layer set by hand with a diameter and no bars no longer takes room in the clear spacing.
+
+### Fixed
+
+- **`design_flexure()` no longer warns `bars_do_not_fit` because of layouts it only tried**
+  (#237) while looking for the closest pair of a section too small for its moment.
+  `design()` usually ended without that warning already, when it repeated the round.
+
 ## [1.8.0] - 2026-12-01
 
 ### Added
