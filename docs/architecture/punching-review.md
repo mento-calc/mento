@@ -8,7 +8,7 @@ This development branch extends the punching node with geometry, biaxial demand,
 
 With the checkout installed in an editable Python environment, run `python scripts/punching_review.py` from the repository root. The [script](../../scripts/punching_review.py) creates `punching_review/corner.png` and `punching_review/corner.docx` in the working directory. The input is synthetic and self-contained.
 
-The ACI SI example has a 400 × 400 mm column flush with two free edges. The slab is 250 mm thick with a mean effective depth of 200 mm. Concrete strength is 25 MPa. A 130 kN upward reaction and simultaneous moments of −46 and −44 kN m act at the column center O. The check transfers those actions to the critical section centroid G.
+The ACI SI example has a 400 × 400 mm column flush with two free edges. The slab is 250 mm thick with a mean effective depth of 200 mm. Concrete strength is 25 MPa. A 130 kN upward reaction and simultaneous moments of −46 kN m about x and +44 kN m about y act at the column center O. The check transfers those actions to the critical section centroid G.
 
 | Corner option | Peak demand / design strength | Peak at |
 | --- | ---: | --- |

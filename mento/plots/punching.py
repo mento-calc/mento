@@ -17,6 +17,7 @@ import matplotlib.patches as mpatches
 from matplotlib.transforms import Affine2D
 
 from mento.column import WallSupport
+from mento.punching_results import envelope_punching
 
 if TYPE_CHECKING:
     from mento.punching import PunchingNode
@@ -57,6 +58,34 @@ def _draw_reinforcement(node: "PunchingNode", ax: Any) -> None:
         linestyle="none",
         label="Studs" if layout.rails else "Stirrup legs",
         zorder=6,
+    )
+
+
+def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
+    """The sections of the governing combination, the one that governs in red, as they were checked."""
+    check = envelope_punching(node.punching_checks)
+    for section in check.sections:
+        governs = section is check.governing_section
+        for number, line in enumerate(section.contour):
+            ax.plot(
+                [point.x.to("cm").magnitude for point in line],
+                [point.y.to("cm").magnitude for point in line],
+                color="#c00000" if governs else "#7f7f7f",
+                linewidth=2 if governs else 1.5,
+                linestyle="--",
+                label="Critical section" if governs and number == 0 else None,
+                zorder=7,
+            )
+    point = check.governing_section.critical_point
+    ax.plot(
+        point.x.to("cm").magnitude,
+        point.y.to("cm").magnitude,
+        marker="o",
+        markersize=7,
+        color="#c00000",
+        linestyle="none",
+        label=f"DCR {check.governing_section.DCR:.2f}",
+        zorder=8,
     )
 
 
@@ -213,6 +242,8 @@ def plot_punching_node(self: "PunchingNode") -> None:
 
     if self.reinforcement is not None:
         _draw_reinforcement(self, ax)
+    if self.is_checked:
+        _draw_critical_sections(self, ax)
 
     ax.set_xlim(-extent * 1.1, extent * 1.1)
     ax.set_ylim(-extent * 1.1, extent * 1.1)

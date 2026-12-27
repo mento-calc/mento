@@ -245,10 +245,9 @@ def test_results_show_the_check_only_while_it_holds(monkeypatch: pytest.MonkeyPa
     node.check()
     node.results
     assert any("DCR" in text for text in shown)
-    shown.clear()
     node.openings.append(disc(500, 0, 100))
-    node.results
-    assert shown and not any("DCR" in text for text in shown)
+    with pytest.raises(PunchingCheckNotRunError, match="changed since"):
+        node.results
 
 
 def test_a_turned_opening_is_drawn_and_reported(tmp_path: Any) -> None:

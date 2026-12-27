@@ -782,6 +782,8 @@ class PunchingNode(NodeGeometry):
         self._id = PunchingNode._last_id
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
         self._punching_checked = False
+        self._checked_forces: Tuple[PunchingForces, ...] = ()
+        self._connection: Optional[PunchingConnection] = None
         self._checked_inputs: Optional[Tuple[object, ...]] = None
 
     @property
@@ -970,6 +972,8 @@ class PunchingNode(NodeGeometry):
         self._punching_checks = checks
         self._punching_checked = True
         self._checked_inputs = self._inputs()
+        self._checked_forces = tuple(_punching_forces(self.forces))
+        self._connection = result
         return result
 
     def _inputs(self) -> Tuple[object, ...]:
@@ -1109,11 +1113,19 @@ class PunchingNode(NodeGeometry):
 
     @property
     def results(self) -> None:
-        """Show the node and, if its check is up to date, the shear combination that governs."""
+        """Show the node's data and, once ``check()`` has run, the combination that governs."""
         punching_reports.node_data(self)
-        if self.is_checked:
-            punching_reports.show_check(envelope_punching(self._punching_checks))
+        if self._checked_inputs is not None:
+            punching_reports.node_results(self)
         return None
+
+    def results_detailed(self, force: Optional[PunchingForces] = None) -> None:
+        """Print one combination section by section: the one that governs, or ``force``."""
+        punching_reports.node_results_detailed(self, force)
+
+    def results_detailed_doc(self, force: Optional[PunchingForces] = None) -> None:
+        """The same as a Word document, saved in the working directory."""
+        punching_reports.node_results_detailed_doc(self, force)
 
     def __repr__(self) -> str:
         n_forces = len(self.forces)

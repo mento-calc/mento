@@ -231,6 +231,7 @@ def _section_check(
         governing_rows=tuple(row for row, value in strengths if math.isclose(value, capacity, rel_tol=1e-12)),
         lambda_s=size,
         fc_for_vc=fc_vc * S,
+        phi_v=concrete.phi_v,
         column_model=node.column_model or "rectangular",
         equivalent_side=geometry.sides[0] * L
         if geometry and geometry.name == "column" and node.column_model == "equivalent_square"

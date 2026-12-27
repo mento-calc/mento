@@ -33,13 +33,100 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Literal, Optional, Sequence, Iterator, Mapping
+from functools import cached_property
+from typing import Iterator, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from mento.units import Quantity
 
 
 class PunchingCheckNotRunError(RuntimeError):
     """Raised when a punching result is read before ``check()`` has been run."""
+
+
+@dataclass(frozen=True)
+class PunchingFactor:
+    """One value the check read or worked out on its way to ``v_u`` and ``v_c``.
+
+    ``key`` names it in the API (``"beta"``), ``symbol`` as the code writes it
+    (``"β"``), ``clause`` says where the code gives it. The two codes read
+    different things, so they travel as a list instead of as fields that
+    would be empty under one of them.
+    """
+
+    key: str
+    name: str
+    symbol: str
+    value: Union[float, Quantity]
+    clause: str
+
+
+@dataclass(frozen=True)
+class PunchingPoint:
+    """The stress at one vertex of a critical section, coordinates from the column axis.
+
+    ``v`` is positive where the slab is pushed the way ``V_z`` pushes it. A
+    moment can turn it negative on the side it unloads.
+    """
+
+    x: Quantity
+    y: Quantity
+    v: Quantity
+
+
+@dataclass(frozen=True)
+class PunchingSectionCheck:
+    """One critical section under one combination.
+
+    ``around`` is what the section goes around -- the support, its capital or the
+    last row of the shear reinforcement -- and ``offset`` how far from it. ``b_x`` and ``b_y`` are its overall widths with
+    the openings ignored, and ``free_edges`` how many free edges of the slab it
+    runs to. ``x_g`` and ``y_g`` place its centroid from the axis of the
+    column. ``J_x`` belongs to ``M_x`` and ``J_y`` to ``M_y``; ``J_xy`` is zero
+    where the section has an axis of symmetry.
+
+    ``V`` is the punching load and ``M_x``, ``M_y`` the moments carried from
+    the axis of the column to the centroid of this section: ``M_x - V*y_g`` and
+    ``M_y - V*x_g``. ``v_u`` is the largest stress on the contour, taken
+    without its sign, and ``v_c`` the resistance its ``DCR`` was formed from.
+
+    ``contour`` is the section as polylines, one for each part the openings
+    leave, with the stress at every vertex; the stress is linear in between.
+    """
+
+    around: Literal["support", "capital", "reinforcement"]
+    offset: Quantity
+    d: Quantity
+    b_0: Quantity
+    b_x: Quantity
+    b_y: Quantity
+    free_edges: int
+    x_g: Quantity
+    y_g: Quantity
+    J_x: Quantity
+    J_y: Quantity
+    J_xy: Quantity
+    V: Quantity
+    M_x: Quantity
+    M_y: Quantity
+    v_u: Quantity
+    v_c: Quantity
+    DCR: float
+    contour: Tuple[Tuple[PunchingPoint, ...], ...]
+    factors: Tuple[PunchingFactor, ...] = ()
+    #: How a section at a corner was solved: ``slab_axes_v11`` or ``principal_axes_421_20``.
+    corner_method: Optional[str] = None
+
+    @property
+    def critical_point(self) -> PunchingPoint:
+        """The vertex where the stress is the largest."""
+        return max((point for line in self.contour for point in line), key=lambda point: abs(point.v.magnitude))
+
+    def factor(self, key: str) -> PunchingFactor:
+        """One of ``factors``, by its ``key``."""
+        for item in self.factors:
+            if item.key == key:
+                return item
+        raise KeyError(f"No factor {key!r} here; there are {[item.key for item in self.factors]}.")
 
 
 @dataclass(frozen=True)
@@ -90,6 +177,7 @@ class PunchingSection:
     governing_rows: tuple[str, ...] = ()
     lambda_s: float | None = None
     fc_for_vc: Quantity | None = None
+    phi_v: float | None = None
     # Signed stress derivatives in slab x and y about the centroid.
     stress_gradient: tuple[Quantity, Quantity] | None = None
 
@@ -140,6 +228,111 @@ class PunchingCheck:
     section_checks: tuple[PunchingCheck, ...] = ()
     # Position in the input sequence, independent of a possibly repeated label.
     load_index: int | None = None
+
+    @cached_property
+    def sections(self) -> Tuple[PunchingSectionCheck, ...]:
+        """Every critical section of this combination, as the reports and the plan view read it."""
+        return tuple(_section_check(case) for case in self.section_checks or (self,))
+
+    @property
+    def governing_section(self) -> PunchingSectionCheck:
+        """The one of ``sections`` that governs."""
+        return max(self.sections, key=lambda section: section.DCR)
+
+
+def _contour(section: PunchingSection) -> Tuple[Tuple[PunchingPoint, ...], ...]:
+    """The resisting stretches as polylines, with the linear stress of the section at each vertex."""
+    x_g, y_g = section.centroid
+    assert section.stress_gradient is not None
+    slope_x, slope_y = section.stress_gradient
+
+    def point(x: Quantity, y: Quantity) -> PunchingPoint:
+        v: Quantity = section.direct + slope_x * (x - x_g) + slope_y * (y - y_g)
+        return PunchingPoint(x=x, y=y, v=v)
+
+    lines: list[list[tuple[Quantity, Quantity]]] = []
+    for start, end in section.resisting_segments:
+        if lines and lines[-1][-1] == start:
+            lines[-1].append(end)
+        else:
+            lines.append([start, end])
+    if len(lines) > 1 and lines[-1][-1] == lines[0][0]:
+        lines[0] = lines.pop() + lines[0][1:]
+    # The stress turns around inside an arc where its gradient points out.
+    peak = math.atan2(float(slope_y.magnitude), float(slope_x.magnitude))
+    for radius, first, last in section.arcs:
+        angles = {first + (last - first) * k / 24 for k in range(25)}
+        angles |= {t for k in range(-1, 4) if first < (t := peak + k * math.pi) < last}
+        lines.append([(radius * math.cos(t), radius * math.sin(t)) for t in sorted(angles)])
+    return tuple(tuple(point(x, y) for x, y in line) for line in lines)
+
+
+def _widths(section: PunchingSection) -> Tuple[Quantity, Quantity]:
+    """Overall widths of the section, with the openings ignored."""
+    points = [point for segment in section.gross_segments for point in segment]
+    points += [(r * math.cos(t), r * math.sin(t)) for r, *ends in section.arcs for t in ends]
+    x, y = ([point[k] for point in points] for k in (0, 1))
+    b_x: Quantity = max(x) - min(x)
+    b_y: Quantity = max(y) - min(y)
+    return b_x, b_y
+
+
+def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
+    """One check of ours as the reports and the plan view read it."""
+    section = check.section
+    if section is None or section.J_xy_slab is None or section.phi_v is None or section.lambda_s is None:
+        raise ValueError("The check has no section details.")
+    around: Literal["support", "capital", "reinforcement"]
+    if section.reference == "column":
+        around = "support"
+    else:
+        around = "reinforcement" if section.reference == "reinforcement" else "capital"
+    b_x, b_y = _widths(section)
+    # The inertias go about the slab axes, which is where the moments are given.
+    c, s = math.cos(section.angle), math.sin(section.angle)
+    J_x: Quantity = c * c * section.J[0] + s * s * section.J[1]
+    J_y: Quantity = s * s * section.J[0] + c * c * section.J[1]
+    v_c: Quantity = check.v_c / section.phi_v
+    factors = [
+        PunchingFactor("beta", "Long to short side of the loaded area", "β", section.beta, "Table 22.6.5.2"),
+        PunchingFactor("alpha_s", "Location of the column", "αs", section.alpha_s, "§22.6.5.3"),
+        PunchingFactor("lambda_s", "Size effect factor", "λs", section.lambda_s, "§22.5.5.1.3"),
+        PunchingFactor("v_c", "Concrete shear stress", "vc", v_c, f"Table {section.strength_table}"),
+    ]
+    if section.angle == 0:
+        names = ("Share of Mx carried by shear", "Share of My carried by shear")
+    else:
+        names = ("Share about the first principal axis", "Share about the second principal axis")
+        factors.append(
+            PunchingFactor(
+                "angle", "Turn of the principal axes, degrees", "θ", math.degrees(section.angle), "ACI 421.1R-20"
+            )
+        )
+    for key, name, symbol, value in zip(("x", "y"), names, ("γv,x", "γv,y"), section.gamma_v, strict=True):
+        factors.append(PunchingFactor(f"gamma_v_{key}", name, symbol, value, "§8.4.4.2.2"))
+    return PunchingSectionCheck(
+        around=around,
+        offset=check.d / 2,
+        d=check.d,
+        b_0=check.b_0,
+        b_x=b_x,
+        b_y=b_y,
+        free_edges=len(section.edges),
+        x_g=section.centroid[0],
+        y_g=section.centroid[1],
+        J_x=J_x,
+        J_y=J_y,
+        J_xy=section.J_xy_slab,
+        V=section.V_net,
+        M_x=section.M_x_G,
+        M_y=section.M_y_G,
+        v_u=check.v_u,
+        v_c=check.v_c,
+        DCR=check.DCR,
+        contour=_contour(section),
+        factors=tuple(factors),
+        corner_method=section.method if len(section.edges) == 2 else None,
+    )
 
 
 def identify_checks(checks: Sequence[PunchingCheck]) -> tuple[PunchingCheck, ...]:
@@ -307,7 +500,7 @@ class PunchingDesign:
     advisories: tuple[str, ...] = ()
 
 
-def _governing(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:
+def governing_check(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:
     """The combination with the worst DCR; ties break to the lowest resistance.
 
     A punching resistance is not the connection's alone: it moves with the
@@ -330,7 +523,7 @@ def envelope_punching(checks: Sequence[PunchingCheck]) -> PunchingCheck:
     single resistance on one perimeter — so the envelope *is* one of the
     combinations, not a synthetic mixture of several.
     """
-    governing = _governing(checks)
+    governing = governing_check(checks)
     if governing is None:
         raise ValueError("envelope_punching needs at least one checked combination.")
     return replace(governing, label="envelope", combination=governing.combination or governing.label)

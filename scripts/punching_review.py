@@ -19,7 +19,7 @@ def corner() -> PunchingNode:
     return PunchingNode(
         slab,
         Column("rectangular", 400 * mm, 400 * mm),
-        PunchingForces(label="E1", V_z=130 * kN, M_x=-46 * kNm, M_y=-44 * kNm),
+        PunchingForces(label="E1", V_z=130 * kN, M_x=-46 * kNm, M_y=44 * kNm),
         edges={"-x": 0 * mm, "+y": 0 * mm},
         corner_method="slab_axes_v11",
     )

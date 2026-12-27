@@ -24,8 +24,11 @@ from the release history and are summaries rather than complete lists.
   of the section. `check()` asks for one of them in `corner_method`, and
   `compare_corner_methods()` shows both.
 - `PunchingNode.design()`: a first size of studs or stirrups at an interior column.
-- `PunchingNode.plot_results()`, `results` and `punching_results_detailed_doc()`: the
-  stresses in plan and the calculation report. Results go stale, and say so, when the node
+- `PunchingNode.results`, `results_detailed()` and `results_detailed_doc()`: the combination
+  that governs, or the one asked for, section by section on screen and as a Word document, in
+  English and Spanish. `plot()` draws the critical sections once the node is checked.
+- `PunchingNode.plot_results()` and `punching_results_detailed_doc()`: the stresses in plan and
+  a longer calculation note, in Spanish. Results go stale, and say so, when the node
   changes: `is_checked`.
 - **Punching reinforcement, placed around the column.** `PunchingNode(reinforcement=...)`
   takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
