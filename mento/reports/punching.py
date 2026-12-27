@@ -363,6 +363,21 @@ def strength_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Tab
     return _table("Punching strength", rows)
 
 
+def methods_table(node: "PunchingNode", check: "PunchingCheck") -> Optional[Table]:
+    """The shear DCR of one combination by both corner methods, when neither was chosen."""
+    assert node._connection is not None
+    both = node._connection.comparison
+    if both is None:
+        return None
+    assert check.load_index is not None
+    pair = both.checks[check.load_index]
+    rows: List[Row] = [
+        (name, "DCR", round(one.DCR, 3), "✅" if one.DCR <= 1 else "❌")
+        for name, one in zip(("In the slab axes", "In the principal axes"), pair, strict=True)
+    ]
+    return _table("Shear by both corner methods", rows)
+
+
 _REASON = {
     "missing_top_steel": "Not checked: the top bars are not declared",
     "missing_bottom_steel": "Not checked: the moment asks for bottom bars",
@@ -413,6 +428,8 @@ def _closing(node: "PunchingNode") -> List[Tuple[str, Dict[str, str]]]:
     """What the whole connection comes to, whatever combination is shown."""
     result = node._connection
     assert result is not None
+    if result.governing.reason == "corner_methods_differ":
+        return [("The two corner methods do not agree on this connection: choose one with corner_method.", {})]
     index = result.governing.load_index
     label = node.punching_checks[index].combination if index is not None else "-"
     lines = [(_STATUS[result.status], {"label": label or "-"})]
@@ -435,6 +452,10 @@ def node_results(node: "PunchingNode") -> None:
             f"{symbols['capacity']} = {_stress(section.v_c, imperial):g} {unit} → "
             f"{formatter.DCR(round(section.DCR, 3))}"
         )
+    methods = methods_table(node, check)
+    if methods is not None:
+        names, values = methods["Shear by both corner methods"], methods["Value"]
+        lines += [f"- {name}: {formatter.DCR(value)}" for name, value in zip(names, values, strict=True)]
     _show("\n".join(lines))
     for text, fields in _closing(node):
         _show(f"**{text.format(**fields)}**")
@@ -452,6 +473,11 @@ def node_results_detailed(node: "PunchingNode", force: Optional["PunchingForces"
         print(f"----- {translate(title, language)} -----")
         TablePrinter(title, language).print_table_data(section_table(node, section), headers="keys")
         TablePrinter(title, language).print_table_data(strength_table(node, section), headers="keys")
+    methods = methods_table(node, check)
+    if methods is not None:
+        title = "Corner"
+        print(f"----- {translate(title, language)} -----")
+        TablePrinter(title, language).print_table_data(methods, headers="keys")
     title = "Slab around the column"
     print(f"----- {translate(title, language)} -----")
     TablePrinter(title, language).print_table_data(connection_table(node, check), headers="keys")
@@ -472,6 +498,10 @@ def node_results_detailed_doc(node: "PunchingNode", force: Optional["PunchingFor
         doc.add_heading(_place(section), level=2)
         doc.add_table_data(pd.DataFrame(section_table(node, section)))
         doc.add_table_dcr(pd.DataFrame(strength_table(node, section)))
+    methods = methods_table(node, check)
+    if methods is not None:
+        doc.add_heading("Corner", level=2)
+        doc.add_table_data(pd.DataFrame(methods))
     doc.add_heading("Slab around the column", level=2)
     doc.add_table_data(pd.DataFrame(connection_table(node, check)))
     for text, fields in _closing(node):

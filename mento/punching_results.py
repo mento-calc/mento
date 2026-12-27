@@ -356,6 +356,8 @@ class PunchingComparison:
     slab_axes: PunchingCheck
     principal_axes: PunchingCheck
     crossings: tuple[str, ...]
+    # Both checks of each combination, slab axes first, in input order.
+    checks: tuple[tuple[PunchingCheck, PunchingCheck], ...] = ()
 
     @property
     def different_outcome(self) -> bool:
@@ -400,7 +402,13 @@ class PunchingRequirement:
 
 @dataclass(frozen=True)
 class PunchingConnection:
-    """Local shear, transfer flexure and strip steel only, before shear reinforcement."""
+    """Local shear, transfer flexure and strip steel only, before shear reinforcement.
+
+    At a corner checked without a ``corner_method``, ``comparison`` has the shear
+    by both and ``by_method`` the whole connection by each, slab axes first.
+    ``shear`` and ``requirements`` are then those of the method with the larger
+    shear DCR, and ``method`` is ``None``.
+    """
 
     status: RequirementStatus
     governing: PunchingRequirement
@@ -408,6 +416,7 @@ class PunchingConnection:
     shear: PunchingCheck | None
     method: str | None
     comparison: PunchingComparison | None = None
+    by_method: tuple[PunchingConnection, ...] = ()
 
     @classmethod
     def from_checks(cls, shear: PunchingCheck, requirements: tuple[PunchingRequirement, ...]) -> PunchingConnection:
@@ -419,6 +428,18 @@ class PunchingConnection:
         governing = max(applicable, key=lambda r: (rank[r.status], r.DCR if r.DCR is not None else -1.0))
         method = shear.section.method if shear.section is not None else None
         return cls(governing.status, governing, requirements, shear, method)
+
+    @classmethod
+    def from_methods(
+        cls, first: PunchingConnection, second: PunchingConnection, comparison: PunchingComparison
+    ) -> PunchingConnection:
+        """One verdict where both corner methods reach it; otherwise the choice is what is missing."""
+        worse = second if comparison.principal_axes.DCR > comparison.slab_axes.DCR else first
+        result = replace(worse, method=None, comparison=comparison, by_method=(first, second))
+        if first.status == second.status:
+            return result
+        choice = PunchingRequirement("corner_method", "", "incomplete", "corner_methods_differ")
+        return replace(result, status="incomplete", governing=choice, requirements=(choice, *worse.requirements))
 
 
 @dataclass(frozen=True)

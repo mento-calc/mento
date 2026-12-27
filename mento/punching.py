@@ -700,6 +700,16 @@ def _free_edges(edges: object) -> Mapping[str, Quantity]:
     return MappingProxyType({side: edges[side] for side in _EDGE_SIDES if side in edges})
 
 
+def _compare(left: tuple[PunchingCheck, ...], right: tuple[PunchingCheck, ...]) -> PunchingComparison | None:
+    """Both corner methods side by side, or ``None`` where no section is an L."""
+    cases = (case for result in (*left, *right) for case in result.section_checks or (result,))
+    if not any(case.section is not None and len(case.section.edges) == 2 for case in cases):
+        return None
+    pairs = tuple(zip(left, right, strict=True))
+    crossings = tuple(x.combination for x, y in pairs if (x.DCR > 1) != (y.DCR > 1))
+    return PunchingComparison(envelope_punching(left), envelope_punching(right), crossings, pairs)
+
+
 class PunchingNode(NodeGeometry):
     """
     A slab-column connection: a PunchingSlab on its support, with the actions of
@@ -952,13 +962,25 @@ class PunchingNode(NodeGeometry):
         Read ``status`` and ``governing`` for the connection. The shear envelope
         is ``result.shear`` and individual shear checks stay on ``punching_checks``.
         Missing reinforcement can leave a connection incomplete even when
-        shear is within its limit. Declared top bars are assumed distributed
+        shear is within its limit. A corner without a ``corner_method`` is
+        solved by both: the status is theirs where they agree, and incomplete
+        until one is chosen where they do not. Declared top bars are assumed distributed
         and developed across the strip. Anchorage, span design and shear
         reinforcement design are outside this local check.
         """
         self._punching_checked = False
         self._punching_checks = ()
         self._checked_inputs = None
+        checks, result = self._solve() if self._corner_method or len(self.edges) != 2 else self._solve_corner()
+        self._punching_checks = checks
+        self._punching_checked = True
+        self._checked_inputs = self._inputs()
+        self._checked_forces = tuple(_punching_forces(self.forces))
+        self._connection = result
+        return result
+
+    def _solve(self) -> tuple[tuple[PunchingCheck, ...], PunchingConnection]:
+        """The shear checks and the connection by one method, without saving them."""
         checks = self._shear_checks()
         evaluate = getattr(design_code(self.slab.concrete), "punching_requirements", None)
         shear = envelope_punching(checks)
@@ -968,13 +990,23 @@ class PunchingNode(NodeGeometry):
             requirements += (PunchingRequirement("strip", "", "incomplete", "strip_checks_unavailable"),)
         else:
             requirements = evaluate(self, checks)
-        result = PunchingConnection.from_checks(shear, requirements)
-        self._punching_checks = checks
-        self._punching_checked = True
-        self._checked_inputs = self._inputs()
-        self._checked_forces = tuple(_punching_forces(self.forces))
-        self._connection = result
-        return result
+        return checks, PunchingConnection.from_checks(shear, requirements)
+
+    def _by_corner_method(self) -> tuple[PunchingNode, PunchingNode]:
+        """This node by each corner method, slab axes first."""
+        first, second = copy(self), copy(self)
+        first._corner_method = "slab_axes_v11"
+        second._corner_method = "principal_axes_421_20"
+        return first, second
+
+    def _solve_corner(self) -> tuple[tuple[PunchingCheck, ...], PunchingConnection]:
+        """Both corner methods, or a single run where the edges are too far for an L section."""
+        (left, first), (right, second) = (node._solve() for node in self._by_corner_method())
+        comparison = _compare(left, right)
+        if comparison is None:
+            return left, first
+        result = PunchingConnection.from_methods(first, second, comparison)
+        return (right if result.shear is second.shear else left), result
 
     def _inputs(self) -> Tuple[object, ...]:
         """A copy of what a check reads, to tell whether a result is still the one of this node."""
@@ -1004,27 +1036,22 @@ class PunchingNode(NodeGeometry):
 
     def compare_corner_methods(self) -> PunchingComparison:
         """Evaluate two independent envelopes without modifying the selected method or results."""
-        first, second = copy(self), copy(self)
-        first._corner_method = "slab_axes_v11"
-        second._corner_method = "principal_axes_421_20"
-        left, right = first._shear_checks(), second._shear_checks()
-        if not any(
-            case.section is not None and len(case.section.edges) == 2
-            for result in (*left, *right)
-            for case in result.section_checks or (result,)
-        ):
+        left, right = (node._shear_checks() for node in self._by_corner_method())
+        comparison = _compare(left, right)
+        if comparison is None:
             raise ValueError("No governing L section for a corner comparison.")
-        crossings = tuple(x.combination for x, y in zip(left, right, strict=True) if (x.DCR > 1) != (y.DCR > 1))
-        return PunchingComparison(envelope_punching(left), envelope_punching(right), crossings)
+        return comparison
 
     def show_results(self, *, compare: bool = False) -> None:
         """Recompute and show the selected check or both corner envelopes in a notebook."""
         if compare:
             punching_reports.show_comparison(self.compare_corner_methods())
         else:
-            shear = self.check().shear
-            assert shear is not None
-            punching_reports.show_check(shear)
+            result = self.check()
+            if result.comparison is not None:
+                return punching_reports.show_comparison(result.comparison)
+            assert result.shear is not None
+            punching_reports.show_check(result.shear)
 
     def design(
         self,

@@ -120,8 +120,6 @@ def test_rotation_non_square_and_pressure(steel, method):
 
 def test_explicit_method_and_unsupported_inputs(steel):
     with pytest.raises(ValueError, match="corner_method"):
-        make(steel, 16, 8, load(), L).check()
-    with pytest.raises(ValueError, match="corner_method"):
         make(steel, 16, 8, load(), L, "typo")
     with pytest.raises(NotImplementedError, match="Reversed"):
         make(steel, 16, 8, load(-1)).check()

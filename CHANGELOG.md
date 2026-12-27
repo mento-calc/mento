@@ -21,8 +21,8 @@ from the release history and are summaries rather than complete lists.
   capitals and drop panels. EN 1992-1-1 is still not implemented.
 - `PunchingForces`: the actions at a punching node, taken at the axis of the column.
 - **Corner columns by two methods**, about the axes of the slab and about the principal axes
-  of the section. `check()` asks for one of them in `corner_method`, and
-  `compare_corner_methods()` shows both.
+  of the section. `check()` solves both and gives a verdict when they agree. When they do
+  not, the connection is incomplete until `corner_method` picks one.
 - `PunchingNode.design()`: a first size of studs or stirrups at an interior column.
 - `PunchingNode.results`, `results_detailed()` and `results_detailed_doc()`: the combination
   that governs, or the one asked for, section by section on screen and as a Word document, in

@@ -18,7 +18,7 @@ written.
 >   contours of `mento/punching_geometry.py` serve the placement of reinforcement, the section
 >   past it and the walls (`mento/punching_placement.py`). `test_punching_union.py` compares
 >   the two.
-> - **Left:** a verdict at a corner without choosing the method when both agree, the clearance
+> - **Left:** the clearance
 >   of stud heads and rails at an edge, the check of a declared reinforcement, walls, a contour between two opposite free
 >   edges, reinforcement around a capital or a polygonal column, and EN 1992-1-1.
 

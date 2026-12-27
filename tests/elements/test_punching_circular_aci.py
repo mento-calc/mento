@@ -166,8 +166,6 @@ def test_polygon_edge_guard(steel):
 def test_no_implicit_choice(steel):
     with pytest.raises(ValueError, match="column_model"):
         node(steel, None).check()
-    with pytest.raises(ValueError, match="corner_method"):
-        node(steel, ARC, {"+x": 0 * cm, "+y": 0 * cm}, None).check()
     with pytest.raises(ValueError, match="circular_arc"):
         node(steel, ARC, column=Column("regular_polygon", 40 * cm, sides=8))
     with pytest.raises(ValueError, match="rectangular"):

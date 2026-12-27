@@ -256,12 +256,13 @@ class PunchingReport:
 
     def check(self, node: PunchingNode, *, compare: bool = False, source: str = "") -> None:
         n = copy(node)
-        r = n.check().shear
+        result = n.check()
+        r = result.shear
         assert r is not None
         p = r.section
         assert p
         length, force, moment, stress, pressure = _units(n)
-        pair = n.compare_corner_methods() if compare else None
+        pair = result.comparison or (n.compare_corner_methods() if compare else None)
         cases = (pair.slab_axes, pair.principal_axes) if pair else (r,)
         self.page("Memoria de cálculo", self.title)
         if pair and pair.different_outcome:
@@ -303,7 +304,9 @@ class PunchingReport:
         if p.arcs:
             caption += " La extensión del método a arcos es experimental."
         if pair and not overlay:
-            caption += f" Se muestra únicamente el resultado elegido, {_METHOD[p.method].lower()}, porque las secciones difieren."
+            caption += (
+                f" Se muestra únicamente el resultado en {_METHOD[p.method].lower()}, porque las secciones difieren."
+            )
         self.figure(fig, caption)
         self.heading("Lectura del resultado")
         self.paragraph(
