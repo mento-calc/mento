@@ -56,7 +56,7 @@ def test_asymmetric_redistribution(steel):
     sec = r.section
     assert r.b_0.magnitude == pytest.approx(2300)
     assert sec.centroid[0].magnitude == pytest.approx(-300 * 100 / 2300)
-    assert sec.M_y_G.to("kN*m").magnitude == pytest.approx(-500 * 0.3 * 100 / 2300)
+    assert sec.M_y_G.to("kN*m").magnitude == pytest.approx(500 * 0.3 * 100 / 2300)
     assert sec.J[1].magnitude == pytest.approx(
         200 * ((2 * 600 * 300**2 + 2 * 600**3 / 12) - 100 * 300**2 - 2300 * (30000 / 2300) ** 2) + 200**3 / 12 * 1200
     )
@@ -77,7 +77,7 @@ def test_tensor_off_axis_and_multiple_cuts(steel):
     ay = (v[-300, 300] - v[-300, -300]) / 600
     jx, jy = [item.magnitude for item in sec.J]
     prod = sec.J_xy_slab.magnitude
-    assert jy * ax + prod * ay == pytest.approx(-sec.gamma_v[1] * sec.M_y_G.magnitude)
+    assert jy * ax + prod * ay == pytest.approx(sec.gamma_v[1] * sec.M_y_G.magnitude)
     assert prod * ax + jx * ay == pytest.approx(sec.gamma_v[0] * sec.M_x_G.magnitude)
 
 
@@ -90,7 +90,7 @@ def test_uniform_pressure_only_on_real_area(steel):
     assert z.pressure_centroid[0].magnitude == pytest.approx(-hole * (300 - 200 / (3 * math.pi)) / (360000 - hole))
     assert z.V_net.magnitude == pytest.approx(500000 - 0.01 * (360000 - hole))
     assert z.M_y_G.magnitude == pytest.approx(
-        z.V_net.magnitude * z.centroid[0].magnitude - 0.01 * hole * (300 - 200 / (3 * math.pi))
+        -z.V_net.magnitude * z.centroid[0].magnitude + 0.01 * hole * (300 - 200 / (3 * math.pi))
     )
 
 

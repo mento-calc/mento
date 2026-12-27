@@ -65,7 +65,7 @@ def test_peak_of_affine_field_on_circle(steel, mx, my):
     direct = (500000 - 0.01 * math.pi * 300**2) / (math.tau * 300 * 200)
     assert p.J[0].magnitude == pytest.approx(j)
     assert r.v_u.magnitude == pytest.approx(direct + 0.4 * 50e6 * 300 / j)
-    assert [z.magnitude for z in p.vertex] == pytest.approx([-my * 6, mx * 6])
+    assert [z.magnitude for z in p.vertex] == pytest.approx([my * 6, mx * 6])
     assert p.beta == 1 and p.alpha_s == 40
     assert len(p.arcs) == 4 and not p.resisting_segments and p.column_model == ARC
     assert len(p.vertex_stresses) == (6 if mx * my else 4)

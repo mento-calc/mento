@@ -430,7 +430,7 @@ class TestPunchingNode:
         with pytest.raises(TypeError, match="takes PunchingForces, not Forces") as refused:
             PunchingNode(slab=slab, column=col_interior, forces=member)
         message = str(refused.value)
-        assert "sagging" in message and "N_x" in message and "right-hand rule" in message
+        assert "sagging" in message and "N_x" in message and "the +x side" in message
 
     def test_member_forces_inside_a_list_are_refused(self, slab, col_interior, f1):
         with pytest.raises(TypeError, match="not Forces"):
@@ -886,12 +886,12 @@ class TestEquationStubs:
 
 class TestJointReference:
     def test_relabel(self, slab, col_interior):
-        joint = PunchingForces(label="A", V_z=500 * kN, M_x=30 * kNm, M_y=-10 * kNm)
+        joint = PunchingForces(label="A", V_z=500 * kN, M_x=30 * kNm, M_y=10 * kNm)
         moved = joint.about(100 * mm, -5 * cm)
         copy = replace(moved, label="B")
         assert copy.moments_about == moved.moments_about
         assert copy.M_x.to("kN*m").magnitude == pytest.approx(55)
-        assert copy.M_y.to("kN*m").magnitude == pytest.approx(40)
+        assert copy.M_y.to("kN*m").magnitude == pytest.approx(-40)
         with pytest.raises(ValueError, match="Combination 'B'"):
             PunchingNode(slab, col_interior, copy)
 

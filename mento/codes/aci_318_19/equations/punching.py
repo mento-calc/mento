@@ -22,9 +22,10 @@ already computed; see :mod:`mento.punching`.
 Axes and signs: x and y lie in the slab, right-handed with z up, and a point of
 the section is measured from the section's centroid. ``V_u`` is positive when
 the column pushes the slab up. The moments ``M_sc_x`` and ``M_sc_y`` are the
-ones the column applies to the slab, right-handed about x and y and taken at
-the section's centroid: a positive ``M_sc_x`` raises the stress on the +y side
-and a positive ``M_sc_y`` on the -x side.
+ones the column applies to the slab, taken at the section's centroid, and each
+sign says which side it loads: a positive ``M_sc_x`` raises the stress on the
++y side and a positive ``M_sc_y`` on the +x side. The pair does not follow the
+right-hand rule.
 """
 
 from __future__ import annotations
@@ -84,7 +85,7 @@ def net_section_actions(
     x, y = centroid
     h, k = load_center
     w = q * area
-    return V - w, M_x - V * y - w * (k - y), M_y + V * x + w * (h - x)
+    return V - w, M_x - V * y - w * (k - y), M_y - V * x - w * (h - x)
 
 
 def corner_axes_421(
@@ -497,7 +498,7 @@ def shear_stress_coupled(
     ``v = v_uv + g_x*x + g_y*y``, this is the one that solves the section's
     own J for both moments at once, also when there is a product term J_xy:
 
-        [[J_y, J_xy], [J_xy, J_x]] * [g_x, g_y] = [-gamma_v_y*M_sc_y, gamma_v_x*M_sc_x]
+        [[J_y, J_xy], [J_xy, J_x]] * [g_x, g_y] = [gamma_v_y*M_sc_y, gamma_v_x*M_sc_x]
 
     Integrating vertical stress alone recovers the two prescribed moment
     shares for every load pair with the coupled plan rule (J = d*I).
@@ -544,8 +545,8 @@ def shear_stress_coupled(
         )
     m_x = gamma_v_x * M_sc_x
     m_y = gamma_v_y * M_sc_y
-    g_x = (-m_y * J_x - m_x * J_xy) / det
-    g_y = (m_x * J_y + m_y * J_xy) / det
+    g_x = (m_y * J_x - m_x * J_xy) / det
+    g_y = (m_x * J_y - m_y * J_xy) / det
     return v_uv + g_x * x + g_y * y
 
 
@@ -562,7 +563,7 @@ def shear_stress_uncoupled(
 ) -> float:
     """Factored shear stress v_u at a point, each moment on its own axis — ACI 318-19 R8.4.4.2.3.
 
-    ``v = v_uv + gamma_v_x*M_sc_x*y/J_x - gamma_v_y*M_sc_y*x/J_y``: R8.4.4.2.3
+    ``v = v_uv + gamma_v_x*M_sc_x*y/J_x + gamma_v_y*M_sc_y*x/J_y``: R8.4.4.2.3
     applied about each axis and summed, which is :func:`shear_stress_coupled`
     with J_xy taken as 0. Where the section has a product term (an L at a
     corner) this field does not give back the moments it is loaded with.

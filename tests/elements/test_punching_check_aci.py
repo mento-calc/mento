@@ -35,18 +35,18 @@ def test_wight_A1(steel, method, expected):
     # printed a=19.1, d=6.25. Book gives moments in kip-ft already at G.
     gap = 19.1 - 12 - 6.25 / 2
     e = 0.75 * 19.1 - 6 - gap
-    f = load(23.8, 16.9 * 12 + 23.8 * e, -19.7 * 12 - 23.8 * e)
+    f = load(23.8, 16.9 * 12 + 23.8 * e, 19.7 * 12 + 23.8 * e)
     r = make(steel, 12, 6.25, f, {k: gap * inch for k in L}, method).check().shear
     assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.001)
     assert r.section.method == method
     assert r.section.M_x_G.to("kip*foot").magnitude == pytest.approx(16.9)
-    assert r.section.M_y_G.to("kip*foot").magnitude == pytest.approx(-19.7)
+    assert r.section.M_y_G.to("kip*foot").magnitude == pytest.approx(19.7)
     assert (r.DCR > 1) == (method == G)
 
 
-@pytest.mark.parametrize("v,x,y,traditional,guide", [(6, 238, 338, 237.46, 192.24), (22, 377, -953, 261.52, 364.56)])
+@pytest.mark.parametrize("v,x,y,traditional,guide", [(6, 238, -338, 237.46, 192.24), (22, 377, 953, 261.52, 364.56)])
 def test_guide_D3_inner(steel, v, x, y, traditional, guide):
-    # D.3 cases I and II, inner section only. Map the guide's signs to z up.
+    # D.3 cases I and II, inner section only. Map the guide's signs to the sides loaded.
     for method, expected in ((D, traditional), (G, guide)):
         r = make(steel, 20, 5.625, load(v, x, y), L, method).check().shear
         assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.01)
@@ -58,7 +58,7 @@ def test_guide_D3_inner(steel, v, x, y, traditional, guide):
 
 @pytest.mark.parametrize("method,expected", [(D, 240.95217), (G, 302.72608)])
 def test_crc80_g2(steel, method, expected):
-    r = make(steel, 16, 6.6, load(40.4, 482.4, -482.4), L, method, 7090).check().shear
+    r = make(steel, 16, 6.6, load(40.4, 482.4, 482.4), L, method, 7090).check().shear
     assert r.v_u.to("psi").magnitude == pytest.approx(expected, abs=0.001)
     assert r.section.M_x_G.to("kip*inch").magnitude == pytest.approx(482.4 - 40.4 * 6.475)
 
@@ -66,7 +66,7 @@ def test_crc80_g2(steel, method, expected):
 @pytest.mark.parametrize("method,ratio", [(D, 0.64725958), (G, 0.89015753)])
 def test_u65_as_gross_reaction_at_column(steel, method, ratio):
     # This is the alternative O hypothesis, not the v11 R:S input at G.
-    f = load(25.982, -44.5956 * 12, -44.5035 * 12, 250 / 144)
+    f = load(25.982, -44.5956 * 12, 44.5035 * 12, 250 / 144)
     r = make(steel, 18, 6.5, f, {"-x": 6 * inch, "+y": 6 * inch}, method, 5801.51).check().shear
     assert r.DCR == pytest.approx(ratio)
     assert r.section.V_net.to("lbf").magnitude == pytest.approx(25982 - 250 / 144 * 27.25**2)
@@ -92,7 +92,7 @@ def test_minimum_perimeter_and_envelope(steel):
 
 def test_edge(steel):
     # U: G = (24*20 + 2*20*10)/64 = 13.75 in from edge, O at 8.
-    f = load(40, 0, -40 * 5.75)
+    f = load(40, 0, 40 * 5.75)
     r = make(steel, 16, 8, f, {"-x": 0 * inch}).check().shear
     assert r.section.alpha_s == 30
     assert r.section.centroid[0].to("inch").magnitude == pytest.approx(5.75)
@@ -109,8 +109,8 @@ def test_tied_minima(steel):
 
 @pytest.mark.parametrize("method", [D, G])
 def test_rotation_non_square_and_pressure(steel, method):
-    f = load(47, 245, -391, 0.25)
-    g = load(47, 391, 245, 0.25)
+    f = load(47, 245, 391, 0.25)
+    g = load(47, 391, -245, 0.25)
     a = make(steel, 14, 7, f, {"-x": 1 * inch, "+y": 2 * inch}, method)
     b = make(steel, 22, 7, g, {"-y": 25.4 * mm, "-x": 5.08 * cm}, method)
     a.column.h = 22 * inch
@@ -139,7 +139,7 @@ def test_comparison_keeps_the_selection_and_marks_the_crossing(steel, monkeypatc
     # A1 from Wight, with another much smaller load combination.
     gap = 19.1 - 12 - 6.25 / 2
     e = 0.75 * 19.1 - 6 - gap
-    f = load(23.8, 16.9 * 12 + 23.8 * e, -19.7 * 12 - 23.8 * e, label="A1")
+    f = load(23.8, 16.9 * 12 + 23.8 * e, 19.7 * 12 + 23.8 * e, label="A1")
     n = make(steel, 12, 6.25, [load(2, label="low"), f], {k: gap * inch for k in L}, G)
     initial = n.check().shear
     stored = n.punching_checks
@@ -165,8 +165,8 @@ def test_comparison_requires_a_governing_corner(steel):
 
 def test_independent_envelopes_and_signed_peaks(steel):
     # D.3 cases from above. Scale case I above case II for D only.
-    first = load(6 * 1.3, 238 * 1.3, 338 * 1.3, label="I")
-    second = load(22, 377, -953, label="II")
+    first = load(6 * 1.3, 238 * 1.3, -338 * 1.3, label="I")
+    second = load(22, 377, 953, label="II")
     pair = make(steel, 20, 5.625, [first, second], L).compare_corner_methods()
     assert pair.slab_axes.combination == "I"
     assert pair.principal_axes.combination == "II"

@@ -12,7 +12,7 @@ written.
 > - The ACI 318-19 / CIRSOC 201-25 equations are in, with `J_xy`, the coefficients of Table
 >   22.6.5.2 supplied by the registry and its three rows on the result. `check()` returns a
 >   `PunchingConnection`: shear, flexural transfer and minimum reinforcement.
-> - Actions are `PunchingForces`, by the right-hand rule. Free edges are `edges` on the node,
+> - Actions are `PunchingForces`: `M_x > 0` loads the +y side and `M_y > 0` the +x side. Free edges are `edges` on the node,
 >   from the face of the column, on any side; `Column` has no `position`.
 > - `check()` integrates its contours in closed form in `mento/_geometry/`. The shapely
 >   contours of `mento/punching_geometry.py` serve the placement of reinforcement, the section

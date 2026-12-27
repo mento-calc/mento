@@ -33,7 +33,7 @@ def design(node, **values):
 def d3(steel):
     forces = [
         PunchingForces(label=case, V_z=v * kip, M_x=x * kip * inch, M_y=y * kip * inch)
-        for case, v, x, y in [("I", 6, 238, 338), ("II", 22, 377, -953)]
+        for case, v, x, y in [("I", 6, 238, -338), ("II", 22, 377, 953)]
     ]
     return us(steel, d=5.625, edges={"-x": 0 * inch, "-y": 0 * inch}, forces=forces, method="principal_axes_421_20")
 
@@ -120,7 +120,7 @@ def test_pressure_at_each_section_and_moment_signs(steel):
     w = q * r.outer_area.magnitude
     assert sec.V_net.magnitude == pytest.approx(32000 - w)
     assert sec.M_x_G.magnitude == pytest.approx(-32000 * y - w * (hy - y))
-    assert sec.M_y_G.magnitude == pytest.approx(32000 * x + w * (hx - x))
+    assert sec.M_y_G.magnitude == pytest.approx(-32000 * x - w * (hx - x))
     assert sec.M_x_G.magnitude != pytest.approx(r.bare.section.M_x_G.magnitude)
 
 
@@ -202,7 +202,7 @@ def test_invalid_inputs(steel, bad):
 
 def test_v11_12_does_not_hide_inner_failure(steel):
     # v11 Multiple cases row 12, AL assesses the outside only.
-    load = PunchingForces(label="12", V_z=777.26 * kip, M_x=607.53 * 12 * kip * inch, M_y=-1089.66 * 12 * kip * inch)
+    load = PunchingForces(label="12", V_z=777.26 * kip, M_x=607.53 * 12 * kip * inch, M_y=1089.66 * 12 * kip * inch)
     node = us(steel, d=23.5, b=24, h=24, fc=6000, forces=load)
     r = design(node, system="stirrups", f_yt=60 * ksi, first=10 * inch, spacing=5 * inch, legs_x=3, legs_y=3, lines=10)
     assert r.status == "rejected" and r.issues == ("insufficient_strength",)
@@ -221,7 +221,10 @@ def test_v11_64_transfers_to_each_centroid(steel, method, inner, outer):
     xg = (-13 * 20 + 3.5 * 33) / 53
     yg = (-11 * 33 - 1 * 20) / 53
     load = PunchingForces(
-        label="64", V_z=25.96 * kip, M_x=(-169 * 12 + 25.96 * yg) * kip * inch, M_y=(170 * 12 - 25.96 * xg) * kip * inch
+        label="64",
+        V_z=25.96 * kip,
+        M_x=(-169 * 12 + 25.96 * yg) * kip * inch,
+        M_y=(-170 * 12 + 25.96 * xg) * kip * inch,
     )
     node = us(steel, d=10, b=16, h=12, fc=5801.51, edges={"+x": 12 * inch, "+y": 3 * inch}, forces=load, method=method)
     r = design(node, first=4 * inch, spacing=5 * inch, legs_x=4, legs_y=4, lines=3)

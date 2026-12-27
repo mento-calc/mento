@@ -45,8 +45,8 @@ from the release history and are summaries rather than complete lists.
 - `PunchingNode` takes `PunchingForces` instead of `Forces`, and its free edges as `edges`,
   measured from the face of the column. `Column` no longer has `position`, `edge_distance_x`
   or `edge_distance_y`.
-- `M_x` and `M_y` at a punching node follow the right-hand rule: `M_x > 0` loads the +y side
-  and `M_y > 0` the −x side. See "Coordinate System" in the user guide.
+- `M_x` and `M_y` at a punching node are signed by the side they load: `M_x > 0` the +y side
+  and `M_y > 0` the +x side. See "Coordinate System" in the user guide.
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
   function calls of 1.7.0: a design round that would start where the one before it did is
   now skipped, the closest round is put back instead of designed again, and the area,

@@ -180,7 +180,7 @@ def test_a_section_between_opposite_edges_is_refused() -> None:
 
 
 def test_the_side_each_moment_loads() -> None:
-    """Right-hand rule: a positive M_x loads +y and a positive M_y loads -x."""
+    """A positive M_x loads the +y side and a positive M_y the +x side."""
 
     def peak(**moments: Any) -> tuple[float, float]:
         shear = make(forces=PunchingForces(label="U", V_z=300 * kN, **moments)).check().shear
@@ -189,7 +189,7 @@ def test_the_side_each_moment_loads() -> None:
         return x.to("mm").magnitude, y.to("mm").magnitude
 
     assert peak(M_x=40 * kNm)[1] == pytest.approx(350)
-    assert peak(M_y=40 * kNm)[0] == pytest.approx(-250)
+    assert peak(M_y=40 * kNm)[0] == pytest.approx(250)
 
 
 def test_design_refuses_a_declared_reinforcement() -> None:

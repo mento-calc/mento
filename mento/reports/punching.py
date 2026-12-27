@@ -105,8 +105,8 @@ def _forces_label(self: "PunchingNode") -> str:
     """One line per load combination: the vertical force and both moments.
 
     The node's actions are what the columns apply to the slab at the joint:
-    ``V_z`` signed and positive up, ``M_x`` / ``M_y`` by the right-hand rule
-    about the slab's axes (:class:`~mento.punching.PunchingForces`). They keep the
+    ``V_z`` signed and positive up, ``M_x`` / ``M_y`` positive where they load
+    the +y / +x side (:class:`~mento.punching.PunchingForces`). They keep the
     units they were given, so the view converts them to the slab's system.
     """
     imperial = self.slab.unit_system == "imperial"

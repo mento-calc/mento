@@ -371,7 +371,7 @@ class PunchingReport:
         self.heading("Traslado de las acciones a G")
         self.equation("V_net| = |V_z| − |q_u| A")
         self.equation("M_x,G| = |M_x,O| − |V_z| |y_G| − |q_u| A (|y_Q| − |y_G|)")
-        self.equation("M_y,G| = |M_y,O| + |V_z| |x_G| + |q_u| A (|x_Q| − |x_G|)")
+        self.equation("M_y,G| = |M_y,O| − |V_z| |x_G| − |q_u| A (|x_Q| − |x_G|)")
         self.table(
             ["Referencia", f"V ({force})", f"Mx ({mlabel})", f"My ({mlabel})"],
             [
@@ -435,7 +435,7 @@ class PunchingReport:
             [6.5, 5.2, 5.3],
         )
         self.heading("Tensiones sobre el perímetro")
-        self.equation("v(P) = |v_dir| + |γ_vx| |M_x,G| y′ / |J_x| − |γ_vy| |M_y,G| x′ / |J_y")
+        self.equation("v(P) = |v_dir| + |γ_vx| |M_x,G| y′ / |J_x| + |γ_vy| |M_y,G| x′ / |J_y")
         self.paragraph(
             "Las coordenadas relativas a G y los momentos de la expresión se toman en los ejes de cada cálculo. En la tabla, las posiciones se indican en ejes de losa desde O."
         )

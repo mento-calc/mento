@@ -126,25 +126,25 @@ def test_moment_about_y_uses_only_x_bars_and_x_depth():
 
 
 def test_principal_axes_induce_signed_transverse_flexure_at_zero_mx_g():
-    # G=(175,175) mm, M(G)=(0,-30) kN m. The L has principal widths in ratio 2:1.
-    node = joint(load(100, 17.5, -47.5), edges={"-x": 0 * mm, "-y": 0 * mm}, corner_method="principal_axes_421_20")
+    # G=(175,175) mm, M(G)=(0,30) kN m. The L has principal widths in ratio 2:1.
+    node = joint(load(100, 17.5, 47.5), edges={"-x": 0 * mm, "-y": 0 * mm}, corner_method="principal_axes_421_20")
     result = node.check()
     assert result.method == "principal_axes_421_20"
     section = result.shear.section
     assert section.M_x_G.magnitude == pytest.approx(0)
-    assert section.M_y_G.to(kNm).magnitude == pytest.approx(-30)
+    assert section.M_y_G.to(kNm).magnitude == pytest.approx(30)
     # The existing 421 scenario assigns 0.60 and uses the adjusted projected ratio (0.5 - 0.2).
     f1, f2 = 0.60, 1 / (1 + 2 / 3 * math.sqrt(0.5 - 0.2))
     mx, my = req(result, "8.5.1.1(b)", "x"), req(result, "8.5.1.1(b)", "y")
     assert mx.demand.to(kNm).magnitude == pytest.approx(15 * (f2 - f1))
-    assert my.demand.to(kNm).magnitude == pytest.approx(-15 * (f1 + f2))
+    assert my.demand.to(kNm).magnitude == pytest.approx(15 * (f1 + f2))
     assert mx.DCR > 0 and my.DCR > 0
     assert section.flexural_fractions == (None, pytest.approx((f1 + f2) / 2))
     assert req(result, "8.6.1.1", "x").demand.to(mm**2).magnitude == pytest.approx(0.0018 * 775 * 250)
 
 
 def test_sagging_at_free_edge_cannot_borrow_the_top_mat():
-    result = joint(load(50, my=-5), edges={"+x": 0 * mm}).check()
+    result = joint(load(50, my=5), edges={"+x": 0 * mm}).check()
     flex = req(result, "8.5.1.1(b)", "y")
     assert result.status == flex.status == "incomplete"
     assert flex.reason == "missing_bottom_steel" and flex.capacity is None
@@ -185,11 +185,11 @@ def test_imperial_strip_and_minimum_in_square_inches():
 
 
 def test_principal_axis_fraction_is_not_clipped_to_one():
-    # Mirrored L, M(G) = (10,1). The small component of the residual is 1.32887.
-    node = joint(load(100, -7.5, -16.5), edges={"-x": 0 * mm, "+y": 0 * mm}, corner_method="principal_axes_421_20")
+    # Mirrored L, M(G) = (10,-1). The small component of the residual is 1.32887.
+    node = joint(load(100, -7.5, 16.5), edges={"-x": 0 * mm, "+y": 0 * mm}, corner_method="principal_axes_421_20")
     result = node.check()
     assert result.shear.section.flexural_fractions[1] == pytest.approx(1.32887, abs=0.00001)
-    assert req(result, "8.5.1.1(b)", "y").demand.to(kNm).magnitude == pytest.approx(1.32887, abs=0.00001)
+    assert req(result, "8.5.1.1(b)", "y").demand.to(kNm).magnitude == pytest.approx(-1.32887, abs=0.00001)
 
 
 def test_opening_or_step_cannot_pass_on_uniform_mat_data_alone():

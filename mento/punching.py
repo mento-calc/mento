@@ -555,13 +555,14 @@ class PunchingForces:
         a column planted on the slab, a hanger or uplift; that is reversed
         punching, which mento does not check yet.
     M_x : Quantity, default 0
-        The moment the columns apply to the slab about the x axis through O, by
-        the right-hand rule. Positive: the columns push the slab up harder on its
-        +y side. Negative: harder on its -y side.
+        The moment the columns apply to the slab about the x axis through O.
+        Positive: the columns push the slab up harder on its +y side. Negative:
+        harder on its -y side.
     M_y : Quantity, default 0
-        The moment the columns apply to the slab about the y axis through O, by
-        the right-hand rule. Positive: harder on the -x side, since a rotation
-        about +y turns +x down. Negative: harder on the +x side.
+        The moment the columns apply to the slab about the y axis through O.
+        Positive: harder on the +x side. Negative: harder on the -x side. Each
+        sign is defined by the side loaded, so the pair does not follow the
+        right-hand rule.
     q_u : Quantity, default 0
         Factored uniform downward pressure acting over the full area inside
         the perimeter. Give the gross actions at O when using this option.
@@ -578,10 +579,11 @@ class PunchingForces:
     cannot pass for actions at the joint.
 
     From ETABS, for a column with no rotation, x is the column's local axis 2 and
-    y its local axis 3. Two fields of the ETABS punching report are not joint
-    moments: "Moment Mu2/Mu3" is already taken about the centroid of the critical
-    section, and "Unbalanced Moment" is γ_v times that one. Entering either here
-    would move it twice.
+    y its local axis 3. From the column forces, ``M_x`` is M2 and ``M_y`` is M3 at
+    the top of the column below, minus those at the bottom of the column above.
+    Two fields of the ETABS punching report are not joint moments: "Moment Mu2/Mu3" is already taken about the centroid of the critical
+    section, with Mu3 of the opposite sign to ``M_y``, and "Unbalanced Moment" is
+    γ_v times that one. Entering either here would move it twice.
     """
 
     label: str
@@ -613,18 +615,14 @@ class PunchingForces:
         """The same actions, with the moments taken about the point G = (x, y).
 
         (x, y) is measured from the point the moments are about now: the column
-        centroid O for actions as entered. ``V_z`` does not change. The moment
-        of a force about G is its moment about O plus the moment of the force
-        applied at O::
+        centroid O for actions as entered. ``V_z`` does not change. Each moment
+        loses the one of ``V_z`` applied at O::
 
-            M_G = M_O + r_GO × F,   r_GO = O − G = (−x, −y, 0),   F = (0, 0, V_z)
+            M_x(G) = M_x − V_z·y        M_y(G) = M_y − V_z·x
 
-            r_GO × F = (−y·V_z, x·V_z, 0)
-
-        so ``M_x(G) = M_x − V_z·y`` and ``M_y(G) = M_y + V_z·x``. Physically: with
-        G on the +y side of O, an upward ``V_z`` at O lifts the −y side of G, a
-        negative ``M_x`` about G; with G on the +x side, it lifts the −x side, a
-        positive ``M_y``.
+        Physically: with G on the +y side of O, an upward ``V_z`` at O lifts the
+        −y side of G, a negative ``M_x`` about G; with G on the +x side, it lifts
+        the −x side, a negative ``M_y``.
 
         The result records the point: its ``moments_about`` is this one's moved
         by (x, y). Moving it on by (x₂, y₂) is the same as moving by
@@ -634,7 +632,7 @@ class PunchingForces:
         _require_quantity("y", y, "[length]", "a length")
         x_0, y_0 = self.moments_about
         point = (_translated_coordinate(x_0, x), _translated_coordinate(y_0, y))
-        return replace(self, M_x=self.M_x - self.V_z * y, M_y=self.M_y + self.V_z * x, _point=point)
+        return replace(self, M_x=self.M_x - self.V_z * y, M_y=self.M_y - self.V_z * x, _point=point)
 
 
 def _punching_forces(forces: object) -> list[PunchingForces]:
@@ -656,8 +654,8 @@ def _punching_forces(forces: object) -> list[PunchingForces]:
                 f"PunchingNode takes {PunchingForces.__name__}, not Forces. Forces describes a member section: "
                 "its M_y is a beam's sagging moment, its V_z a shear magnitude, and its N_x, the axial "
                 "force, has no meaning at a slab node. At a node the actions are the ones the columns apply "
-                "to the slab, signed: V_z positive up, M_x and M_y by the right-hand rule about the slab "
-                f"axes at the joint. Declare them with {PunchingForces.__name__}(label=..., V_z=..., M_x=..., M_y=...)."
+                "to the slab, signed: V_z positive up, M_x positive if it loads the +y side and M_y the +x "
+                f"side, both at the joint. Declare them with {PunchingForces.__name__}(label=..., V_z=..., M_x=..., M_y=...)."
             )
         if not isinstance(item, PunchingForces):
             raise TypeError(f"forces takes {PunchingForces.__name__}, one or a list, got {item!r}.")

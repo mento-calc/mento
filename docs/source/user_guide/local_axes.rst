@@ -117,9 +117,8 @@ so it takes its actions in a :class:`~mento.punching.PunchingForces` and not in 
    * - ``M_x``, ``M_y``
      - The **unbalanced moments** transferred to the slab, about its two in-plane axes
        and taken at the axis of the column. Biaxial transfer is the normal case at a
-       corner column, so both are read. **They follow the right-hand rule: a
-       positive** ``M_x`` **loads the +y side of the column, and a positive** ``M_y`` **the
-       −x side**; see below.
+       corner column, so both are read. **A positive** ``M_y`` **loads the +x side of the
+       column, and a positive** ``M_x`` **the +y side**; see below.
 
 Taking the column's axial load as the punching load is a simplification, and a common
 one — both codes allow the load acting *inside* the control perimeter to be deducted
@@ -132,16 +131,16 @@ The signs of the two moments
 
 The free edges of a slab may be on any side of the column: ``PunchingNode(edges={"-x": ...})``
 takes the distance from the face of the column to each one. Which side a moment loads
-decides the check there. The moments are what the column applies to the slab, about the x and
-y axes of the plan by the right-hand rule, with z up:
+decides the check there. Each sign is defined by that side:
 
-- ``M_x > 0`` adds punching stress on the **+y** side of the column and takes it off the
-  −y side.
-- ``M_y > 0`` adds it on the **−x** side and takes it off the +x side.
+- ``M_y > 0`` adds punching stress on the **+x** side of the column and takes it off the
+  −x side.
+- ``M_x > 0`` adds it on the **+y** side and takes it off the −y side.
 
-Programs differ in their local axes and in whether they print the action on the slab or on
-the column, so compare the side loaded, not the sign, with what yours prints. At an edge or a
-corner column a moment with the wrong sign is not conservative.
+Gravity load on an edge column with its free edge at +x bends the slab over the inner
+face, so its ``M_y`` is **negative**. Entering it as positive loads the wrong side and is
+not conservative. The pair does not follow the right-hand rule, so compare the side
+loaded, not the sign, with what your program prints.
 
 Give both at the **axis of the column**, not at the centroid of the critical section. The
 two are different points at an edge or a corner column and beside an opening, and the check
@@ -149,10 +148,11 @@ carries the moments there itself, with the eccentricity of ``V_z``:
 
 .. math::
 
-   M_{x,g} = M_x - V \, y_g \qquad M_{y,g} = M_y + V \, x_g
+   M_{x,g} = M_x - V \, y_g \qquad M_{y,g} = M_y - V \, x_g
 
 where :math:`(x_g, y_g)` is the centroid of the section measured from the axis of the
-column.
+column. :class:`~mento.punching_results.PunchingSectionCheck` reports the moments at the
+centroid and that position.
 
 Note that ``M_x`` means something different here than on a member, where a moment about
 the longitudinal axis is torsion. At a punching node there is no longitudinal axis, and

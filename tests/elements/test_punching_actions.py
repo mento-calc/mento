@@ -1,8 +1,8 @@
 """The actions at a punching node: sign convention, validation and statics.
 
 The node takes the actions the columns apply to the slab at the joint: ``V_z``
-signed and positive up, ``M_x`` and ``M_y`` by the right-hand rule about the
-slab's axes through the column centroid O, z up.
+signed and positive up, ``M_x`` positive where it loads the +y side of the
+column and ``M_y`` where it loads the +x side, both about its centroid O.
 """
 
 import dataclasses
@@ -114,19 +114,19 @@ class TestAbout:
     @pytest.mark.parametrize(
         ("V", "x", "y", "dM_x", "dM_y"),
         [
-            # An upward V at O, with G on the +x side, lifts the -x side of G: +M_y.
-            (100, 0.2, 0.0, 0.0, 20.0),
-            # G on the -x side: V lifts the +x side of G: -M_y.
-            (100, -0.2, 0.0, 0.0, -20.0),
+            # An upward V at O, with G on the +x side, lifts the -x side of G: -M_y.
+            (100, 0.2, 0.0, 0.0, -20.0),
+            # G on the -x side: V lifts the +x side of G: +M_y.
+            (100, -0.2, 0.0, 0.0, 20.0),
             # G on the +y side: V lifts the -y side of G: -M_x.
             (100, 0.0, 0.2, -20.0, 0.0),
             # G on the -y side: V lifts the +y side of G: +M_x.
             (100, 0.0, -0.2, 20.0, 0.0),
             # A downward V turns every one of them over.
-            (-100, 0.2, 0.0, 0.0, -20.0),
+            (-100, 0.2, 0.0, 0.0, 20.0),
             (-100, 0.0, 0.2, 20.0, 0.0),
             # Both offsets at once add.
-            (100, 0.2, 0.3, -30.0, 20.0),
+            (100, 0.2, 0.3, -30.0, -20.0),
         ],
     )
     def test_hand_cases_for_each_sign(self, V, x, y, dM_x, dM_y):
@@ -137,13 +137,13 @@ class TestAbout:
         assert moved.M_y.to("kN*m").magnitude == pytest.approx(-5 + dM_y)
 
     def test_matches_the_cross_product(self):
-        """M_G = M_O + r_GO × F with r_GO = O − G, component by component."""
+        """M_G = M_O + r_GO × F with r_GO = O − G. ``M_y`` is the right-hand moment with its sign changed."""
         V, M_x, M_y, x, y = 250.0, 40.0, -15.0, 0.35, -0.12
         joint = PunchingForces(label="c", V_z=V * kN, M_x=M_x * kNm, M_y=M_y * kNm)
         moved = joint.about(x * 100 * cm, y * 100 * cm)
         transfer = _cross((-x, -y, 0.0), (0.0, 0.0, V))
         assert moved.M_x.to("kN*m").magnitude == pytest.approx(M_x + transfer[0])
-        assert moved.M_y.to("kN*m").magnitude == pytest.approx(M_y + transfer[1])
+        assert moved.M_y.to("kN*m").magnitude == pytest.approx(M_y - transfer[1])
         assert transfer[2] == 0.0
 
     def test_vertical_force_and_label_do_not_change(self):
@@ -207,12 +207,12 @@ class TestAbout:
     def test_structurepoint_exterior_column_turned_to_the_other_axis(self):
         """The same column with the free edge on +x and the slab on −x.
 
-        The restraint now pushes the −x side up, which is +M_y, and the section
-        centroid lies at x = −4.885 in: M_y + V·x gives the same 54.65 kip·ft.
+        The restraint now pushes the −x side up, which is −M_y, and the section
+        centroid lies at x = −4.885 in: M_y − V·x gives the same 54.65 kip·ft.
         """
-        joint = PunchingForces(label="SP exterior", V_z=36.03 * kip, M_y=69.32 * kip * ft)
+        joint = PunchingForces(label="SP exterior", V_z=36.03 * kip, M_y=-69.32 * kip * ft)
         at_centroid = joint.about(-4.885 * inch, 0 * cm)
-        assert at_centroid.M_y.to("kip*ft").magnitude == pytest.approx(54.65, abs=0.005)
+        assert at_centroid.M_y.to("kip*ft").magnitude == pytest.approx(-54.65, abs=0.005)
         assert at_centroid.M_x.to("kip*ft").magnitude == pytest.approx(0)
 
     def test_etabs_edge_column_b1_n1(self):

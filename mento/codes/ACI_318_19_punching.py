@@ -202,7 +202,8 @@ def _section_check(
         gx = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_y, p.width_x))
         gy = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_x, p.width_y))
     c, s = math.cos(angle), math.sin(angle)
-    first, second = mx * c + my * s, -mx * s + my * c
+    # Each moment goes with its arm: (M_y, M_x) turns with the axes as (x, y) does.
+    first, second = mx * c - my * s, mx * s + my * c
 
     def gradient(dx: float, dy: float) -> float:
         return eq.shear_stress_coupled(0.0, gx, first, gy, second, jx, jy, jxy, c * dx + s * dy, -s * dx + c * dy)

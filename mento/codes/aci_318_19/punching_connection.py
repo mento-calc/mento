@@ -19,14 +19,13 @@ Axis = Literal["x", "y"]
 
 
 def _bottom_required(section: PunchingSection, axis: Axis, demand: float) -> bool:
-    """For a reached edge with outward normal n, M·(z × n) < 0 means sagging.
+    """A moment that loads the side of a reached edge means sagging there.
 
     At an interior support the sign alone does not determine reversal at
     opposite faces. Check the declared top strip for gravity punching there.
     """
-    if axis == "x":
-        return ("+y" in section.edges and demand > 0) or ("-y" in section.edges and demand < 0)
-    return ("+x" in section.edges and demand < 0) or ("-x" in section.edges and demand > 0)
+    side = "y" if axis == "x" else "x"
+    return ("+" + side in section.edges and demand > 0) or ("-" + side in section.edges and demand < 0)
 
 
 def _minimum(

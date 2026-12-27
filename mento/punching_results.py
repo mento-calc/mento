@@ -97,7 +97,7 @@ class PunchingSection:
     def flexural_moments(self) -> tuple[Quantity, Quantity]:
         """Signed M − M_shear about slab x and y, including transverse transfer.
 
-        gamma_v acts in the calculation axes. Rotate the vector back *before*
+        gamma_v acts in the calculation axes. Rotate the pair back *before*
         assigning it to the slab reinforcement. Equal shares need no rotation.
         """
         x, y = self.M_x_G, self.M_y_G
@@ -105,9 +105,9 @@ class PunchingSection:
         if self.angle == 0 or gx == gy:
             return (1 - gx) * x, (1 - gy) * y
         c, s = math.cos(self.angle), math.sin(self.angle)
-        vx: Quantity = gx * (c * x + s * y)
-        vy: Quantity = gy * (-s * x + c * y)
-        return x - (c * vx - s * vy), y - (s * vx + c * vy)
+        vx: Quantity = gx * (c * x - s * y)
+        vy: Quantity = gy * (s * x + c * y)
+        return x - (c * vx + s * vy), y - (-s * vx + c * vy)
 
     @property
     def flexural_fractions(self) -> tuple[float | None, float | None]:

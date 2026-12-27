@@ -439,9 +439,9 @@ KIP_FT = 12_000.0  # lb·in
 # ETABS A1 corner, TEST_aci_impreial-A1-Level3.pdf p. 1, as printed: V = 25.994 kip,
 # b_o = 42.52 in, d = 6.5 in, Gamma v2 = Gamma v3 = 0.4, Moment M u2 = 44.4542 kip-ft,
 # Moment M u3 = -44.7095 kip-ft (already at the section's centroid), I 22 = I 33 = 13499.08 in⁴.
-# ETABS axis 2 is x and axis 3 is y.
+# ETABS axis 2 is x and axis 3 is y; its Mu3 loads the -x side, so M_sc_y takes the opposite sign.
 A1_V_UV = 25_994.0 / (42.52 * 6.5)
-A1_MOMENTS = (0.4, 44.4542 * KIP_FT, 0.4, -44.7095 * KIP_FT)  # gamma_v_x, M_sc_x, gamma_v_y, M_sc_y
+A1_MOMENTS = (0.4, 44.4542 * KIP_FT, 0.4, 44.7095 * KIP_FT)  # gamma_v_x, M_sc_x, gamma_v_y, M_sc_y
 A1_J_PRINTED = 13_499.08
 
 
@@ -494,11 +494,11 @@ def test_crsi_5_13_edge_column_stress(V, M, printed):
     assert eq.shear_stress_coupled(v_uv, 0.38, -M * KIP_FT, 0.38, 0.0, J_x, J_x, 0.0, 0.0, -c_AB) == v_u
 
 
-def test_positive_moments_raise_the_stress_on_plus_y_and_minus_x():
-    """Right-hand rule, moments the column applies to the slab: +M_x loads +y, +M_y loads -x."""
+def test_positive_moments_raise_the_stress_on_plus_y_and_plus_x():
+    """Moments the column applies to the slab: +M_x loads +y, +M_y loads +x."""
     J = 1.0e10
     only_M_x = [eq.shear_stress_coupled(1.0, 0.4, 1.0e8, 0.4, 0.0, J, J, 0.0, 0.0, y) for y in (300.0, -300.0)]
-    only_M_y = [eq.shear_stress_coupled(1.0, 0.4, 0.0, 0.4, 1.0e8, J, J, 0.0, x, 0.0) for x in (-300.0, 300.0)]
+    only_M_y = [eq.shear_stress_coupled(1.0, 0.4, 0.0, 0.4, 1.0e8, J, J, 0.0, x, 0.0) for x in (300.0, -300.0)]
     assert only_M_x[0] > 1.0 > only_M_x[1]
     assert only_M_y[0] > 1.0 > only_M_y[1]
 
@@ -507,7 +507,7 @@ def _returned_by_the_walls(stress, d: float) -> tuple[float, float, float]:
     """V, M_x, M_y the vertical stresses give back on the A1 L, integrated exactly.
 
     v is linear along each leg, so ∫v dl = ℓ(v1 + v2)/2 and ∫y*v dl = ℓ[y1(2v1 + v2) + y2(v1 + 2v2)]/6.
-    M_x = ∫y*v dA and M_y = -∫x*v dA: the right-hand-rule moments of upward stresses.
+    M_x = ∫y*v dA and M_y = ∫x*v dA: each moment is positive when it loads its positive side.
     """
     corner, end_x, end_y = A1_VERTICES
     V = M_x = M_y = 0.0
@@ -515,7 +515,7 @@ def _returned_by_the_walls(stress, d: float) -> tuple[float, float, float]:
         v1, v2 = stress(x1, y1), stress(x2, y2)
         V += d * A1_LEG * (v1 + v2) / 2
         M_x += d * A1_LEG * (y1 * (2 * v1 + v2) + y2 * (v1 + 2 * v2)) / 6
-        M_y -= d * A1_LEG * (x1 * (2 * v1 + v2) + x2 * (v1 + 2 * v2)) / 6
+        M_y += d * A1_LEG * (x1 * (2 * v1 + v2) + x2 * (v1 + 2 * v2)) / 6
     return V, M_x, M_y
 
 
@@ -525,7 +525,7 @@ def test_only_the_coupled_field_gives_back_the_moments_it_carries():
     The coupled field does; the uncoupled one, which ignores J_xy, gives back less than half.
     """
     J_x, J_y, J_xy = eq.polar_moments_plan(A1_D, A1_I, A1_I, A1_I_XY)
-    V, M_x, M_y = 25_994.0, 44.4542 * KIP_FT, -44.7095 * KIP_FT
+    V, M_x, M_y = 25_994.0, 44.4542 * KIP_FT, 44.7095 * KIP_FT
     v_uv = eq.direct_shear_stress(V, 2 * A1_LEG, A1_D)
 
     coupled = _returned_by_the_walls(
@@ -556,7 +556,7 @@ def test_a_d3_rule_returns_v_exactly_and_the_moments_short(rule):
     gamma_v*M_y: about 9 % short. V is exact, as with :func:`polar_moments_plan`.
     """
     J_x, J_y, J_xy = rule()
-    V, M_x, M_y = 25_994.0, 44.4542 * KIP_FT, -44.7095 * KIP_FT
+    V, M_x, M_y = 25_994.0, 44.4542 * KIP_FT, 44.7095 * KIP_FT
     v_uv = eq.direct_shear_stress(V, 2 * A1_LEG, A1_D)
 
     got = _returned_by_the_walls(
