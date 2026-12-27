@@ -1085,9 +1085,11 @@ class PunchingNode(NodeGeometry):
 
         By a free edge the steel needs its side cover, edge_cover, which is the
         slab's c_c unless given. Studs are measured at their widest part: declare
-        head, its diameter or its larger side, and rail_width. Without them the
-        result is 'incomplete', or 'rejected' where not even a round head of
-        the least area would fit.
+        head, its diameter or its larger side, and rail_width. The outer legs
+        then move in from the edge as far as they need, and the others spread
+        over what is left. Without those sizes nothing moves and the result is
+        'incomplete', or 'rejected' where not even a round head of the least
+        area would fit.
         """
         if self.reinforcement is not None:
             raise ValueError("design() sizes a new reinforcement: call it on a node built without reinforcement=.")

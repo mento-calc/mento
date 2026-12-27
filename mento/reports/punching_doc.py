@@ -558,6 +558,16 @@ class PunchingReport:
         self.paragraph(
             f"{p.edition}, {_METHOD[p.method].lower()}. Se estudian {layout.lines} líneas de {layout.legs_per_line} {kind} de diámetro {_dimension(layout.diameter, length)} {length}. Primera línea a {_dimension(layout.first, length)} {length} de la cara y paso radial de {_dimension(layout.spacing, length)} {length}."
         )
+        if layout.spans is not None:
+            places = 1 if length == "mm" else 2
+            along = [
+                f"En las caras {face} van de {_q(low, length, places)} a {_q(high, length, places)} {length} a lo largo de {t}."
+                for (low, high), face, t in zip(layout.spans, ("±x", "±y"), "yx")
+            ]
+            self.paragraph(
+                "Junto al borde libre las ramas se corren hacia adentro para respetar el recubrimiento. "
+                "Las posiciones se miden desde el eje de la columna. " + " ".join(along)
+            )
         self.figure(
             plot_check(n, outer, design=design),
             "Los puntos azules representan las ramas y el trazo azul punteado marca la sección interior. El perímetro verde y la tensión corresponden a la sección exterior de §22.6.4.2.",
@@ -587,7 +597,9 @@ class PunchingReport:
         if design.issues:
             self.paragraph("Detalle rechazado. Controles pendientes según Mento, " + diagnostics(design.issues) + ".")
         if design.missing:
-            self.paragraph("Detalle incompleto en el borde libre. " + diagnostics(design.missing) + ".")
+            self.paragraph(
+                "Datos por declarar para ubicar la armadura junto al borde libre. " + diagnostics(design.missing) + "."
+            )
         if design.advisories:
             self.paragraph("Advertencias del cálculo, " + diagnostics(design.advisories) + ".", note=True)
         self.paragraph(

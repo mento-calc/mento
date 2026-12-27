@@ -3,7 +3,7 @@
 import math
 import pytest
 
-from mento import Column, PunchingSlab, PunchingNode, PunchingForces
+from mento import Column, PunchingSlab, PunchingNode, PunchingForces, StudRails
 from mento.material import Concrete_ACI_318_19
 from mento.codes.aci_318_19.equations import punching_reinforcement as eq
 from mento.punching_results import PunchingCheckNotRunError
@@ -242,14 +242,14 @@ def test_stud_auto_caps_by_a_flush_edge(steel):
     assert r.layout.legs_per_line == r.layout.legs_x + 2 * r.layout.legs_y
 
 
-def corner(steel, gap, cover, **values):
+def corner(steel, gap, cover, v=230, **values):
     """40x40 column at a corner of the slab, both free edges ``gap`` mm past its faces."""
     slab = PunchingSlab(concrete=Concrete_ACI_318_19(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=cover)
     slab.set_effective_depth(200 * mm, 200 * mm)
     node = PunchingNode(
         slab,
         Column(shape="rectangular", b=40 * cm, h=40 * cm),
-        PunchingForces(label="U", V_z=230 * kN),
+        PunchingForces(label="U", V_z=v * kN),
         edges={"+x": gap * mm, "+y": gap * mm},
         corner_method="slab_axes_v11",
     )
@@ -261,52 +261,93 @@ HEAD = 10.0 * math.sqrt(10)
 
 
 @pytest.mark.parametrize(
-    "gap,undeclared,declared",
+    "gap,issue",
     [
-        (0, "shaft_outside_slab", "shaft_outside_slab"),
-        (4.9, "shaft_outside_slab", "shaft_outside_slab"),
-        (5, "edge_cover", "edge_cover"),
-        (6, "edge_cover", "edge_cover"),
-        (10, "edge_cover", "edge_cover"),
-        (20, "edge_cover", "edge_cover"),
-        (40, "edge_cover", "edge_cover"),  # 40 - 15.81 = 24.19 mm of cover
-        (41, None, None),  # 25.19 mm
+        (0, "shaft_outside_slab"),
+        (4.9, "shaft_outside_slab"),
+        (5, "edge_cover"),
+        (6, "edge_cover"),
+        (20, "edge_cover"),
+        (40, "edge_cover"),  # 40 - 15.81 = 24.19 mm of cover
+        (41, None),  # 25.19 mm
+        (60, None),
     ],
 )
-def test_head_by_a_free_edge(steel, gap, undeclared, declared):
-    _, r = corner(steel, gap, 25 * mm)
-    assert r.issues == (() if undeclared is None else (undeclared,))
-    assert r.status == ("incomplete" if undeclared is None else "rejected")
-    assert r.missing == (("head", "rail_width") if undeclared is None else r.missing)
+def test_head_by_a_free_edge(steel, gap, issue):
+    # Without the size of the head and the rail the outer legs stay flush with the column.
+    _, bare = corner(steel, gap, 25 * mm)
+    assert bare.issues == (() if issue is None else (issue,)) and bare.layout.spans is None
+    assert bare.status == ("incomplete" if issue is None else "rejected")
+    assert bare.missing == ("head", "rail_width")
+    # With them they move in by what is missing, and not a millimetre more.
     _, r = corner(steel, gap, 25 * mm, head=HEAD * mm, rail_width=25 * mm)
-    assert r.issues == (() if declared is None else (declared,)) and r.missing == ()
-    assert r.status == ("sized" if declared is None else "rejected")
-    assert r.layout is not None and r.outer.DCR <= 1  # kept for diagnosis
+    assert (r.status, r.issues, r.missing) == ("sized", (), ())
+    room = r.layout.edge_distance({"+x": gap * mm, "+y": gap * mm}).to("mm").magnitude
+    assert room == pytest.approx(max(gap, HEAD / 2 + 25))
+    assert (r.layout.spans is None) == (issue is None)
+    assert r.layout.legs_x == bare.layout.legs_x and r.outer.DCR == pytest.approx(bare.outer.DCR)
 
 
-def test_the_widest_of_head_and_rail_governs_and_the_cover_can_be_declared(steel):
-    # Needs 45/2 + 25 = 47.5 mm for the rail, 32/2 + 25 = 41 mm for the head.
-    product = dict(head=32 * mm, rail_width=45 * mm)
-    assert corner(steel, 47, 25 * mm, **product)[1].issues == ("edge_cover",)
-    assert corner(steel, 47.5, 25 * mm, **product)[1].status == "sized"
-    assert corner(steel, 41, 25 * mm, **(product | dict(rail_width=25 * mm)))[1].status == "sized"
-    assert corner(steel, 41, 25 * mm, **(product | dict(rail_width=25 * mm)), edge_cover=40 * mm)[1].issues == (
-        "edge_cover",
-    )
+@pytest.mark.parametrize(
+    "product,clear",
+    [
+        (dict(head=32 * mm, rail_width=25 * mm), 41),
+        (dict(head=32 * mm, rail_width=45 * mm), 47.5),
+        (dict(head=32 * mm, rail_width=25 * mm, edge_cover=40 * mm), 56),
+        (dict(system="stirrups"), 30),
+    ],
+)
+def test_the_widest_part_and_the_cover_set_the_place_of_the_outer_leg(steel, product, clear):
+    _, r = corner(steel, 0, 25 * mm, v=190, **product)
+    assert r.status == "sized"
+    for low, high in r.layout.spans:
+        assert (low.to("mm").magnitude, high.to("mm").magnitude) == pytest.approx((-200, 200 - clear))
+    assert corner(steel, clear, 25 * mm, **product)[1].layout.spans is None
     assert corner(steel, 45, 25 * mm, head=32 * mm)[1].missing == ("rail_width",)
     assert corner(steel, 45, 25 * mm, rail_width=25 * mm)[1].missing == ("head",)
 
 
-def test_stirrups_by_a_free_edge_need_the_cover_of_their_leg(steel):
-    stirrups = dict(system="stirrups")
-    assert corner(steel, 29, 25 * mm, **stirrups)[1].issues == ("edge_cover",)
-    r = corner(steel, 30, 25 * mm, **stirrups)[1]
-    assert r.status == "sized" and r.missing == ()
+@pytest.mark.parametrize("sides", [("+x",), ("-x",), ("-y",), ("-x", "+y"), ("-x", "-y"), ("+x", "-y")])
+@pytest.mark.parametrize("gap", [0, 12])
+def test_the_moved_legs_are_where_the_placement_puts_them(steel, sides, gap):
+    """Same legs as ``reinforcement_layout()``, whose section past them has the same outline."""
+
+    def make(cover, **extra):
+        slab = PunchingSlab(
+            concrete=Concrete_ACI_318_19(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=cover * mm
+        )
+        slab.set_effective_depth(200 * mm, 200 * mm)
+        return PunchingNode(
+            slab,
+            Column(shape="rectangular", b=40 * cm, h=50 * cm),
+            PunchingForces(label="U", V_z=250 * kN),
+            edges={side: gap * mm for side in sides},
+            corner_method="slab_axes_v11",
+            **extra,
+        )
+
+    r = design(make(25), diameter=10 * mm, f_yt=420 * MPa, head=32 * mm, rail_width=25 * mm, lines=5)
+    p = r.layout
+    # The placement keeps the cover from the shank: 25 mm from a head of 32 are 36 from a shank of 10.
+    rails = StudRails(d_b=10 * mm, s_0=p.first, s=p.spacing, n=5, rails_x=p.legs_x, rails_y=p.legs_y)
+    placed = make(36, reinforcement=rails)
+    ours = sorted(
+        (round(x.to("mm").magnitude, 6), round(y.to("mm").magnitude, 6)) for k in range(5) for x, y in p.centers(k)
+    )
+    theirs = sorted((round(x, 6), round(y, 6)) for row in placed.reinforcement_layout().rows for x, y in row)
+    assert len(ours) == len(theirs)
+    assert [q for leg in ours for q in leg] == pytest.approx([q for leg in theirs for q in leg], abs=1e-5)
+
+
+def test_heads_that_touch_are_refused(steel):
+    product = dict(head=60 * mm, rail_width=25 * mm, lines=4, legs_x=2)
+    assert "shaft_interference" not in corner(steel, 60, 25 * mm, **product, legs_y=7)[1].issues  # 66.7 mm apart
+    assert "shaft_interference" in corner(steel, 0, 25 * mm, **product, legs_y=7)[1].issues  # 57.5 mm
 
 
 def test_the_layout_found_is_the_same_when_entered_as_fixed(steel):
     product = dict(head=32 * mm, rail_width=25 * mm)
-    node, found = corner(steel, 45, 25 * mm, **product)
+    node, found = corner(steel, 0, 25 * mm, **product)
     p = found.layout
     fixed = design(
         node,
@@ -348,7 +389,19 @@ def test_missing_product_data_shows_in_the_plot_and_the_note(steel, tmp_path):
     text = " ".join(t.get_text() for t in node.plot_results(design_options=spec).texts)
     assert "INCOMPLETO" in text and "head" in text and "rail_width" in text
     doc = Document(node.punching_results_detailed_doc(tmp_path / "edge.docx", design_options=spec))
-    assert any("Detalle incompleto en el borde libre" in p.text for p in doc.paragraphs)
+    assert any("Datos por declarar" in p.text for p in doc.paragraphs)
+
+
+def test_the_note_says_where_the_moved_legs_are(steel, tmp_path):
+    from docx import Document
+
+    spec = dict(system="studs", diameter=10 * mm, f_yt=420 * MPa, head=32 * mm, rail_width=25 * mm)
+    node, r = corner(steel, 0, 25 * mm)
+    show_design(design(node, **spec))
+    doc = Document(node.punching_results_detailed_doc(tmp_path / "moved.docx", design_options=spec))
+    assert any(
+        "se corren hacia adentro" in p.text and "de −200,0 a 159,0 mm a lo largo de y" in p.text for p in doc.paragraphs
+    )
 
 
 def test_scheduled_pitch_rechecks_both_perimeters(steel):

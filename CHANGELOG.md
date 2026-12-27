@@ -25,7 +25,8 @@ from the release history and are summaries rather than complete lists.
   not, the connection is incomplete until `corner_method` picks one.
 - `PunchingNode.design()`: a first size of studs or stirrups. By a free edge it checks that the
   steel keeps its cover, `edge_cover` or the `c_c` of the slab. Studs are measured at their
-  widest part: without `head` and `rail_width` the design is `incomplete`.
+  widest part, `head` or `rail_width`, and the outer ones move in from the edge as far as they
+  need. Without those two sizes nothing moves and the design is `incomplete` or `rejected`.
 - `PunchingNode.results`, `results_detailed()` and `results_detailed_doc()`: the combination
   that governs, or the one asked for, section by section on screen and as a Word document, in
   English and Spanish. `plot()` draws the critical sections once the node is checked.

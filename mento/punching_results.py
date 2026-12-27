@@ -460,6 +460,9 @@ class PunchingLayout:
     # Column half widths and inactive faces in slab axes, fixed at design time.
     half_widths: tuple[Quantity, Quantity] | None = None
     inactive: tuple[str, ...] = ()
+    # First and last leg of the faces normal to x, along y, and of those normal to y, along x.
+    # None while they stay flush with the sides of the column.
+    spans: tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]] | None = None
 
     def centers(self, line: int) -> Iterator[tuple[Quantity, Quantity]]:
         """Shaft centres on a zero-based peripheral line, measured from O."""
@@ -468,12 +471,15 @@ class PunchingLayout:
         offset: Quantity = self.first + line * self.spacing
         for axis, count in enumerate((self.legs_x, self.legs_y)):
             half = self.half_widths[1 - axis]
+            low, high = (-half, half) if self.spans is None else self.spans[axis]
             for sign in (-1, 1):
                 if ("+" if sign > 0 else "-") + "xy"[axis] in self.inactive:
                     continue
                 t: Quantity = sign * (self.half_widths[axis] + offset)
                 for i in range(count):
-                    coord: Quantity = half * ((2 * i - (count - 1)) / (count - 1))
+                    # Symmetric about the middle, so a flush layout stays exactly symmetric.
+                    at = (2 * i - (count - 1)) / (count - 1)
+                    coord: Quantity = (low + high) / 2 + (high - low) / 2 * at
                     yield (t, coord) if axis == 0 else (coord, t)
 
     def edge_distance(self, edges: Mapping[str, Quantity]) -> Quantity | None:
@@ -502,8 +508,8 @@ class PunchingDesign:
     anchorage, flexural reinforcement, stud height or actual constructibility.
 
     ``status`` is ``"not_required"``, ``"sized"``, ``"rejected"`` with the
-    reasons in ``issues``, or ``"incomplete"`` with the data to declare in
-    ``missing``: studs by a free edge need the size of their head and rail.
+    reasons in ``issues``, or ``"incomplete"``. ``missing`` names the data to
+    declare: studs by a free edge need the size of their head and rail.
     """
 
     status: str

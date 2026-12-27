@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 from mento.codes.ACI_318_19_punching import _section_check
@@ -58,22 +59,39 @@ def _stud_product(
 def _edge_fit(
     room: float, db: float, cover: float, studs: bool, head: float | None, rail: float | None
 ) -> tuple[str | None, tuple[str, ...]]:
-    """The issue of the legs closest to a free edge, or the data missing to say there is none.
+    """The issue of the legs closest to a free edge, and the data missing to move them in or to accept them.
 
     ``room`` goes from the edge to their axis. 20.5.1.3.6 asks for the cover of
     the slab over the heads and the rails. An undeclared head is taken as a round
     one of the least area, only to refuse what cannot fit.
     """
+    missing = tuple(name for name, size in (("head", head), ("rail_width", rail)) if size is None) if studs else ()
     if room < db / 2:
-        return "shaft_outside_slab", ()
+        return "shaft_outside_slab", missing
     widest = db
     if studs:
         widest = max(head or math.sqrt(eq.MIN_HEAD_AREA_RATIO) * db, rail or 0.0)
     if room < (widest / 2 + cover) * (1 - 1e-9):
-        return "edge_cover", ()
-    if not studs:
-        return None, ()
-    return None, tuple(name for name, size in (("head", head), ("rail_width", rail)) if size is None)
+        return "edge_cover", missing
+    return None, missing
+
+
+def _spans(
+    half: tuple[float, float], gaps: dict[str, float], clear: float
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """First and last leg on the faces normal to x and to y, in from any free edge closer than ``clear``.
+
+    Only the ends by the edge move, so the section past the reinforcement is the
+    same: there it runs straight to the edge.
+    """
+
+    def along(axis: int) -> tuple[float, float]:
+        side, name = half[axis], "xy"[axis]
+        low = -min(side, side + gaps.get(f"-{name}", math.inf) - clear)
+        high = min(side, side + gaps.get(f"+{name}", math.inf) - clear)
+        return (low, high) if low < high else (-side, side)
+
+    return along(1), along(0)
 
 
 def design_punching_ACI_318_19(
@@ -165,6 +183,14 @@ def design_punching_ACI_318_19(
         ny += step * math.ceil(extra * b / (step * free_width))
     count = nx * faces_x + ny * faces_y
     provided = count * ab
+    # By a free edge the outer legs move in until the steel has its cover. Without the product nothing says how far.
+    gaps = {side: float(gap.to(L).magnitude) for side, gap in node.edges.items()}
+    cover = float((node.slab.c_c if edge_cover is None else edge_cover).to(L).magnitude)
+    body = max(db, wide or 0.0)
+    known = not studs or (wide is not None and rail is not None)
+    clear = max(body, rail or 0.0) / 2 + cover if known else -math.inf
+    spans = _spans((b / 2, h / 2), gaps, clear)
+    pitch_x, pitch_y = ((high - low) / (n - 1) for (low, high), n in zip(spans, (nx, ny)))
     smax = min(detail, provided / need) if need else detail
     # Adopt a pitch representable in the schedule BEFORE checking both sections.
     # Fixed layouts retain the supplied pitch, including finer precision.
@@ -191,9 +217,10 @@ def design_punching_ACI_318_19(
         issues.append("insufficient_strength")
     if s > (provided / minimum if minimum else math.inf):
         issues.append("stud_minimum")
-    if h / (nx - 1) > 2 * d or b / (ny - 1) > 2 * d:
+    if pitch_x > 2 * d or pitch_y > 2 * d:
         issues.append("transverse_spacing")
-    if min(h / (nx - 1), b / (ny - 1), s, s0 * math.sqrt(2)) <= db or s0 <= db / 2:
+    crowded = min(pitch_x, pitch_y) <= max(body, rail or 0.0) or min(s, s0 * math.sqrt(2)) <= body
+    if crowded or s0 <= body / 2:
         issues.append("shaft_interference")
     # Even an inadmissible fixed layout gets an outer check for diagnosis.
     if issues and lines is None:
@@ -239,11 +266,13 @@ def design_punching_ACI_318_19(
     layout = PunchingLayout(
         system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade, (b / 2 * L, h / 2 * L), section.edges
     )
+    if spans != ((-h / 2, h / 2), (-b / 2, b / 2)):
+        (low_x, high_x), (low_y, high_y) = spans
+        layout = replace(layout, spans=((low_x * L, high_x * L), (low_y * L, high_y * L)))
     # Keep numerical trials for diagnosis even if the steel cannot fit.
     missing: tuple[str, ...] = ()
     room = layout.edge_distance(node.edges)
     if room is not None:
-        cover = float((node.slab.c_c if edge_cover is None else edge_cover).to(L).magnitude)
         misfit, missing = _edge_fit(float(room.to(L).magnitude), db, cover, studs, wide, rail)
         if misfit is not None:
             issues.append(misfit)

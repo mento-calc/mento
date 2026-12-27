@@ -568,7 +568,7 @@ def show_design(result: "PunchingDesign") -> None:
     if result.issues:
         parts.append("**Review** " + ", ".join(result.issues))
     if result.missing:
-        parts.append("**Declare** " + ", ".join(result.missing) + ". The steel by the free edge is not decided yet.")
+        parts.append("**Declare** " + ", ".join(result.missing) + " to place the steel by the free edge.")
     if result.advisories:
         parts.append("Advisories " + ", ".join(result.advisories))
     if result.layout is not None:
@@ -579,6 +579,9 @@ def show_design(result: "PunchingDesign") -> None:
             f"{p.system}, {p.lines} lines of {p.legs_per_line}, diameter {p.diameter:~P.3f}. "
             f"First {p.first:~P.3f}, pitch {p.spacing:~P.4f}, maximum {result.s_max:~P.4f}."
         )
+        if p.spans is not None:
+            along = [f"{low:~P.1f} to {high:~P.1f} along {t}" for (low, high), t in zip(p.spans, "yx")]
+            parts.append("Moved in from the free edge: legs from " + " and from ".join(along) + ", off the axis.")
     if result.inner_DCR is not None:
         parts.append(
             f"Inner DCR {result.inner_DCR:.6f}. Required per line {result.A_v_required:~P.6f}, "
