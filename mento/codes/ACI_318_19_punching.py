@@ -96,9 +96,9 @@ def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) ->
     for depth in (node.slab.d_x, node.slab.d_y):
         if not (math.isfinite(h) and 0 < float(depth.to(unit).magnitude) < h):
             raise ValueError("Effective depth in each direction must lie between zero and slab thickness.")
-    if node.column.shape == "rectangular" and node.column_model is not None:
+    if node.loaded_column.shape == "rectangular" and node.column_model is not None:
         raise ValueError("Rebuild the node for the new rectangular column without a column_model.")
-    if node.column.shape != "rectangular" or node.openings or node.capital is not None:
+    if node.loaded_column.shape != "rectangular" or node.openings or node.capital is not None:
         sections = special_sections(node, unit)
         results = []
         for force in forces:
@@ -139,7 +139,7 @@ def _section_check(
     beta = (
         eq.side_ratio(*geometry.sides)
         if geometry
-        else eq.side_ratio(float(node.column.b.to(L).magnitude), float(node.column.h.to(L).magnitude))
+        else eq.side_ratio(float(node.loaded_column.b.to(L).magnitude), float(node.loaded_column.h.to(L).magnitude))
     )
     alpha = eq.location_factor(4 - len(p.edges_reached))
     rules: PunchingRules = design_code(concrete).requires("punching_rules")(imperial)

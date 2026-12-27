@@ -12,24 +12,43 @@ from mento._geometry.lines import XY, Segment
 
 @dataclass(frozen=True)
 class Void:
-    """An axis-aligned box with half-widths a,b or a disc of radius a=b."""
+    """A box with half-widths a,b, turned ``angle`` radians counterclockwise, or a disc of radius a=b."""
 
     x: float
     y: float
     a: float
     b: float
     circle: bool = False
+    angle: float = 0.0
 
     def __post_init__(self) -> None:
         if (
-            not all(map(isfinite, (self.x, self.y, self.a, self.b)))
+            not all(map(isfinite, (self.x, self.y, self.a, self.b, self.angle)))
             or min(self.a, self.b) <= 0
             or (self.circle and self.a != self.b)
         ):
             raise ValueError("Opening needs finite coordinates and positive dimensions, with equal radii for a disc.")
 
+    def corners(self) -> tuple[XY, ...]:
+        """Vertices of the box, counterclockwise."""
+        c, s = cos(self.angle), sin(self.angle)
+        return tuple(
+            (self.x + i * self.a * c - j * self.b * s, self.y + i * self.a * s + j * self.b * c)
+            for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        )
+
+    def reach(self) -> XY:
+        """Half the overall size along x and y."""
+        if self.circle or not self.angle:
+            return self.a, self.b
+        c, s = abs(cos(self.angle)), abs(sin(self.angle))
+        return self.a * c + self.b * s, self.a * s + self.b * c
+
     def gap(self, width: float, height: float) -> float:
         """Shortest clearance to a rectangle centred at the origin. Zero includes contact."""
+        if self.angle and not self.circle:
+            w, h = width / 2, height / 2
+            return _polygon_gap(self.corners(), ((-w, -h), (w, -h), (w, h), (-w, h)))
         dx, dy = abs(self.x) - width / 2, abs(self.y) - height / 2
         if self.circle:
             return max(0.0, hypot(max(dx, 0.0), max(dy, 0.0)) - self.a)
@@ -44,13 +63,35 @@ class Void:
             angle = asin(min(1.0, self.a / hypot(self.x, self.y)))
             start, end = t - angle, t + angle
         else:
-            offsets = [
-                (atan2(self.y + j * self.b, self.x + i * self.a) - t + pi) % (2 * pi) - pi
-                for i in (-1, 1)
-                for j in (-1, 1)
-            ]
+            offsets = [(atan2(y, x) - t + pi) % (2 * pi) - pi for x, y in self.corners()]
             start, end = t + min(offsets), t + max(offsets)
         return ((cos(start), sin(start)), (cos(end), sin(end)))
+
+
+def _polygon_gap(p: Sequence[XY], q: Sequence[XY]) -> float:
+    """Distance between two convex polygons, which may be flattened to a point. Zero if they touch."""
+
+    def edges(s: Sequence[XY]) -> list[Segment]:
+        return [(s[i - 1], s[i]) for i in range(len(s))]
+
+    separated = False
+    for (x1, y1), (x2, y2) in edges(p) + edges(q):
+        nx, ny = y2 - y1, x1 - x2
+        if nx == ny == 0:
+            continue
+        u, v = [nx * x + ny * y for x, y in p], [nx * x + ny * y for x, y in q]
+        separated = separated or max(u) < min(v) or max(v) < min(u)
+    if not separated:
+        return 0.0
+
+    def away(point: XY, edge: Segment) -> float:
+        (x1, y1), (x2, y2) = edge
+        dx, dy = x2 - x1, y2 - y1
+        size = dx * dx + dy * dy
+        t = min(1.0, max(0.0, ((point[0] - x1) * dx + (point[1] - y1) * dy) / size)) if size else 0.0
+        return hypot(point[0] - x1 - t * dx, point[1] - y1 - t * dy)
+
+    return min(min(away(a, e) for a in s for e in edges(z)) for s, z in ((p, q), (q, p)))
 
 
 def _intersection(a: XY, b: XY, rays: tuple[XY, XY]) -> tuple[float, float]:
@@ -139,9 +180,24 @@ def _breaks(holes: Sequence[Void], bottom: float, top: float) -> set[float]:
     return cuts
 
 
+def _turned_integrals(holes: Sequence[Void], bounds: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """The integrals of :func:`void_integrals` with some box turned. Discs become polygons of 256 sides."""
+    from shapely.geometry import Point, Polygon, box
+    from shapely.ops import unary_union
+
+    left, right, bottom, top = bounds
+    shapes = [Point(p.x, p.y).buffer(p.a, quad_segs=64) if p.circle else Polygon(p.corners()) for p in holes]
+    void = unary_union(shapes).intersection(box(left, bottom, right, top))
+    if void.is_empty or not void.area:
+        return 0.0, 0.0, 0.0
+    return void.area, void.area * void.centroid.x, void.area * void.centroid.y
+
+
 def void_integrals(holes: Sequence[Void], bounds: tuple[float, float, float, float]) -> tuple[float, float, float]:
     """Area, ∫x dA, ∫y dA of the union of holes inside a rectangle, including partial discs."""
     left, right, bottom, top = bounds
+    if any(p.angle and not p.circle for p in holes):
+        return _turned_integrals(holes, bounds)
     relevant = [p for p in holes if p.x + p.a > left and p.x - p.a < right and p.y + p.b > bottom and p.y - p.b < top]
     cuts = sorted({left, right} | {x for x in _breaks(relevant, bottom, top) if left < x < right})
     sums = [0.0, 0.0, 0.0]

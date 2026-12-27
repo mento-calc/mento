@@ -55,7 +55,7 @@ def design_punching_ACI_318_19(
     steel_grade: str | None = None,
 ) -> PunchingDesign:
     """One common layout for all combinations, without changing the bare check snapshot."""
-    if node.column.shape != "rectangular":
+    if node.loaded_column.shape != "rectangular":
         raise NotImplementedError("Reinforcement design requires a rectangular column. Use check() for other supports.")
     if node.openings or node.capital is not None:
         raise NotImplementedError(
@@ -94,7 +94,7 @@ def design_punching_ACI_318_19(
     need = max(demand, minimum)
     s0 = _schedule_length(d / 2) if first is None else _positive(first, L, "first")
     target = detail if spacing is None else _positive(spacing, L, "spacing")
-    b, h = (float(size.to(L).magnitude) for size in (node.column.b, node.column.h))
+    b, h = (float(size.to(L).magnitude) for size in (node.loaded_column.b, node.loaded_column.h))
     nx = math.ceil(h / (2 * d)) + 1 if legs_x is None else _count(legs_x, 2, "legs_x")
     ny = math.ceil(b / (2 * d)) + 1 if legs_y is None else _count(legs_y, 2, "legs_y")
     if bare.DCR <= 1 and lines is None:
@@ -174,8 +174,8 @@ def design_punching_ACI_318_19(
     for n in [lines] if lines is not None else range(1, max_lines + 1):
         offset, trim = eq.outer_offsets(s0 + (n - 1) * s, d)
         poly = build_critical_perimeter(
-            node.column.b,
-            node.column.h,
+            node.loaded_column.b,
+            node.loaded_column.h,
             offset * L,
             corners="straight",
             edges=node.edges,

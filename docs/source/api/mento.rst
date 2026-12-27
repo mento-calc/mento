@@ -111,6 +111,38 @@ mento.punching module
    :undoc-members:
    :show-inheritance:
 
+mento.punching\_geometry module
+-------------------------------
+
+.. automodule:: mento.punching_geometry
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+mento.punching\_placement module
+--------------------------------
+
+.. automodule:: mento.punching_placement
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+mento.punching\_rebar module
+----------------------------
+
+.. automodule:: mento.punching_rebar
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+mento.punching\_results module
+------------------------------
+
+.. automodule:: mento.punching_results
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 mento.rebar module
 ------------------
 

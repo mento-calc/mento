@@ -60,7 +60,7 @@ def _strip_dimensions(node: PunchingNode, axis: Axis, L: Unit) -> tuple[float, f
     A strip extending beyond a thickening has a known gross area but no
     single rectangular compression block. Do not credit full depth there.
     """
-    slab, column, cap = node.slab, node.column, node.capital
+    slab, column, cap = node.slab, node.loaded_column, node.capital
     width = column.b if axis == "x" or column.shape == "circular" else column.h
     b = float(width.to(L).magnitude)
     h = float(slab.h.to(L).magnitude)
@@ -182,7 +182,7 @@ def punching_requirements(node: PunchingNode, checks: tuple[PunchingCheck, ...])
                 )
                 continue
             mx, my = section.flexural_moments
-            if section.active_openings or node.column.shape == "regular_polygon":
+            if section.active_openings or node.loaded_column.shape == "regular_polygon":
                 reason = "opening_reinforcement" if section.active_openings else "polygon_strip"
                 direction: Axis
                 for direction, moment in (("x", mx), ("y", my)):

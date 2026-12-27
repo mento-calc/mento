@@ -203,7 +203,7 @@ def plot_check(
         for ax in (plan, graph):
             x0, y0, w, h = ax.get_position().bounds
             ax.set_position((x0, y0 * scale_height, w, h * scale_height))
-    col = node.column
+    col = node.loaded_column
     face = col.face_distances(unit)
     span = max(face.values())
     stops = {k: face[k] + float(v.to(unit).magnitude) for k, v in node.edges.items()}
@@ -213,8 +213,11 @@ def plot_check(
     for hole in node.openings:
         x, y = _xy((hole.x, hole.y), unit)
         w, h = _xy((hole.b, hole.h), unit) if hole.shape == "rectangular" else _xy((hole.diameter, hole.diameter), unit)
-        holes.append((x, y, w, h, hole.shape))
-        bounds.extend([(x - w / 2, y - h / 2), (x + w / 2, y + h / 2)])
+        turn = float(hole.rotation.to("radian").magnitude) if hole.shape == "rectangular" else 0.0
+        holes.append((x, y, w, h, hole.shape, math.degrees(turn)))
+        c, s = abs(math.cos(turn)), abs(math.sin(turn))
+        a, b = (w * c + h * s) / 2, (w * s + h * c) / 2
+        bounds.extend([(x - a, y - b), (x + a, y + b)])
     if node.capital:
         w, h = _xy((node.capital.b, node.capital.h), unit)
         bounds.extend(
@@ -253,8 +256,12 @@ def plot_check(
             plan.plot([z, z], [bottom, top], lw=2.6, color=INK)
         else:
             plan.plot([left, right], [z, z], lw=2.6, color=INK)
-    for x, y, w, h, shape in holes:
-        opening: Any = Circle((x, y), w / 2) if shape == "circular" else Rectangle((x - w / 2, y - h / 2), w, h)
+    for x, y, w, h, shape, degrees in holes:
+        opening: Any = (
+            Circle((x, y), w / 2)
+            if shape == "circular"
+            else Rectangle((x - w / 2, y - h / 2), w, h, angle=degrees, rotation_point="center")
+        )
         opening.set(fc="white", ec=MUTED, lw=1.2)
         plan.add_patch(opening)
     if p.active_openings:

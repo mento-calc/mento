@@ -101,7 +101,7 @@ Punching shear nodes
 --------------------
 
 A :class:`~mento.punching.PunchingNode` is not a member but a column-to-slab connection,
-so it reads a different subset of the same ``Forces`` object:
+so it takes its actions in a :class:`~mento.punching.PunchingForces` and not in ``Forces``:
 
 .. list-table::
    :header-rows: 1
@@ -115,17 +115,44 @@ so it reads a different subset of the same ``Forces`` object:
        in EN 1992-1-1 §6.4 — so it is named after the symbol you are reading in the
        clause. Enter it as a positive magnitude.
    * - ``M_x``, ``M_y``
-     - The **unbalanced moments** transferred to the slab, about its two in-plane axes.
-       Biaxial transfer is the normal case at a corner column, so both are read.
-   * - ``N_x``
-     - **Not used.** The column's axial force is usually where ``V_z`` comes from, but
-       that is a modelling step, not the demand itself; see below.
+     - The **unbalanced moments** transferred to the slab, about its two in-plane axes
+       and taken at the axis of the column. Biaxial transfer is the normal case at a
+       corner column, so both are read. **They follow the right-hand rule: a
+       positive** ``M_x`` **loads the +y side of the column, and a positive** ``M_y`` **the
+       −x side**; see below.
 
 Taking the column's axial load as the punching load is a simplification, and a common
 one — both codes allow the load acting *inside* the control perimeter to be deducted
 (EN 1992-1-1 §6.4.3(3) writes it ``V_Ed,red``), and at an edge or corner column the two
 are not the same number anyway. mento takes ``V_z`` as the design punching load you have
 already worked out, whichever way you worked it out.
+
+The signs of the two moments
+****************************
+
+The free edges of a slab may be on any side of the column: ``PunchingNode(edges={"-x": ...})``
+takes the distance from the face of the column to each one. Which side a moment loads
+decides the check there. The moments are what the column applies to the slab, about the x and
+y axes of the plan by the right-hand rule, with z up:
+
+- ``M_x > 0`` adds punching stress on the **+y** side of the column and takes it off the
+  −y side.
+- ``M_y > 0`` adds it on the **−x** side and takes it off the +x side.
+
+Programs differ in their local axes and in whether they print the action on the slab or on
+the column, so compare the side loaded, not the sign, with what yours prints. At an edge or a
+corner column a moment with the wrong sign is not conservative.
+
+Give both at the **axis of the column**, not at the centroid of the critical section. The
+two are different points at an edge or a corner column and beside an opening, and the check
+carries the moments there itself, with the eccentricity of ``V_z``:
+
+.. math::
+
+   M_{x,g} = M_x - V \, y_g \qquad M_{y,g} = M_y + V \, x_g
+
+where :math:`(x_g, y_g)` is the centroid of the section measured from the axis of the
+column.
 
 Note that ``M_x`` means something different here than on a member, where a moment about
 the longitudinal axis is torsion. At a punching node there is no longitudinal axis, and

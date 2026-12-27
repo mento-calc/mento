@@ -1,22 +1,25 @@
 from __future__ import annotations
 
 import math
-from copy import copy
+from copy import copy, deepcopy
 from collections.abc import Collection
 from itertools import combinations
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from pathlib import Path
-from typing import Any, Literal, Mapping, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Tuple
 
 from mento.units import Quantity
 
 from mento.codes.registry import design_code
-from mento.column import Column
+from mento.column import Column, WallSupport
 from mento.forces import Forces
 from mento.material import Concrete, SteelBar
 from mento.plots.punching import plot_punching_node
+from mento.punching_geometry import circular_opening_shadow_angles, plan_outline, rectangular_opening_shadow_angles
 from mento.punching_perimeter import CriticalPerimeter, build_critical_perimeter
+from mento.punching_placement import NodeGeometry
+from mento.punching_rebar import PunchingReinforcement
 from mento.punching_results import (
     PunchingCheck,
     PunchingCheckNotRunError,
@@ -28,7 +31,11 @@ from mento.punching_results import (
     identify_checks,
 )
 from mento.reports import punching as punching_reports
-from mento.units import mm, cm, inch, kNm, MPa
+from mento.units import MPa, cm, deg, inch, kNm, mm, ureg
+
+
+if TYPE_CHECKING:
+    from shapely.geometry import Polygon
 
 
 #: Bar assumed in each direction when the user declares no reinforcement.
@@ -410,9 +417,12 @@ class Opening:
     shape : "rectangular" | "circular"
     x : Quantity — x-offset of opening centre from column centroid (+ = right)
     y : Quantity — y-offset of opening centre from column centroid (+ = up)
-    b : Quantity — opening width in x (rectangular only)
-    h : Quantity — opening height in y (rectangular only)
+    b : Quantity — opening width along its local x-axis (rectangular only)
+    h : Quantity — opening height along its local y-axis (rectangular only)
     diameter : Quantity — opening diameter (circular only)
+    rotation : Quantity — counterclockwise rotation of the opening's local axes
+        relative to the global axes, about its own centre. Defaults to 0 degrees.
+        Has no geometric effect on circular openings.
     """
 
     shape: Literal["rectangular", "circular"]
@@ -421,10 +431,57 @@ class Opening:
     b: Quantity = field(default=0 * cm)
     h: Quantity = field(default=0 * cm)
     diameter: Quantity = field(default=0 * cm)
+    rotation: Quantity = field(default_factory=lambda: 0 * deg)
 
     def __post_init__(self) -> None:
         if self.shape not in ("rectangular", "circular"):
             raise ValueError(f"Opening shape must be 'rectangular' or 'circular', got {self.shape!r}")
+
+        if not isinstance(self.rotation, Quantity):
+            raise TypeError("Opening rotation must be an angular Quantity.")
+
+        if not math.isfinite(self.rotation.to("radian").magnitude):
+            raise ValueError("Opening rotation must be finite.")
+
+    def shadow_angles(self) -> Tuple[float, float]:
+        """Return the opening's geometric shadow angles in global radians.
+
+        Convert all lengths to millimetres before calling the float geometry.
+        This does not decide design-code applicability, check overlap with
+        the complete column footprint, or modify any perimeter.
+        """
+        x = float(self.x.to(mm).magnitude)
+        y = float(self.y.to(mm).magnitude)
+
+        if self.shape == "rectangular":
+            return rectangular_opening_shadow_angles(
+                x=x,
+                y=y,
+                b=float(self.b.to(mm).magnitude),
+                h=float(self.h.to(mm).magnitude),
+                rotation=float(self.rotation.to(ureg.radian).magnitude),
+            )
+
+        if self.shape == "circular":
+            return circular_opening_shadow_angles(
+                x=x,
+                y=y,
+                radius=float(self.diameter.to(mm).magnitude) / 2,
+            )
+
+        raise ValueError(f"Unsupported opening shape: {self.shape!r}")
+
+    def outline(self) -> Polygon:
+        """The area the opening takes out of the slab in plan, in millimetres."""
+        size = self.b if self.shape == "rectangular" else self.diameter
+        return plan_outline(
+            self.shape,
+            float(self.x.to(mm).magnitude),
+            float(self.y.to(mm).magnitude),
+            float(size.to(mm).magnitude),
+            float(self.h.to(mm).magnitude),
+            rotation=float(self.rotation.to(ureg.radian).magnitude),
+        )
 
 
 @dataclass
@@ -645,15 +702,17 @@ def _free_edges(edges: object) -> Mapping[str, Quantity]:
     return MappingProxyType({side: edges[side] for side in _EDGE_SIDES if side in edges})
 
 
-class PunchingNode:
+class PunchingNode(NodeGeometry):
     """
-    A slab-column connection: a PunchingSlab on a Column, with the actions of
+    A slab-column connection: a PunchingSlab on its support, with the actions of
     one or more load combinations.
 
     Parameters
     ----------
     slab : PunchingSlab
-    column : Column
+    column : Column or WallSupport
+        A wall has its geometry only: :meth:`critical_section` builds around its
+        end or its corner, and :meth:`check` refuses it.
     forces : PunchingForces or list[PunchingForces]
         The actions the columns apply to the slab at the joint, one per load
         combination; :class:`PunchingForces` states the signs. A member's
@@ -676,6 +735,10 @@ class PunchingNode:
         edge is flush with the face: ``edges={"+x": 0 * cm, "-y": 15 * cm}``.
         With no edges the slab runs on past the column on every side. Kept on
         :attr:`edges` as given, in the order ``+x, -x, +y, -y``.
+    reinforcement : StudRails, StirrupStrips or StirrupGrid, optional, keyword only
+        Shear reinforcement to place in plan with :meth:`reinforcement_layout`.
+        No code checks it yet, so :meth:`check` refuses a node that has it.
+        :meth:`design` sizes a reinforcement for a node without one.
     """
 
     _last_id: int = 0
@@ -683,7 +746,7 @@ class PunchingNode:
     def __init__(
         self,
         slab: PunchingSlab,
-        column: Column,
+        column: Column | WallSupport,
         forces: PunchingForces | list[PunchingForces] | tuple[PunchingForces, ...],
         openings: Optional[list[Opening]] = None,
         capital: Optional[Capital] = None,
@@ -691,6 +754,7 @@ class PunchingNode:
         edges: Optional[Mapping[str, Quantity]] = None,
         column_model: Literal["equivalent_square", "circular_arc"] | None = None,
         corner_method: Literal["slab_axes_v11", "principal_axes_421_20"] | None = None,
+        reinforcement: Optional[PunchingReinforcement] = None,
     ) -> None:
         actions = _punching_forces(forces)
         free_edges = _free_edges(edges)
@@ -698,22 +762,29 @@ class PunchingNode:
             raise ValueError("Unknown corner_method. Choose slab_axes_v11 or principal_axes_421_20.")
         if column_model not in (None, "equivalent_square", "circular_arc"):
             raise ValueError("Unknown column_model.")
-        if column_model is not None and column.shape == "rectangular":
+        if isinstance(column, WallSupport):
+            if free_edges or column_model is not None or corner_method is not None:
+                raise ValueError("A wall takes no edges, column_model or corner_method.")
+        elif column_model is not None and column.shape == "rectangular":
             raise ValueError("A rectangular column does not take a column_model.")
-        if column_model == "circular_arc" and column.shape != "circular":
+        elif column_model == "circular_arc" and column.shape != "circular":
             raise ValueError("circular_arc requires a circular column.")
         self._column_model = column_model
         self._corner_method = corner_method
-        PunchingNode._last_id += 1
-        self._id = PunchingNode._last_id
         self.slab = slab
         self.column = column
         self.forces = actions
         self.openings = openings if openings is not None else []
         self.capital = capital
         self.edges = free_edges
+        self.reinforcement = reinforcement
+        if reinforcement is not None:
+            self._reinforceable()
+        PunchingNode._last_id += 1
+        self._id = PunchingNode._last_id
         self._punching_checks: Tuple[PunchingCheck, ...] = ()
         self._punching_checked = False
+        self._checked_inputs: Optional[Tuple[object, ...]] = None
 
     @property
     def id(self) -> int:
@@ -728,6 +799,16 @@ class PunchingNode:
     def corner_method(self) -> str | None:
         """Requested model for L sections, fixed for the node."""
         return self._corner_method
+
+    @property
+    def loaded_column(self) -> Column:
+        """The column, for a check that has no rule for the end or the corner of a wall."""
+        if isinstance(self.column, WallSupport):
+            raise NotImplementedError(
+                "The check at the end or the corner of a wall is not implemented yet; see "
+                "docs/architecture/punching-roadmap.md. Its section is PunchingNode.critical_section()."
+            )
+        return self.column
 
     def critical_perimeter(
         self,
@@ -771,18 +852,19 @@ class PunchingNode:
                 edges, for a side in ``edges`` with no free edge declared on
                 the node, or for all four sides at once.
         """
-        if self.column.shape != "rectangular":
+        column = self.loaded_column
+        if column.shape != "rectangular":
             raise NotImplementedError(
                 f"critical_perimeter builds around a rectangular column only; this node's column is "
-                f"{self.column.shape}. Use check() with column_model and inspect shear.section_checks."
+                f"{column.shape}. Use check() with column_model and inspect shear.section_checks."
             )
         if self.openings:
             raise NotImplementedError(
                 "For openings use check() and inspect shear.section_checks. A gross perimeter omits the opening reductions."
             )
         return build_critical_perimeter(
-            self.column.b,
-            self.column.h,
+            column.b,
+            column.h,
             offset,
             corners=corners,
             chords=chords,
@@ -851,6 +933,12 @@ class PunchingNode:
         """Calculate one shear scenario without changing the saved run."""
         if not self.forces:
             raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
+        self.loaded_column
+        if self.reinforcement is not None:
+            raise NotImplementedError(
+                "The check of a declared punching reinforcement is not implemented yet. reinforcement_layout() "
+                "places its legs, and design() sizes one for a node without reinforcement."
+            )
         code = design_code(self.slab.concrete)
         checker = code.requires("check_punching")
         forces = _punching_forces(self.forces)
@@ -870,6 +958,7 @@ class PunchingNode:
         """
         self._punching_checked = False
         self._punching_checks = ()
+        self._checked_inputs = None
         checks = self._shear_checks()
         evaluate = getattr(design_code(self.slab.concrete), "punching_requirements", None)
         shear = envelope_punching(checks)
@@ -882,13 +971,33 @@ class PunchingNode:
         result = PunchingConnection.from_checks(shear, requirements)
         self._punching_checks = checks
         self._punching_checked = True
+        self._checked_inputs = self._inputs()
         return result
+
+    def _inputs(self) -> Tuple[object, ...]:
+        """A copy of what a check reads, to tell whether a result is still the one of this node."""
+        slab = self.slab
+        return deepcopy(
+            (
+                (vars(slab.concrete), vars(slab.steel_bar)),
+                (slab.h, slab.c_c, slab.d_x, slab.d_y, slab.A_s_x, slab.A_s_y),
+                (self.column, self.capital, list(self.openings), dict(self.edges), self.reinforcement),
+                (self._column_model, self._corner_method, tuple(_punching_forces(self.forces))),
+            )
+        )
+
+    @property
+    def is_checked(self) -> bool:
+        """Whether ``check()`` has run and nothing it read has changed since."""
+        return self._checked_inputs is not None and self._checked_inputs == self._inputs()
 
     @property
     def punching_checks(self) -> Tuple[PunchingCheck, ...]:
-        """Snapshot of the last successful run. Call check again after input changes."""
+        """The shear check of each combination, refused once the node has changed since."""
         if not self._punching_checked:
             raise PunchingCheckNotRunError("No punching results yet: call check() first.")
+        if not self.is_checked:
+            raise PunchingCheckNotRunError("The node changed since its last check: call check() again.")
         return self._punching_checks
 
     def compare_corner_methods(self) -> PunchingComparison:
@@ -942,6 +1051,9 @@ class PunchingNode:
         Select steel_grade explicitly for ATR 500 N or AM 500 N wire.
         Stud assemblies require separate product and anchorage verification.
         """
+        if self.reinforcement is not None:
+            raise ValueError("design() sizes a new reinforcement: call it on a node built without reinforcement=.")
+        self.loaded_column
         design = design_code(self.slab.concrete).requires("design_punching")
         return design(
             self,
@@ -996,6 +1108,14 @@ class PunchingNode:
     def data(self) -> None:
         """Show the node's slab, column and forces as Markdown."""
         return punching_reports.node_data(self)
+
+    @property
+    def results(self) -> None:
+        """Show the node and, if its check is up to date, the shear combination that governs."""
+        punching_reports.node_data(self)
+        if self.is_checked:
+            punching_reports.show_check(envelope_punching(self._punching_checks))
+        return None
 
     def __repr__(self) -> str:
         n_forces = len(self.forces)

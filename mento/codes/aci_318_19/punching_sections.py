@@ -38,9 +38,17 @@ def _length(value: Quantity | None, unit: str, *, positive: bool = True) -> floa
 
 
 def _clearance(node: PunchingNode, v: Void, b: float, h: float) -> float:
-    if node.column.shape == "circular":
+    if node.loaded_column.shape == "circular":
         return v.gap(0.0, 0.0) - b / 2
     return v.gap(b, h)
+
+
+def _box(x: float, y: float, a: float, b: float, angle: float) -> Void:
+    """A rectangular opening. A whole number of quarter turns leaves it parallel to the axes."""
+    turns = angle / (math.pi / 2)
+    if math.isclose(turns, round(turns), abs_tol=1e-12):
+        return Void(x, y, b, a) if round(turns) % 2 else Void(x, y, a, b)
+    return Void(x, y, a, b, angle=angle)
 
 
 def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, float]) -> list[Void]:
@@ -48,7 +56,7 @@ def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, 
     for op in node.openings:
         x, y = _length(op.x, unit, positive=False), _length(op.y, unit, positive=False)
         if op.shape == "rectangular":
-            v = Void(x, y, _length(op.b, unit) / 2, _length(op.h, unit) / 2)
+            v = _box(x, y, _length(op.b, unit) / 2, _length(op.h, unit) / 2, float(op.rotation.to("radian").magnitude))
         elif op.shape == "circular":
             r = _length(op.diameter, unit) / 2
             v = Void(x, y, r, r, True)
@@ -56,7 +64,8 @@ def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, 
             raise ValueError("Unknown opening shape.")
         if _clearance(node, v, b, h) <= 0:
             raise ValueError("An opening touching or intersecting the column needs a separate model.")
-        ext = {"+x": x + v.a, "-x": -x + v.a, "+y": y + v.b, "-y": -y + v.b}
+        a, c = v.reach()
+        ext = {"+x": x + a, "-x": -x + a, "+y": y + c, "-y": -y + c}
         if any(ext[k] >= bound for k, bound in limits.items()):
             raise ValueError("Opening touches or crosses a free edge. A notch needs a separate model.")
         holes.append(v)
@@ -154,7 +163,7 @@ def _round_sections(
 
 def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
     """Check every thickness level. Locate the minimum gross perimeter before applying §22.6.4.3."""
-    column = node.column
+    column = node.loaded_column
     b = _length(column.b, unit)
     h = _length(column.h, unit) if column.shape == "rectangular" else b
     d, thickness = _length(node.slab.d_avg, unit), _length(node.slab.h, unit)

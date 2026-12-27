@@ -72,6 +72,7 @@ __all__ = [
     "BeamSummary",
     "OneWaySlabSummary",
     "Column",
+    "WallSupport",
     "RectangularColumn",
     "CircularColumn",
     "ColumnShearCheck",
@@ -79,6 +80,9 @@ __all__ = [
     "Opening",
     "Capital",
     "PunchingNode",
+    "StudRails",
+    "StirrupStrips",
+    "StirrupGrid",
     "PunchingForces",
     "ShearWall",
     "ShearWallSummary",
@@ -117,7 +121,7 @@ if TYPE_CHECKING:
     from mento.cage_detailing import CageDetailingError
     from mento.compression_detailing import CompressionDetailing, CompressionFaceDetail
     from mento.codes import ACI_318_19_beam, EN_1992_2004_beam
-    from mento.column import Column
+    from mento.column import Column, WallSupport
     from mento.column_results import ColumnShearCheck
     from mento.column_section import CircularColumn, RectangularColumn
     from mento.design_results import DesignNotRunError, RebarOption, StirrupOption
@@ -134,6 +138,7 @@ if TYPE_CHECKING:
     from mento.results import DocumentBuilder, Formatter, TablePrinter
     from mento.slab_summary import OneWaySlabSummary
     from mento.punching import Capital, Opening, PunchingForces, PunchingNode, PunchingSlab
+    from mento.punching_rebar import StirrupGrid, StirrupStrips, StudRails
     from mento.reports.table_style import TableStyle, get_table_style, set_table_style
     from mento.section_geometry import SectionGeometry
     from mento.settings import BeamSettings
@@ -168,6 +173,7 @@ def __getattr__(name: str) -> object:
         "BeamSummary": "beam_summary",
         "OneWaySlabSummary": "slab_summary",
         "Column": "column",
+        "WallSupport": "column",
         "RectangularColumn": "column_section",
         "CircularColumn": "column_section",
         "ColumnShearCheck": "column_results",
@@ -175,6 +181,9 @@ def __getattr__(name: str) -> object:
         "Opening": "punching",
         "Capital": "punching",
         "PunchingNode": "punching",
+        "StudRails": "punching_rebar",
+        "StirrupStrips": "punching_rebar",
+        "StirrupGrid": "punching_rebar",
         "PunchingForces": "punching",
         "ShearWall": "shear_wall",
         "ShearWallSummary": "shear_wall_summary",

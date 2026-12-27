@@ -13,6 +13,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from IPython.display import Markdown, display
+from mento.column import WallSupport
+from mento.punching_rebar import PunchingReinforcement, StirrupStrips, StudRails
 from mento.units import Quantity
 
 if TYPE_CHECKING:
@@ -123,6 +125,27 @@ def _forces_label(self: "PunchingNode") -> str:
     return "\n".join(rows) if rows else "- no forces"
 
 
+def _reinforcement_label(rebar: PunchingReinforcement, imperial: bool) -> str:
+    """The shear reinforcement as declared: kind, rows, spacing and longitudinal bars."""
+    bar = f"Ø{_diameter(rebar.d_b, imperial)}"
+    if isinstance(rebar, StudRails):
+        kind = f"studs {bar} on rails, {rebar.rails_x} at each face along x and {rebar.rails_y} along y"
+    elif isinstance(rebar, StirrupStrips):
+        kind = f"stirrups {bar} in strips, {rebar.legs_x} legs per row along x and {rebar.legs_y} along y"
+    else:
+        kind = f"stirrups {bar} in a square grid"
+    label = (
+        f"Punching reinforcement: {kind}; {rebar.n} rows every {_length(rebar.s, imperial)}, "
+        f"the first at {_length(rebar.s_0, imperial)}."
+    )
+    if not isinstance(rebar, StudRails) and rebar.d_b_long is not None and rebar.l_long is not None:
+        label += (
+            f" Longitudinal bars Ø{_diameter(rebar.d_b_long, imperial)}, the top ones "
+            f"{_length(rebar.l_long, imperial)} past the column."
+        )
+    return label
+
+
 def node_data(self: "PunchingNode") -> None:
     """The slab, the column it sits on, and the forces at the node.
 
@@ -132,16 +155,21 @@ def node_data(self: "PunchingNode") -> None:
     imperial = self.slab.unit_system == "imperial"
     column = self.column
 
-    if column.shape == "rectangular":
-        dims = f"$b$={_length(column.b, imperial)}, $h$={_length(column.h, imperial)}"
+    if isinstance(column, WallSupport):
+        header = (
+            f"**Punching node {self.id}** — {column.kind} of a long wall, $b$={_length(column.b, imperial)}, "
+            f"$l$={_length(column.l, imperial)} of each face."
+        )
     else:
-        dims = f"$D$={_length(column.b, imperial)}"
-
-    if column.shape == "regular_polygon":
-        dims += f", {column.sides} sides, first vertex on +x"
-    if self.column_model:
-        dims += f", model `{self.column_model}`"
-    header = f"**Punching node {self.id}** — {column.shape} column, {dims}."
+        if column.shape == "rectangular":
+            dims = f"$b$={_length(column.b, imperial)}, $h$={_length(column.h, imperial)}"
+        else:
+            dims = f"$D$={_length(column.b, imperial)}"
+        if column.shape == "regular_polygon":
+            dims += f", {column.sides} sides, first vertex on +x"
+        if self.column_model:
+            dims += f", model `{self.column_model}`"
+        header = f"**Punching node {self.id}** — {column.shape} column, {dims}."
 
     if self.edges:
         edges = [f"{side} {_length(distance, imperial)}" for side, distance in self.edges.items()]
@@ -158,6 +186,8 @@ def node_data(self: "PunchingNode") -> None:
 
     _show(header)
     slab_data(self.slab)
+    if self.reinforcement is not None:
+        _show(_reinforcement_label(self.reinforcement, imperial))
     _show("Forces:\n\n" + _forces_label(self))
     return None
 

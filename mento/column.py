@@ -79,3 +79,48 @@ class Column:
         if self.shape == "regular_polygon":
             dims += f", sides={self.sides}"
         return f"Column({shape_str}, {dims})"
+
+
+@dataclass
+class WallSupport:
+    """
+    The end or the outer corner of a long wall, as a punching support.
+
+    A long wall does not punch along its whole length: the load concentrates at
+    its end, or at the outer vertex where two walls meet, and the critical
+    perimeter goes around that place only.
+
+    Parameters
+    ----------
+    kind : "end" | "corner"
+    b : wall thickness
+    l : stretch of wall that takes part, measured on each face from the end
+        or from the outer vertex
+
+    Notes
+    -----
+    The coordinates of a node on a wall start at the middle of the end face,
+    with the wall running towards -x, or at the outer vertex, with the walls
+    running towards -x and -y. ``PunchingNode`` measures its openings from there.
+
+    ``l`` has no default: how much of the wall counts is a design rule, not a
+    measure of the wall, and mento does not carry one yet.
+    """
+
+    kind: Literal["end", "corner"]
+    b: Quantity
+    l: Quantity  # noqa: E741
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("end", "corner"):
+            raise ValueError(f"kind must be 'end' or 'corner', got {self.kind!r}")
+        for name, value in (("b", self.b), ("l", self.l)):
+            if not isinstance(value, Quantity) or not value.check("[length]"):
+                raise TypeError(f"{name} must be a length Quantity.")
+            if not value.to("mm").magnitude > 0:
+                raise ValueError(f"{name} must be greater than zero.")
+
+    def __repr__(self) -> str:
+        b_cm = self.b.to("cm").magnitude
+        l_cm = self.l.to("cm").magnitude
+        return f"WallSupport({self.kind.capitalize()}, b={b_cm:.1f} cm, l={l_cm:.1f} cm)"

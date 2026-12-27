@@ -12,8 +12,41 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+### Added
+
+- **Punching shear check to ACI 318-19 and CIRSOC 201-25.** `PunchingNode.check()` returns a
+  `PunchingConnection` with the shear on the critical section, the moment transferred by
+  flexure and the minimum reinforcement, and says what is missing when it cannot decide. It
+  covers rectangular, circular and polygonal columns, interior, edge or corner, openings,
+  capitals and drop panels. EN 1992-1-1 is still not implemented.
+- `PunchingForces`: the actions at a punching node, taken at the axis of the column.
+- **Corner columns by two methods**, about the axes of the slab and about the principal axes
+  of the section. `check()` asks for one of them in `corner_method`, and
+  `compare_corner_methods()` shows both.
+- `PunchingNode.design()`: a first size of studs or stirrups at an interior column.
+- `PunchingNode.plot_results()`, `results` and `punching_results_detailed_doc()`: the
+  stresses in plan and the calculation report. Results go stale, and say so, when the node
+  changes: `is_checked`.
+- **Punching reinforcement, placed around the column.** `PunchingNode(reinforcement=...)`
+  takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
+  longitudinal bars in their corners, in strips or in a square grid). `reinforcement_layout()`
+  returns every leg by row, without the ones that do not fit by a free edge or an opening, and
+  `outer_section()` the section past the last row. `data` and `plot()` show it. It is geometry
+  only: no design code checks it yet, and `check()` refuses a node that has it.
+- `PunchingNode.critical_section(offset)` and `critical_sections(offset)`: length, area,
+  centroid and `J_x`, `J_y`, `J_xy` of the section at any offset, around the support or its
+  capital.
+- `WallSupport`: the end or the outer corner of a long wall as a punching support.
+- `Opening(rotation=...)` turns a rectangular opening, in the check and in the drawings.
+- mento now depends on `shapely`. `import mento` does not load it.
+
 ### Changed
 
+- `PunchingNode` takes `PunchingForces` instead of `Forces`, and its free edges as `edges`,
+  measured from the face of the column. `Column` no longer has `position`, `edge_distance_x`
+  or `edge_distance_y`.
+- `M_x` and `M_y` at a punching node follow the right-hand rule: `M_x > 0` loads the +y side
+  and `M_y > 0` the −x side. See "Coordinate System" in the user guide.
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
   function calls of 1.7.0: a design round that would start where the one before it did is
   now skipped, the closest round is put back instead of designed again, and the area,

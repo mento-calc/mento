@@ -102,6 +102,12 @@ def _math(text: str) -> Any:
     return eq
 
 
+def _turn(opening: Any) -> str:
+    """The angle of a turned opening, counterclockwise."""
+    degrees = float(opening.rotation.to("degree").magnitude)
+    return f", girada {degrees:.1f}°" if degrees else ""
+
+
 class PunchingReport:
     """One editable Word report, with optional detail, comparison and layout pages."""
 
@@ -327,7 +333,7 @@ class PunchingReport:
         qlabel = "psf" if length == "in" else "kPa"
         assert r.load_index is not None
         f = n.forces[r.load_index]
-        col = n.column
+        col = n.loaded_column
         shape = _FORM[col.shape]
         size = _q(col.b, length, 2)
         if col.shape == "rectangular":
@@ -505,7 +511,9 @@ class PunchingReport:
                         str(i),
                         _FORM[o.shape],
                         _point((o.x, o.y), length),
-                        _point((o.b, o.h), length) if o.shape == "rectangular" else "Ø " + _q(o.diameter, length),
+                        _point((o.b, o.h), length) + _turn(o)
+                        if o.shape == "rectangular"
+                        else "Ø " + _q(o.diameter, length),
                     ]
                     for i, o in enumerate(n.openings, 1)
                 ],
