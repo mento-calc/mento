@@ -1,13 +1,15 @@
 from __future__ import annotations
-from typing import Any, Callable, ClassVar, TYPE_CHECKING, cast
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from copy import copy
+from typing import Any, Callable, ClassVar, Iterator, Mapping, TYPE_CHECKING, cast
+from dataclasses import dataclass, field, replace
 import math
 import warnings
 
 from mento.beam import RectangularBeam
-from mento.design_results import RebarLayer, _current_flexure_options
+from mento.design_results import FlexureCheck, GeometrySuggestion, RebarLayer, ShearCheck, _current_flexure_options
 from mento.codes.registry import design_code
-from mento.units import m, mm, cm, inch
+from mento.units import Quantity, m, mm, cm, inch
 
 #: Area unit the mat search works in, built once.
 _MM2 = mm**2
@@ -15,7 +17,6 @@ _MM2 = mm**2
 if TYPE_CHECKING:
     from pandas import DataFrame
     from mento.forces import Forces
-    from mento.units import Quantity
 
 
 def _bars_at_spacing(spacing: Quantity, width: Quantity) -> float:
@@ -503,6 +504,9 @@ class Footing(OneWaySlab):
         bend_clearance: What the first bar of a layer keeps from that cover, per
             side, to stay clear of the bend of the bars running across it.
             Defaults to 4 cm, 1.5 in. in imperial units.
+        height_step: The step a suggested height is rounded up to, 5 cm by
+            default, 2 in. in imperial units. Only
+            ``design(suggest_geometry=True)`` reads it.
 
     Note:
         A `Footing` designs the section, not the foundation. It says nothing
@@ -514,9 +518,10 @@ class Footing(OneWaySlab):
     #: What makes it a footing, and the only thing the design codes read.
     support: ClassVar[str] = "soil"
 
-    # Both resolved in __post_init__, so they read as lengths from then on.
+    # These are resolved in __post_init__, so they read as lengths from then on.
     edge_cover: Quantity = field(default=cast("Quantity", None), kw_only=True)
     bend_clearance: Quantity = field(default=cast("Quantity", None), kw_only=True)
+    height_step: Quantity = field(default=cast("Quantity", None), kw_only=True)
     max_layers: int = field(default=1, kw_only=True)
 
     #: The thinnest bar a footing mat is detailed with, whatever the catalogue
@@ -532,6 +537,15 @@ class Footing(OneWaySlab):
             self.edge_cover = self.c_c
         if self.bend_clearance is None:
             self.bend_clearance = 4 * cm if self.concrete.unit_system == "metric" else 1.5 * inch
+        if self.height_step is None:
+            self.height_step = 5 * cm if self.concrete.unit_system == "metric" else 2 * inch
+        if not isinstance(self.height_step, Quantity) or not self.height_step.check("[length]"):
+            raise TypeError("height_step must be a length Quantity.")
+        if not self.height_step.m_as(mm) > 0:
+            raise ValueError("height_step must be greater than zero.")
+        # Whether the design running leaves the shear to the concrete alone.
+        self._concrete_only = False
+        self._forget_geometry()
         super().__post_init__()
         # The slab caps the count the search may ask for at width / s_min, its
         # own count at that spacing. A footing counts in its span.
@@ -914,11 +928,197 @@ class Footing(OneWaySlab):
             self.height - self.c_c - self._stirrup_d_b - self.settings.minimum_longitudinal_diameter / 2,
         )
 
+    #: The greatest height worth suggesting: this many times the one given,
+    #: and 1.5 m (60 in) where that is less, so that a thin first guess is not
+    #: told that nothing verifies. Past it the answer is not a thicker footing.
+    _MAX_HEIGHT_RATIO = 3
+
+    def design(self, forces: list[Forces], *, suggest_geometry: bool = False) -> None:
+        """Complete design; with ``suggest_geometry=True``, without stirrups and suggesting a height if needed.
+
+        Without the option, the design of a slab: where the concrete alone does
+        not carry the shear, it places stirrups. With it, the mat is designed
+        for the height given and no stirrups are placed, since a footing is
+        thickened instead. Where that does not verify -- the shear past what
+        the concrete carries, or a face no layout brings up to its moment --
+        the results keep the DCR it has, the warning ``height_not_enough`` says
+        so, and :attr:`geometry_suggestion` holds a height that does verify,
+        with its mat. ``height`` and the rest of the geometry never change.
+
+        The shear the concrete carries depends on the steel in tension, and the
+        mat on the depth, so no formula is solved for the height: a copy of the
+        footing is designed and checked at each multiple of ``height_step``
+        above the one given, and the first that verifies is suggested. If none
+        does up to three times the height given (or 1.5 m, 60 in., if that is
+        more), the warning is ``no_height_verifies`` and there is no suggestion.
+        The mat is the one the flexure asks for: it is not made heavier to
+        raise the shear strength.
+
+        Steel short of nothing but its minimum is no reason to suggest a
+        height, because the minimum grows with it.
+
+        The suggestion holds for ``forces`` as given; see
+        :class:`~mento.design_results.GeometrySuggestion`.
+        """
+        if not suggest_geometry:
+            super().design(forces)
+            return
+        # The design as it always is, first: where it ends without stirrups there
+        # is nothing to leave out, and the section gets the design it always got.
+        # What it has to say about its depth is only passed on if it is kept.
+        with warnings.catch_warnings(record=True) as raised:
+            warnings.simplefilter("always")  # the caller's filters read them below
+            super().design(forces)
+        if not self._stirrup_n:
+            for w in raised:
+                warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        else:
+            self._drop_results()  # of the design not kept, should the next one be interrupted
+            self._concrete_only = True
+            try:
+                super().design(forces)
+            finally:
+                self._concrete_only = False
+        self._suggest_height(forces)
+
+    def _leaves_out_stirrups(self, A_v_req: Quantity) -> bool:
+        """Always, in a design that may only suggest more height."""
+        return self._concrete_only or super()._leaves_out_stirrups(A_v_req)
+
+    @property
+    def geometry_suggestion(self) -> GeometrySuggestion | None:
+        """The height the last ``design(suggest_geometry=True)`` suggests, with its mat.
+
+        ``None`` when the height given is enough, when no height tried verifies
+        (the warning ``no_height_verifies`` tells the two apart), and without
+        the option. Another design, a check of other forces or after
+        a change to the section, or bars or stirrups set by hand drop it, with its warning.
+        """
+        return self._geometry_suggestion
+
+    def _suggest_height(self, forces: list[Forces]) -> None:
+        """Judge the section the design left and, where more height can help, look for one that verifies."""
+        verdict = self._flexure_verdict(forces, ("bot", "top"))
+        if self._concrete_carries_the_shear() and (verdict.passes or self._short_only_of_the_minimum(verdict)):
+            return
+
+        h_max = max(self._MAX_HEIGHT_RATIO * self.height, 60 * inch if self.concrete.is_imperial else 150 * cm)
+        found = self._first_height_that_verifies(forces, h_max)
+        values = {
+            "h": self.height,
+            "DCR_shear": float(self.shear_design.DCR),
+            "DCR_flexure": float(self.flexure_design.DCR),
+            "DCR_flexure_max": self._target(),
+        }
+        if found is None:
+            self._geometry_verdict = ("no_height_verifies", {**values, "h_max": h_max.to(self.height.units)})
+        else:
+            self._geometry_verdict = ("height_not_enough", {**values, "h_suggested": found.height})
+            self._geometry_suggestion = GeometrySuggestion(
+                height=found.height,
+                reinforcement=found.reinforcement,
+                flexure_design=found.flexure_design,
+                shear_design=found.shear_design,
+            )
+        self._geometry_question = self._question_key(forces)
+
+    def _short_only_of_the_minimum(self, verdict: Any) -> bool:
+        """Whether the bars miss their minimum area and nothing else.
+
+        The minimum grows with the height, so more of it does not help
+        (issue #236).
+        """
+        on_target = verdict.DCR <= self._target() * (1 + 1e-9)
+        return not verdict.minimum and on_target and verdict.fits and verdict.admissible
+
+    def _concrete_carries_the_shear(self) -> bool:
+        """Whether the section has no stirrups and its last shear check asks for none under any combination."""
+        return not self._stirrup_n and all(
+            check.DCR <= 1.0 and (check.A_v_req is None or check.A_v_req.magnitude <= 0) for check in self.shear_checks
+        )
+
+    def _first_height_that_verifies(self, forces: list[Forces], h_max: Quantity) -> Footing | None:
+        """A copy of this footing, designed at the first step above its height that ends without stirrups and verifies.
+
+        The copy gets the plain design, the one the caller will run at the
+        height suggested, so the two cannot disagree.
+        """
+        step = self.height_step
+        # The tolerance keeps a height that is a multiple of the step from being its own next one.
+        k = math.floor((self.height / step).m_as("dimensionless") + 1e-9) + 1
+        while k * step.m_as(mm) <= h_max.m_as(mm) * (1 + 1e-9):
+            # The copy completes its settings as it is built, so it has its own. What
+            # its depth has to say about itself is not a warning on this section.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                trial = replace(self, height=k * step, settings=copy(self.settings))
+                super(Footing, trial).design(forces)
+            verdict = trial._flexure_verdict(forces, ("bot", "top"))
+            if (
+                trial._concrete_carries_the_shear()
+                and verdict.passes
+                and verdict.preferred
+                and not trial._depth_limits_missed(use_actual_depth=True)
+            ):
+                return trial
+            if trial._short_only_of_the_minimum(verdict):
+                return None  # and so would every height above this one
+            k += 1
+        return None
+
+    def _question_key(self, forces: list[Forces]) -> tuple[Any, ...]:
+        """All a suggestion answers for: this section as it was given and these ``forces``, to tell them from others."""
+        lengths = (self.width, self.height, self.c_c, self.edge_cover, self.bend_clearance, self.height_step)
+        return (
+            *(round(float(length.m_as(mm)), 6) for length in lengths),
+            self.max_layers,
+            repr(self.concrete),
+            repr(self.steel_bar),
+            repr(self.settings),
+            *sorted(
+                (round(f._N_x.m_as("N"), 6), round(f._V_z.m_as("N"), 6), round(f._M_y.m_as("N*mm"), 6)) for f in forces
+            ),
+        )
+
+    def _forget_geometry(self) -> None:
+        """Drop what the last ``design(suggest_geometry=True)`` found: its warning, as (code, values), the
+        suggestion, and the question both answer (:meth:`_question_key`)."""
+        self._geometry_verdict: tuple[str, Mapping[str, Any]] | None = None
+        self._geometry_suggestion: GeometrySuggestion | None = None
+        self._geometry_question: tuple[Any, ...] = ()
+
+    def _forget_geometry_of_another_question(self, forces: list[Forces]) -> None:
+        """A check of other forces, or of a section changed since, is not what the suggestion answers."""
+        if self._geometry_verdict is not None and self._question_key(forces) != self._geometry_question:
+            self._forget_geometry()
+
+    @contextmanager
+    def _design_in_progress(self) -> Iterator[None]:
+        """Any design starts by dropping what the last one suggested."""
+        self._forget_geometry()
+        with super()._design_in_progress():
+            yield
+
+    def _drop_results(self) -> None:
+        super()._drop_results()
+        if not self._designing:
+            self._forget_geometry()
+
+    def flexure_check_results(self, forces: list[Forces]) -> tuple[FlexureCheck, ...]:
+        self._forget_geometry_of_another_question(forces)
+        return super().flexure_check_results(forces)
+
+    def shear_check_results(self, forces: list[Forces]) -> tuple[ShearCheck, ...]:
+        self._forget_geometry_of_another_question(forces)
+        return super().shear_check_results(forces)
+
     def check_flexure(self, forces: list[Forces]) -> DataFrame:
+        self._forget_geometry_of_another_question(forces)
         self._warn_if_thinner_than_the_code_allows(use_actual_depth=True)
         return super().check_flexure(forces)
 
     def check_shear(self, forces: list[Forces]) -> DataFrame:
+        self._forget_geometry_of_another_question(forces)
         self._warn_if_thinner_than_the_code_allows(use_actual_depth=True)
         return super().check_shear(forces)
 
@@ -944,9 +1144,22 @@ class Footing(OneWaySlab):
         it was given. Raising would refuse to answer a question that has an
         answer.
         """
-        code = design_code(self.concrete)
-        if use_actual_depth and code.min_effective_depth_on_soil is None:
+        if use_actual_depth and design_code(self.concrete).min_effective_depth_on_soil is None:
             return  # The overall-thickness advisory was already given at construction.
+        label = f" {self.label}" if self.label else ""
+        for limit, value, verb, what in self._depth_limits_missed(use_actual_depth=use_actual_depth):
+            warnings.warn(
+                f"Footing{label} {verb} {value:.4g~P} {what}, below the "
+                f"{limit:.4g~P} {self.concrete.design_code} asks of a footing on soil. "
+                "It is designed as given.",
+                UserWarning,
+                stacklevel=3,
+            )
+
+    def _depth_limits_missed(self, *, use_actual_depth: bool) -> list[tuple[Quantity, Quantity, str, str]]:
+        """The limits of :meth:`_warn_if_thinner_than_the_code_allows` the section misses, as (limit, value, verb, what)."""
+        code = design_code(self.concrete)
+        missed = []
         measured = (
             (code.min_thickness_on_soil, self.height, "is", "thick"),
             (
@@ -960,13 +1173,6 @@ class Footing(OneWaySlab):
             if hook is None:
                 continue  # a limit this code does not state is not one to warn about
             limit = cast("Quantity", hook(self.concrete))
-            if value >= limit:
-                continue
-            label = f" {self.label}" if self.label else ""
-            warnings.warn(
-                f"Footing{label} {verb} {value:.4g~P} {what}, below the "
-                f"{limit:.4g~P} {self.concrete.design_code} asks of a footing on soil. "
-                "It is designed as given.",
-                UserWarning,
-                stacklevel=3,
-            )
+            if value < limit:
+                missed.append((limit, value, verb, what))
+        return missed

@@ -79,6 +79,56 @@ Reinforcement can also be assigned by hand with `set_slab_longitudinal_rebar_bot
 `set_slab_longitudinal_rebar_top()`, and read back afterwards, the same way as for a
 `OneWaySlab`. See :doc:`slabs` for the full reinforcement and results API.
 
+3. Asking for another height
+****************************
+
+mento never changes the geometry you give it. Where the concrete alone does not carry the
+shear, `node.design()` places stirrups, as in a slab; a footing is usually thickened instead.
+`suggest_geometry=True` designs it that way: without stirrups, and with a suggestion where the
+height is not enough.
+
+.. code-block:: python
+
+    from mento import Concrete_EN_1992_2004
+
+    footing = Footing(label="Z3", concrete=Concrete_EN_1992_2004(name="C25", f_c=25 * MPa),
+                      steel_bar=SteelBar(name="B500S", f_y=500 * MPa),
+                      width=2 * m, height=50 * cm, c_c=75 * mm)
+    node = Node(section=footing, forces=[Forces(label="ELU 1", M_y=500 * kNm, V_z=450 * kN)])
+    node.design(suggest_geometry=True)
+
+    footing.height                                # 50 cm, untouched
+    footing.shear_design.DCR                      # 1.28, without stirrups
+    [w.code for w in node.warnings]               # ['height_not_enough', 'stirrups_required']
+
+    suggestion = footing.geometry_suggestion
+    suggestion.height                             # 80 cm
+    suggestion.reinforcement.bottom               # Ø12 mm/120 mm
+    suggestion.shear_design.DCR                   # 0.95
+
+- The height is the first multiple of `height_step` above yours that verifies: 5 cm by default,
+  2 in. in US customary units, or what you pass as `Footing(..., height_step=10 * cm)`. The
+  shear the concrete carries depends on the steel, so each height is designed and checked on a
+  copy: designing with the height suggested gives the mat suggested, without stirrups.
+- If your height is enough, `geometry_suggestion` is `None`, there is no warning, and the design
+  is the one you get without the option.
+- If nothing verifies up to three times your height (or 1.5 m, 60 in., if that is more), the
+  warning is `no_height_verifies` and there is no suggestion.
+- A mat short only of its minimum steel gets no suggestion: the minimum grows with the height.
+- The mat is the one the flexure asks for. It is not made heavier to raise the shear strength,
+  which can be the cheaper way out under ACI 318-19 and CIRSOC 201-25, where the strength without
+  stirrups grows slowly with the depth (see :doc:`../theory/footing`).
+- Only the height is suggested. The width comes from the soil, which mento does not see.
+
+.. warning::
+
+    The suggestion holds for the forces you gave. Another height changes the self-weight and moves
+    the critical sections, so work the forces out again and design with them. It covers flexure and
+    one-way shear; punching is a separate check.
+
+The other elements do not suggest a geometry yet: `suggest_geometry=True` raises
+`NotImplementedError` on them.
+
 What differs from a slab
 ------------------------
 

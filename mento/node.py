@@ -88,11 +88,19 @@ class Node:
         """
         return self.section.check(self.forces)  # type: ignore
 
-    def design(self) -> None:
+    def design(self, *, suggest_geometry: bool = False) -> None:
         """
         Complete design: flexure + shear + flexure check.
+
+        A design never changes the geometry of the section. With
+        ``suggest_geometry=True`` a :class:`~mento.slab.Footing` is designed
+        without stirrups and, where its height is not enough, suggests one that
+        is: see :meth:`mento.slab.Footing.design`. The other elements do not
+        suggest a geometry yet and raise ``NotImplementedError``.
         """
-        return self.section.design(self.forces)  # type: ignore
+        if not suggest_geometry:
+            return self.section.design(self.forces)
+        return self.section.design(self.forces, suggest_geometry=True)
 
     def check_flexure(self) -> pd.DataFrame:
         return self.section.check_flexure(self.forces)  # type: ignore

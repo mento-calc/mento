@@ -360,6 +360,25 @@ cannot close.
 face, 12 candidates, no bar past the maximum, and the reconciled spacings kept without
 asking them to resist.
 
+Suggesting a height
+^^^^^^^^^^^^^^^^^^^
+
+``design(suggest_geometry=True)`` answers a section that is not enough with a height instead of
+stirrups. It adds no formula. The section is designed as always; if that ends with stirrups, it is
+designed again leaving them out, and its DCR is the one of the concrete alone. If the shear or the
+flexure does not verify, a copy is designed at each multiple of ``height_step`` above the height
+given, and the first that ends without stirrups and passes its own checks is the suggestion. The
+heights are tried in order and none is skipped, because verifying is not monotonic in the height:
+the mat changes from one to the next, and the shear strength without stirrups reads its steel ratio.
+
+Under ACI 318-19 and CIRSOC 201-25 that strength (row (c) of Table 22.5.5.1) grows slowly with the
+depth. With :math:`\lambda_s` of Eq. (22.5.5.1.3), which mento applies to footings, it goes as
+:math:`\lambda_s \rho_w^{1/3} b_w d`: about :math:`d^{1/2}` in a deep mat governed by its minimum
+steel, whose ratio stays constant. A shear DCR well above 1 therefore asks for a lot of height.
+
+A face short of nothing but :math:`A_{s,min}` is not a reason to suggest a height, since that
+minimum grows with it.
+
 Practical bar size
 ^^^^^^^^^^^^^^^^^^
 

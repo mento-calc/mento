@@ -102,6 +102,9 @@ WARNING_CATEGORY: dict[str, str] = {
     "section_too_small_for_moment": "resistance",
     "bar_diameter_above_max": "informative",
     "depth_too_small_for_one_layer": "resistance",
+    # The DCRs and the limits missed say whether the section fails; these say what to do about it.
+    "height_not_enough": "informative",
+    "no_height_verifies": "informative",
     "stirrups_required": "resistance",
     "force_component_not_checked": "resistance",
     "axial_tension_not_in_flexure": "informative",

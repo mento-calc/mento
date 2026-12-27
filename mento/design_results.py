@@ -1187,6 +1187,35 @@ class ShearDesign:
         return self.notation(language="en")
 
 
+@dataclass(frozen=True)
+class GeometrySuggestion:
+    """A height a footing verifies with, where the one it has is not enough.
+
+    What :attr:`mento.slab.Footing.geometry_suggestion` returns after
+    ``node.design(suggest_geometry=True)``. The section keeps its own height.
+    ``height`` is the first multiple of ``Footing.height_step`` above it at
+    which the design ends without stirrups and passes its own checks, found
+    by designing and checking a copy of the footing at each.
+
+    ``reinforcement``, ``flexure_design`` and ``shear_design`` are those of
+    that copy, the same objects the section gives of itself, so the mat is
+    ``reinforcement.bottom`` and ``reinforcement.top``.
+
+    It holds for the forces the design was given. Another height changes the
+    self-weight and moves the critical sections, so the forces have to be
+    worked out again and the section designed with them. It is about the
+    height only: the width comes from the soil, which mento does not see.
+    """
+
+    height: Quantity
+    reinforcement: SectionReinforcement
+    flexure_design: FlexureDesign
+    shear_design: ShearDesign
+
+    def __str__(self) -> str:
+        return f"h = {self.height:.4g~P}, {self.flexure_design}"
+
+
 def transverse_layout(beam: RectangularBeam) -> str:
     """Which notation the section's transverse reinforcement is written in."""
     return GRID if getattr(beam, "mode", "beam") == "slab" else STIRRUPS
