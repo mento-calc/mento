@@ -12,8 +12,10 @@ from mento.punching_geometry import (
     column_offset_perimeter,
     corner_perimeter_candidate,
     edge_perimeter_candidate,
+    enclosing_perimeter_candidates,
     section_properties,
     segments_of,
+    shortest_perimeter,
     rectangular_slab_perimeter_candidates,
     rectangular_opening_shadow_angles,
     subtract_opening_shadow,
@@ -1758,3 +1760,30 @@ def test_shadow_cut_rejects_numerically_degenerate_polygon() -> None:
         match="shadow polygon could not be constructed",
     ):
         subtract_opening_shadow(original, 0.0, 1e-200)
+
+
+@pytest.mark.parametrize("size", [(0.0, 500.0), (300.0, -1.0), (float("nan"), 500.0), (300.0, float("inf"))])
+def test_a_column_without_a_size_is_refused(size: tuple[float, float]) -> None:
+    with pytest.raises(ValueError, match="finite and positive"):
+        column_offset_perimeter(*size, 100.0)
+
+
+def test_a_column_of_another_shape_is_refused() -> None:
+    with pytest.raises(ValueError, match="'rectangular' or 'circular'"):
+        column_offset_perimeter(300.0, 500.0, 100.0, column_shape="oval")  # type: ignore[arg-type]
+
+
+def test_a_circle_has_one_diameter() -> None:
+    with pytest.raises(ValueError, match="one diameter"):
+        column_offset_perimeter(300.0, 500.0, 100.0, column_shape="circular")
+
+
+@pytest.mark.parametrize("offset", [0.0, -100.0, float("nan"), float("inf")])
+def test_a_contour_around_the_legs_needs_a_distance(offset: float) -> None:
+    with pytest.raises(ValueError, match="Offset must be finite"):
+        enclosing_perimeter_candidates([(400.0, 0.0)], box(-150, -250, 150, 250), offset)
+
+
+def test_there_is_no_shortest_of_no_contours() -> None:
+    with pytest.raises(ValueError, match="No contour fits"):
+        shortest_perimeter([])

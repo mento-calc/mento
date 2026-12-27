@@ -15,7 +15,7 @@ import pytest
 from mento import Column, Concrete_ACI_318_19, Forces, MPa, PunchingNode, PunchingSlab, SteelBar, cm, inch, kN, mm
 from mento import Capital, Opening, WallSupport, psi
 from mento.punching_geometry import PunchingSectionProperties
-from mento.units import Quantity, ft, m
+from mento.units import Quantity, deg, ft, m
 
 #: Thirty-two segments per quarter circle span 2x = pi/64 each: the length of an
 #: arc falls x**2/6 = 1e-4 short, and the J of a ring that plus (2/3)*x**2 = 4e-4.
@@ -437,3 +437,28 @@ def test_the_plot_draws_every_declared_edge(monkeypatch: pytest.MonkeyPatch) -> 
     finally:
         monkeypatch.undo()
         plt.close("all")
+
+
+def test_openings_all_around_leave_no_section() -> None:
+    """Near faces at x = ±400 and y = ±500, 2400 wide: shadows of 143° and 135° on each side."""
+    around = [
+        Opening(shape="rectangular", x=x * mm, y=y * mm, b=b * mm, h=h * mm)
+        for x, y, b, h in ((800, 0, 800, 2400), (-800, 0, 800, 2400), (0, 900, 2400, 800), (0, -900, 2400, 800))
+    ]
+    with pytest.raises(ValueError, match="leave no critical perimeter"):
+        make_node(column(), around).critical_section(100 * mm)
+
+
+def test_an_opening_turns_by_an_angle() -> None:
+    size = dict(shape="rectangular", x=500 * mm, y=0 * mm, b=200 * mm, h=100 * mm)
+    with pytest.raises(TypeError, match="angular Quantity"):
+        Opening(**size, rotation=45)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="rotation must be finite"):
+        Opening(**size, rotation=float("nan") * deg)  # type: ignore[arg-type]
+
+
+def test_an_opening_given_another_shape_later_is_refused() -> None:
+    opening = Opening(shape="circular", x=500 * mm, y=0 * mm, diameter=200 * mm)
+    opening.shape = "oval"  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="Unsupported opening shape"):
+        opening.shadow_angles()
