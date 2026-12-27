@@ -233,20 +233,26 @@ def test_a_capital_gives_two_sections_with_their_own_depth() -> None:
     assert check.DCR == pytest.approx(480e3 / (4600 * 200) / check.v_c.to("MPa").magnitude)
 
 
-def test_a_section_past_a_small_capital_is_refused() -> None:
-    """At 175 mm from the column there is no capital left. The message gives the size that works."""
-    small = Capital(b=600 * mm, h=800 * mm, thickness=150 * mm)
-    with pytest.raises(NotImplementedError, match="at least 175 mm past the column in x, and it extends 150 mm"):
-        node(column(), capital=small).check()
-    enough = Capital(b=650 * mm, h=850 * mm, thickness=150 * mm)
-    assert len(node(column(), capital=enough).check().shear.sections) == 2
+def test_a_small_capital_still_has_both_sections() -> None:
+    """Extends 150 for 150 of thickness (§8.2.5): the section around the column, at 175, keeps d = 350."""
+    capital = Capital(b=600 * mm, h=800 * mm, thickness=150 * mm)
+    check = node(column(), capital=capital).check().shear
+    inner, outer = check.sections
+    assert in_mm(inner.b_0) == pytest.approx(2 * (650 + 850))
+    assert in_mm(outer.b_0) == pytest.approx(2 * (800 + 1000))
+    assert check.governing_section is outer
+    assert outer.v_u.to("MPa").magnitude == pytest.approx(480e3 / (3600 * 200))
 
 
-def test_only_the_short_side_of_a_capital_is_named() -> None:
-    capital = Capital(b=600 * mm, h=1200 * mm, thickness=150 * mm)
-    with pytest.raises(NotImplementedError, match="too small") as error:
-        node(column(), capital=capital).check()
-    assert "in x" in str(error.value) and "in y" not in str(error.value)
+def test_the_column_can_govern_over_a_small_capital() -> None:
+    """2600 × 250 mm² around the column against 3360 × 200 around the capital."""
+    capital = Capital(b=640 * mm, h=640 * mm, thickness=50 * mm)
+    check = node(Column(shape="rectangular", b=400 * mm, h=400 * mm), capital=capital).check().shear
+    inner, outer = check.sections
+    assert in_mm(inner.b_0) == pytest.approx(2600)
+    assert in_mm(outer.b_0) == pytest.approx(3360)
+    assert check.governing_section is inner
+    assert inner.v_u.to("MPa").magnitude == pytest.approx(480e3 / (2600 * 250))
 
 
 # --- Units, forces and envelope ----------------------------------------------

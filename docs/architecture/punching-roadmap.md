@@ -396,6 +396,8 @@ column positions, rectangular and circular:
 - **Capital** — two sections: next to the column with the slab's *d* plus the depth of the
   capital, and past the edge of the capital with the slab's own *d*. The first one exists
   only while it stays inside the capital; `critical_section` raises when it does not.
+  The ACI/CIRSOC check does keep it, with *d + t*, while the capital extends at least its own
+  thickness (§8.2.5): the worst of the two sections governs.
 - **Openings** — tangents from the column centroid, the shadow taken out, and the shifted
   centroid of what is left. `opening_reach` is the proximity rule and comes from the code:
   4h in ACI 318-19 and CIRSOC 201-25 §22.6.4.3 (10h was ACI 318-14), 6d in EN 1992-1-1

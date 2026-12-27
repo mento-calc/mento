@@ -161,25 +161,6 @@ def _round_sections(
     ]
 
 
-def _small_cap(kind: str, p: PerimeterFloats, column: XY, cap: XY, unit: str) -> str:
-    """Say how far the thickening has to reach for the section around the column to stay inside it."""
-    show, step = ("in", 0.1) if unit in ("in", "inch", "ft") else ("mm", 1.0)
-    needs = []
-    for i, axis in enumerate("xy"):
-        reach = max(abs(v[i]) for v in p.vertices)
-        if reach > cap[i] / 2 * (1 + 1e-9):
-            need, has = (
-                float(Quantity(v, unit).to(show).magnitude) for v in (reach - column[i] / 2, (cap[i] - column[i]) / 2)
-            )
-            # Rounded up, so that a thickening of the size shown is enough.
-            need = math.ceil(need / step - 1e-6) * step
-            needs.append(f"at least {need:.4g} {show} past the column in {axis}, and it extends {has:.4g} {show}")
-    return (
-        f"The {kind.replace('_', ' ')} is too small: the critical section around the column crosses its edge, "
-        f"where the depth changes. It has to extend {'; '.join(needs)}."
-    )
-
-
 def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
     """Check every thickness level. Locate the minimum gross perimeter before applying §22.6.4.3."""
     column = node.loaded_column
@@ -247,9 +228,14 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
         for p in options:
             if not math.isclose(p.length, min(lengths), rel_tol=1e-12):
                 continue
-            if cap is not None and name == "column":
+            # The section at (d + t)/2 may fall past the edge of the thickening. The 45° crack it
+            # stands for still has the full d + t while the projection is no shorter than t (§8.2.5).
+            if cap is not None and name == "column" and min((cb - b) / 2, (ch - h) / 2) < t - 1e-12 * t:
                 if any(abs(x) > cb / 2 + 1e-10 * b or abs(y) > ch / 2 + 1e-10 * h for x, y in p.vertices):
-                    raise NotImplementedError(_small_cap(cap.kind, p, (b, h), (cb, ch), unit))
+                    raise NotImplementedError(
+                        "The drop panel extends less than its thickness and the section around the column "
+                        "crosses its edge. That depth needs a separate model."
+                    )
             result.append(
                 SectionGeometry(name, depth, sides, _effective(p, holes, active), lengths, p.segments, active)
             )

@@ -171,8 +171,9 @@ def test_invalid_and_unmodelled(steel):
             node(steel, [bad]).check()
     with pytest.raises(ValueError, match="8.2.5"):
         node(steel, cap=Capital(60 * cm, 60 * cm, 11 * cm)).check()
-    with pytest.raises(NotImplementedError, match="shear cap is too small"):
-        node(steel, cap=Capital(60 * cm, 60 * cm, 9 * cm)).check()
+    steep = Capital(60 * cm, 60 * cm, 15 * cm, kind="drop_panel", span_x=180 * cm, span_y=180 * cm)
+    with pytest.raises(NotImplementedError, match="extends less than its thickness"):
+        node(steel, cap=steep).check()
     with pytest.raises(NotImplementedError, match="layout"):
         node(steel, cap=Capital(100 * cm, 100 * cm, 20 * cm)).design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
 
