@@ -234,10 +234,19 @@ def test_a_capital_gives_two_sections_with_their_own_depth() -> None:
 
 
 def test_a_section_past_a_small_capital_is_refused() -> None:
-    """At 175 mm from the column there is no capital left: the depth changes across the section."""
-    capital = Capital(b=600 * mm, h=800 * mm, thickness=150 * mm)
-    with pytest.raises(NotImplementedError, match="crosses a thickness step"):
+    """At 175 mm from the column there is no capital left. The message gives the size that works."""
+    small = Capital(b=600 * mm, h=800 * mm, thickness=150 * mm)
+    with pytest.raises(NotImplementedError, match="at least 175 mm past the column in x, and it extends 150 mm"):
+        node(column(), capital=small).check()
+    enough = Capital(b=650 * mm, h=850 * mm, thickness=150 * mm)
+    assert len(node(column(), capital=enough).check().shear.sections) == 2
+
+
+def test_only_the_short_side_of_a_capital_is_named() -> None:
+    capital = Capital(b=600 * mm, h=1200 * mm, thickness=150 * mm)
+    with pytest.raises(NotImplementedError, match="too small") as error:
         node(column(), capital=capital).check()
+    assert "in x" in str(error.value) and "in y" not in str(error.value)
 
 
 # --- Units, forces and envelope ----------------------------------------------
