@@ -1067,6 +1067,9 @@ class PunchingNode(NodeGeometry):
         max_lines: int = 30,
         bar_area: Quantity | None = None,
         steel_grade: str | None = None,
+        head: Quantity | None = None,
+        rail_width: Quantity | None = None,
+        edge_cover: Quantity | None = None,
     ) -> PunchingDesign:
         """Size a cruciform layout or assess fixed peripheral lines for every combination.
 
@@ -1079,6 +1082,12 @@ class PunchingNode(NodeGeometry):
         For CIRSOC stirrups, nominal 420 or 220 MPa models ADN 420 or AL 220.
         Select steel_grade explicitly for ATR 500 N or AM 500 N wire.
         Stud assemblies require separate product and anchorage verification.
+
+        By a free edge the steel needs its side cover, edge_cover, which is the
+        slab's c_c unless given. Studs are measured at their widest part: declare
+        head, its diameter or its larger side, and rail_width. Without them the
+        result is 'incomplete', or 'rejected' where not even a round head of
+        the least area would fit.
         """
         if self.reinforcement is not None:
             raise ValueError("design() sizes a new reinforcement: call it on a node built without reinforcement=.")
@@ -1097,6 +1106,9 @@ class PunchingNode(NodeGeometry):
             max_lines=max_lines,
             bar_area=bar_area,
             steel_grade=steel_grade,
+            head=head,
+            rail_width=rail_width,
+            edge_cover=edge_cover,
         )
 
     def plot_results(self, *, compare: bool = False, design_options: dict[str, Any] | None = None) -> Any:

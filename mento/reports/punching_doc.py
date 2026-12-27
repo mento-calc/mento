@@ -586,6 +586,8 @@ class PunchingReport:
         )
         if design.issues:
             self.paragraph("Detalle rechazado. Controles pendientes según Mento, " + diagnostics(design.issues) + ".")
+        if design.missing:
+            self.paragraph("Detalle incompleto en el borde libre. " + diagnostics(design.missing) + ".")
         if design.advisories:
             self.paragraph("Advertencias del cálculo, " + diagnostics(design.advisories) + ".", note=True)
         self.paragraph(

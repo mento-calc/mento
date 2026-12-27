@@ -180,9 +180,9 @@ def plot_check(
     if design is not None:
         from textwrap import wrap
 
-        state = "RECHAZADO" if design.issues else "PREDIMENSIONADO"
+        state = "RECHAZADO" if design.issues else "INCOMPLETO" if design.missing else "PREDIMENSIONADO"
         heading = f"{state} · Exterior · {result.combination or 'Sin etiqueta'}"
-        notes = diagnostics((*design.issues, *design.advisories))
+        notes = diagnostics((*design.issues, *design.missing, *design.advisories))
         rows = wrap(heading, 88) + wrap(notes, 100)
         extra = 0.19 * len(rows)
         fig.set_figheight(4.7 + extra)
@@ -192,7 +192,7 @@ def plot_check(
             "\n".join(rows),
             va="top",
             fontsize=9,
-            color=RUST if design.issues else INK,
+            color=RUST if design.issues or design.missing else INK,
             fontweight="bold",
             parse_math=False,
         )

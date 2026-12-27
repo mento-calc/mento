@@ -476,18 +476,21 @@ class PunchingLayout:
                     coord: Quantity = half * ((2 * i - (count - 1)) / (count - 1))
                     yield (t, coord) if axis == 0 else (coord, t)
 
-    def crosses_edge(self, edges: Mapping[str, Quantity]) -> bool:
-        """Only parallel rails can approach a free edge. Their clearance is constant on all lines."""
+    def edge_distance(self, edges: Mapping[str, Quantity]) -> Quantity | None:
+        """From the closest free edge to the axis of a leg, negative past the edge. None without edges.
+
+        Only rails parallel to an edge can approach it, so the distance is the same on every line.
+        """
         if not edges:
-            return False
+            return None
         assert self.half_widths is not None
+        room: list[Quantity] = []
         for face, gap in edges.items():
             axis = "xy".index(face[1])
             sign = 1 if face[0] == "+" else -1
             limit: Quantity = self.half_widths[axis] + gap
-            if any(sign * pt[axis] + self.diameter / 2 > limit for pt in self.centers(0)):
-                return True
-        return False
+            room.extend(limit - sign * center[axis] for center in self.centers(0))
+        return min(room)
 
 
 @dataclass(frozen=True)
@@ -497,6 +500,10 @@ class PunchingDesign:
     The reinforced inner DCR covers strength including the stress ceiling.
     Minimum steel and detailing are separate gates in issues. No certificate of
     anchorage, flexural reinforcement, stud height or actual constructibility.
+
+    ``status`` is ``"not_required"``, ``"sized"``, ``"rejected"`` with the
+    reasons in ``issues``, or ``"incomplete"`` with the data to declare in
+    ``missing``: studs by a free edge need the size of their head and rail.
     """
 
     status: str
@@ -519,6 +526,7 @@ class PunchingDesign:
     outer_area: Quantity | None = None
     pressure_centroid: tuple[Quantity, Quantity] | None = None
     advisories: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
 
 
 def governing_check(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:

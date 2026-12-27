@@ -567,6 +567,8 @@ def show_design(result: "PunchingDesign") -> None:
         )
     if result.issues:
         parts.append("**Review** " + ", ".join(result.issues))
+    if result.missing:
+        parts.append("**Declare** " + ", ".join(result.missing) + ". The steel by the free edge is not decided yet.")
     if result.advisories:
         parts.append("Advisories " + ", ".join(result.advisories))
     if result.layout is not None:

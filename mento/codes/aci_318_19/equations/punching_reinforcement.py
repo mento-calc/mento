@@ -6,6 +6,9 @@ import math
 
 from mento.codes.aci_318_19.equations.punching import max_concrete_strength_for_two_way_shear, size_effect_factor
 
+#: Least area of the head of a stud over that of its shank, ASTM A1044 by 20.4.1.
+MIN_HEAD_AREA_RATIO = 10.0
+
 
 def concrete_with_reinforcement(
     fc: float,

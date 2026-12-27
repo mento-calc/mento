@@ -39,6 +39,43 @@ def _schedule_length(limit: float) -> float:
     return math.floor(limit * 100) / 100
 
 
+def _stud_product(
+    studs: bool, db: float, ab: float, head: Quantity | None, rail_width: Quantity | None, unit: PlainUnit
+) -> tuple[float | None, float | None]:
+    """Declared sizes of the head and the rail, refused where they cannot belong to such a stud."""
+    if not studs and (head is not None or rail_width is not None):
+        raise ValueError("head and rail_width describe headed studs.")
+    wide = None if head is None else _positive(head, unit, "head")
+    rail = None if rail_width is None else _positive(rail_width, unit, "rail_width")
+    # A square of the larger side holds any head, so its area is never below that of the head.
+    if wide is not None and wide**2 < eq.MIN_HEAD_AREA_RATIO * ab:
+        raise ValueError("The head must have at least 10 times the area of the shank (20.4.1, ASTM A1044).")
+    if rail is not None and rail < db:
+        raise ValueError("rail_width must be at least the diameter of the stud.")
+    return wide, rail
+
+
+def _edge_fit(
+    room: float, db: float, cover: float, studs: bool, head: float | None, rail: float | None
+) -> tuple[str | None, tuple[str, ...]]:
+    """The issue of the legs closest to a free edge, or the data missing to say there is none.
+
+    ``room`` goes from the edge to their axis. 20.5.1.3.6 asks for the cover of
+    the slab over the heads and the rails. An undeclared head is taken as a round
+    one of the least area, only to refuse what cannot fit.
+    """
+    if room < db / 2:
+        return "shaft_outside_slab", ()
+    widest = db
+    if studs:
+        widest = max(head or math.sqrt(eq.MIN_HEAD_AREA_RATIO) * db, rail or 0.0)
+    if room < (widest / 2 + cover) * (1 - 1e-9):
+        return "edge_cover", ()
+    if not studs:
+        return None, ()
+    return None, tuple(name for name, size in (("head", head), ("rail_width", rail)) if size is None)
+
+
 def design_punching_ACI_318_19(
     node: PunchingNode,
     *,
@@ -53,6 +90,9 @@ def design_punching_ACI_318_19(
     max_lines: int,
     bar_area: Quantity | None,
     steel_grade: str | None = None,
+    head: Quantity | None = None,
+    rail_width: Quantity | None = None,
+    edge_cover: Quantity | None = None,
 ) -> PunchingDesign:
     """One common layout for all combinations, without changing the bare check snapshot."""
     if node.loaded_column.shape != "rectangular":
@@ -73,6 +113,9 @@ def design_punching_ACI_318_19(
     ab = math.pi * db**2 / 4 if bar_area is None else _positive(bar_area, L**2, "bar_area")
     if ab > 1.05 * math.pi * db**2 / 4:
         raise ValueError("Bar area inconsistent with nominal diameter (over 5% above circular area).")
+    wide, rail = _stud_product(studs, db, ab, head, rail_width, L)
+    if edge_cover is not None:
+        _positive(edge_cover, L, "edge_cover")
     _count(max_lines, 1, "max_lines")
     if lines is not None:
         _count(lines, 1, "lines")
@@ -133,8 +176,6 @@ def design_punching_ACI_318_19(
     # ACI 421.1R-20 §4.3.2 discusses close first stirrups. For studs flag for review only.
     advisories: tuple[str, ...] = ("review_short_first_offset",) if s0 < 0.35 * d else ()
     advisories += notices
-    if any(float(gap.to(L).magnitude) <= db / 2 for gap in node.edges.values()):
-        advisories += ("review_free_edge_cover",)
     if not studs and (nx % 2 or ny % 2):
         advisories += ("review_stirrup_pairing",)
     issues: list[str] = []
@@ -198,15 +239,21 @@ def design_punching_ACI_318_19(
     layout = PunchingLayout(
         system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade, (b / 2 * L, h / 2 * L), section.edges
     )
-    # Keep numerical trials for diagnosis even if a shaft cannot fit.
-    if layout.crosses_edge(node.edges):
-        issues.append("shaft_outside_slab")
+    # Keep numerical trials for diagnosis even if the steel cannot fit.
+    missing: tuple[str, ...] = ()
+    room = layout.edge_distance(node.edges)
+    if room is not None:
+        cover = float((node.slab.c_c if edge_cover is None else edge_cover).to(L).magnitude)
+        misfit, missing = _edge_fit(float(room.to(L).magnitude), db, cover, studs, wide, rail)
+        if misfit is not None:
+            issues.append(misfit)
     return PunchingDesign(
-        "rejected" if issues else "sized",
+        "rejected" if issues else "incomplete" if missing else "sized",
         bare,
         tuple(issues),
         layout=layout,
         advisories=advisories,
+        missing=missing,
         A_v_strength=demand * s * L**2,
         A_v_min=minimum * s * L**2,
         A_v_required=need * s * L**2,
