@@ -107,7 +107,7 @@ def test_word_equations_tables_and_figures(steel, tmp_path, metric, cirsoc, unit
     doc = Document(path)
     assert doc.core_properties.title == "Revisión"
     assert len(doc.inline_shapes) == 1
-    assert len(doc.tables) == 6
+    assert len(doc.tables) == 7
     assert unit in doc.tables[0].cell(0, 2).text
     assert doc.tables[0].cell(1, 4).text == f"{r.DCR:.5f}".replace(".", ",")
     assert [row.cells[0].text for row in doc.tables[-1].rows[1:]] == list("ABC")
@@ -116,6 +116,74 @@ def test_word_equations_tables_and_figures(steel, tmp_path, metric, cirsoc, unit
         assert xml.count("<m:oMath>") >= 5
         assert "NUMPAGES" in z.read("word/footer1.xml").decode()
         assert "CIRSOC 201-25" in xml if cirsoc else "ACI 318-19" in xml
+
+
+def _note(n, path):
+    doc = Document(n.punching_results_detailed_doc(path))
+    found = [t for t in doc.tables if t.cell(0, len(t.columns) - 1).text == "Dictamen"]
+    return "\n".join(p.text for p in doc.paragraphs), [[c.text for c in row.cells] for t in found for row in t.rows[1:]]
+
+
+def _with_bars(n, spacing):
+    n.slab.set_rebar_x(d_b1=16 * mm, s_b1=spacing)
+    n.slab.set_rebar_y(d_b1=16 * mm, s_b1=spacing)
+    return n
+
+
+def test_note_opens_with_a_connection_that_fails_in_flexure_only(steel, tmp_path):
+    n = _with_bars(node(steel, forces=PunchingForces(label="U1", V_z=200 * kN, M_x=90 * kNm)), 40 * cm)
+    result = n.check()
+    assert result.shear.DCR < 1 < result.governing.DCR
+    assert result.governing.name == "moment_flexure"
+    text, rows = _note(n, tmp_path / "flexure.docx")
+    assert "El nudo no cumple" in text
+    assert text.index("El nudo no cumple") < text.index("A corte, la combinación U1 queda dentro")
+    row = next(r for r in rows if r[0].startswith("Flexión de la franja, Mx"))
+    assert row[4] == f"{result.governing.DCR:.3f}".replace(".", ",")
+    assert row[5] == "No cumple"
+    assert next(r for r in rows if r[0].startswith("Corte"))[5] == "Cumple"
+
+
+def test_note_of_a_connection_that_complies(steel, tmp_path):
+    n = _with_bars(node(steel, forces=PunchingForces(label="U1", V_z=200 * kN, M_x=20 * kNm)), 15 * cm)
+    assert n.check().status == "pass"
+    text, rows = _note(n, tmp_path / "pass.docx")
+    assert "El nudo cumple a corte sin armadura, a flexión y en armadura mínima" in text
+    assert {r[5] for r in rows} == {"Cumple"}
+
+
+def test_note_says_what_is_missing(steel, tmp_path):
+    n = node(steel, forces=PunchingForces(label="U1", V_z=200 * kN))
+    assert n.check().status == "incomplete"
+    text, rows = _note(n, tmp_path / "missing.docx")
+    assert "Dictamen incompleto" in text and "Falta declarar la armadura superior" in text
+    assert "El nudo cumple" not in text
+    assert "Incompleto" in {r[5] for r in rows}
+
+
+def test_note_keeps_the_worst_combination_of_each_requirement(steel, tmp_path):
+    forces = [PunchingForces(label=f"U{i}", V_z=200 * kN, M_x=m * kNm) for i, m in enumerate((10, 40, 25), 1)]
+    n = _with_bars(node(steel, forces=forces), 15 * cm)
+    _, rows = _note(n, tmp_path / "worst.docx")
+    flexure = [r for r in rows if r[0].startswith("Flexión de la franja, Mx")]
+    assert [r[1] for r in flexure] == ["U2"]
+
+
+def test_note_shows_the_connection_by_both_corner_methods(steel, tmp_path):
+    n = _with_bars(
+        node(
+            steel,
+            edges={"-x": 0 * mm, "+y": 0 * mm},
+            forces=PunchingForces(label="U", V_z=130 * kN, M_x=-46 * kNm, M_y=44 * kNm),
+        ),
+        15 * cm,
+    )
+    n._corner_method = None
+    assert n.check().governing.reason == "corner_methods_differ"
+    text, rows = _note(n, tmp_path / "corner.docx")
+    assert "hay que elegir uno con corner_method" in text
+    assert "\nEjes de losa\n" in text and "\nEjes principales\n" in text
+    assert [r[5] for r in rows if r[0].startswith("Corte")] == ["Cumple", "No cumple"]
 
 
 def test_capital_combinations_and_openings(steel, tmp_path):

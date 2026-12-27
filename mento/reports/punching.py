@@ -378,7 +378,7 @@ def methods_table(node: "PunchingNode", check: "PunchingCheck") -> Optional[Tabl
     return _table("Shear by both corner methods", rows)
 
 
-_REASON = {
+REASONS = {
     "missing_top_steel": "Not checked: the top bars are not declared",
     "missing_bottom_steel": "Not checked: the moment asks for bottom bars",
     "variable_strip_depth": "Not checked: the depth changes within the strip",
@@ -410,7 +410,7 @@ def connection_table(node: "PunchingNode", check: "PunchingCheck") -> Table:
             name = "Flexural strength of the strip" if moment else "Steel in the strip"
             rows.append((name, "ØMn" if moment else "As", shown(item.capacity, kind, imperial, digits), unit))
         if item.reason is not None:
-            rows.append((_REASON[item.reason], clause, "", "❌" if item.status == "fail" else "—"))
+            rows.append((REASONS[item.reason], clause, "", "❌" if item.status == "fail" else "—"))
         if item.DCR is not None:
             mark = "✅" if item.status == "pass" else "❌"
             rows.append(("Demand Capacity Ratio", f"DCR ({clause})" if moment else "DCR", round(item.DCR, 3), mark))

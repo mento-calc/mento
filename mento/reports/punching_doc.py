@@ -17,13 +17,15 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from mento._version import __version__
+from mento.i18n import translate
 from mento.plots.punching_check import _comparable, _corner_labels, _paths, plot_check
+from mento.reports.punching import REASONS
 from mento.reports.table_style import TableStyle
 from mento.results import DocumentBuilder
 
 if TYPE_CHECKING:
     from mento.punching import PunchingNode
-    from mento.punching_results import PunchingCheck
+    from mento.punching_results import PunchingCheck, PunchingConnection, PunchingRequirement
 
 _NAVY = "15364F"
 _TEAL = "006D65"
@@ -35,6 +37,14 @@ _METHOD = {
     "coupled_tensor": "Tensor acoplado",
 }
 _REF = {"column": "Columna", "drop_panel": "Ábaco", "shear_cap": "Cabezal de corte", "reinforcement": "Exterior"}
+_CONTROL = {
+    "shear_stress": "Corte sin armadura",
+    "moment_flexure": "Flexión de la franja, M{axis}",
+    "minimum_steel": "Armadura mínima, barras según {axis}",
+    "strip": "Flexión y armadura mínima",
+}
+_STATUS = {"pass": "Cumple", "fail": "No cumple", "incomplete": "Incompleto"}
+_RANK = {"pass": 0, "incomplete": 1, "fail": 2}
 _FORM = {"rectangular": "Rectangular", "circular": "Circular", "regular_polygon": "Polígono regular"}
 
 
@@ -100,6 +110,32 @@ def _math(text: str) -> Any:
                 item.append(part)
             eq.append(item)
     return eq
+
+
+def _control(item: PunchingRequirement) -> str:
+    """What a requirement checks, without the direction where it has none."""
+    text = _CONTROL[item.name]
+    return text.format(axis=item.direction) if item.direction else text.split(",")[0]
+
+
+def _reason(item: PunchingRequirement) -> str:
+    if not item.reason:
+        return ""
+    text = translate(REASONS[item.reason], "es").removeprefix("Sin verificar: ")
+    return text[0].upper() + text[1:]
+
+
+def _envelope(connection: PunchingConnection) -> list[PunchingRequirement]:
+    """The worst combination of each requirement, by status and then by ratio, in the order they were checked."""
+    worst: dict[tuple[str, str, str | None], PunchingRequirement] = {}
+    for item in connection.requirements:
+        if item.status == "not_applicable" or item.name == "corner_method":
+            continue
+        key = (item.name, item.clause, item.direction)
+        kept = worst.get(key)
+        if kept is None or (_RANK[item.status], item.DCR or 0.0) > (_RANK[kept.status], kept.DCR or 0.0):
+            worst[key] = item
+    return list(worst.values())
 
 
 def _turn(opening: Any) -> str:
@@ -239,7 +275,7 @@ class PunchingReport:
                 p.paragraph_format.line_spacing = 1.02
                 p.paragraph_format.keep_with_next = i == 0
                 p.alignment = WD_ALIGN_PARAGRAPH.LEFT if j in left else WD_ALIGN_PARAGRAPH.RIGHT
-                accent = val == "Supera 1"
+                accent = val in ("Supera 1", "No cumple")
                 self.run(p, val, 10.5, "FFFFFF" if i == 0 else _RUST if accent else _NAVY, i == 0 or accent)
 
     def figure(self, fig: Any, caption: str) -> None:
@@ -265,6 +301,7 @@ class PunchingReport:
         pair = result.comparison or (n.compare_corner_methods() if compare else None)
         cases = (pair.slab_axes, pair.principal_axes) if pair else (r,)
         self.page("Memoria de cálculo", self.title)
+        self._verdict(n, result)
         if pair and pair.different_outcome:
             self.paragraph(
                 "El método de esquina cambia el dictamen sin armadura de corte. La demanda supera la resistencia en una de las dos verificaciones. La elección del procedimiento requiere revisión de ingeniería."
@@ -272,7 +309,7 @@ class PunchingReport:
         else:
             state = "supera la resistencia" if r.DCR > 1 else "queda dentro de la resistencia"
             self.paragraph(
-                f"La combinación {r.combination or 'sin etiqueta'} {state} de punzonado sin armadura de corte en la sección gobernante. La relación demanda/resistencia (DCR) es {fmt(r.DCR, 5)}."
+                f"A corte, la combinación {r.combination or 'sin etiqueta'} {state} de punzonado sin armadura de corte en la sección gobernante. La relación demanda/resistencia (DCR) es {fmt(r.DCR, 5)}."
             )
         self.heading(f"{p.edition}   /   Verificación sin armadura de corte")
         rows = []
@@ -316,10 +353,11 @@ class PunchingReport:
             self.paragraph(
                 "Las dos evaluaciones combinan los momentos simultáneamente. Los ejes principales siguen la alternativa basada en ACI 421.1R-20, apéndice B. Se conserva la opción en ejes de losa para comparar con la planilla."
             )
+        self._connection(n, result, corner=pair is not None)
         if source:
             self.paragraph(source, note=True)
         self.paragraph(
-            "Alcance limitado al corte en dos direcciones. Faltan los controles de flexión, integridad, anclaje y detalle constructivo.",
+            "La armadura superior declarada se supone anclada y repartida en toda la franja. Faltan los controles de integridad, anclaje y detalle constructivo.",
             note=True,
         )
         self._actions(n, r)
@@ -327,6 +365,61 @@ class PunchingReport:
             self._corner(n, cases)
         if len(n.punching_checks) > 1 or len(r.section_checks) > 1 or n.openings or n.capital:
             self._levels(n)
+
+    def _verdict(self, n: PunchingNode, result: PunchingConnection) -> None:
+        """The whole connection first, so that a shear ratio is not taken for it."""
+        item = result.governing
+        if item.reason == "corner_methods_differ":
+            text = (
+                "Dictamen incompleto. Los dos métodos de esquina no coinciden y hay que elegir uno con corner_method."
+            )
+        else:
+            label = n.punching_checks[item.load_index].combination if item.load_index is not None else ""
+            where = f"{_control(item)}, combinación {label or 'sin etiqueta'}"
+            if item.DCR is not None:
+                where += f", con DCR {fmt(item.DCR, 3)}"
+            if result.status == "pass":
+                text = f"El nudo cumple a corte sin armadura, a flexión y en armadura mínima. Gobierna: {where}."
+            elif result.status == "fail":
+                text = f"El nudo no cumple sin armadura de corte. Gobierna: {where}."
+            else:
+                text = f"Dictamen incompleto. Falta verificar: {where}."
+            if item.reason:
+                text += f" {_reason(item)}."
+        p = self.doc.add_paragraph()
+        self.run(p, text, 12, _NAVY if result.status == "pass" else _RUST, True)
+
+    def _connection(self, n: PunchingNode, result: PunchingConnection, *, corner: bool) -> None:
+        """Every requirement of the connection, by each corner method where none was chosen."""
+        area, moment = ("in**2", "kip*ft") if n.slab.unit_system == "imperial" else ("cm**2", "kN*m")
+        stress = _units(n)[3]
+        reasons: list[str] = []
+        self.page("Dictamen", "Controles del nudo")
+        for one in result.by_method or (result,):
+            if corner and one.method:
+                self.heading(_METHOD[one.method])
+            rows = []
+            for item in _envelope(one):
+                unit = {"shear_stress": stress, "moment_flexure": moment}.get(item.name, area)
+                shown = unit.replace("**2", "²").replace("*", " ")
+                rows.append(
+                    [
+                        _control(item) + (f" (§{item.clause})" if item.clause else ""),
+                        (n.punching_checks[item.load_index].combination if item.load_index is not None else "")
+                        or "Sin etiqueta",
+                        "—" if item.demand is None else f"{_q(abs(item.demand), unit)} {shown}",
+                        "—" if item.capacity is None else f"{_q(item.capacity, unit)} {shown}",
+                        "—" if item.DCR is None else fmt(item.DCR, 3),
+                        _STATUS[item.status],
+                    ]
+                )
+                if item.reason and f"{_control(item)}. {_reason(item)}." not in reasons:
+                    reasons.append(f"{_control(item)}. {_reason(item)}.")
+            self.table(
+                ["Control", "Caso", "Demanda", "Provisto", "DCR", "Dictamen"], rows, [5.6, 2.2, 3, 3, 1.5, 2.3], (0, 1)
+            )
+        for text in reasons:
+            self.paragraph(text, note=True)
 
     def _actions(self, n: PunchingNode, r: PunchingCheck) -> None:
         p = r.section
@@ -469,7 +562,7 @@ class PunchingReport:
             "En la L, el modelo en ejes de losa conserva el término de altura útil al cubo y desacopla las direcciones. La opción en principales rota las inercias de línea y los momentos, y recalcula las fracciones sobre las proyecciones del perímetro."
         )
         self.paragraph(
-            "Para elegir un modelo de proyecto hay que verificar el equilibrio, el alcance reglamentario y la transferencia por flexión.",
+            "Para elegir un modelo de proyecto hay que verificar el equilibrio y el alcance reglamentario, además de la transferencia por flexión que da cada uno.",
             note=True,
         )
 
