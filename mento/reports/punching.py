@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+from docx.shared import Cm
 from IPython.display import Markdown, display
 
 from mento._version import __version__ as MENTO_VERSION
@@ -24,12 +25,20 @@ from mento.i18n import get_language, translate
 from mento.precompute import shown, unit_label
 from mento.punching_rebar import PunchingReinforcement, StirrupStrips, StudRails
 from mento.punching_results import governing_check
-from mento.results import DocumentBuilder, Formatter, TablePrinter
+from mento.results import VERDICT_COLUMN, DocumentBuilder, Formatter, TablePrinter
 from mento.units import Quantity, cm, inch
 
 if TYPE_CHECKING:
     from mento.punching import PunchingForces, PunchingNode, PunchingSlab
-    from mento.punching_results import PunchingCheck, PunchingComparison, PunchingDesign, PunchingSectionCheck
+    from mento.punching_results import (
+        PunchingCheck,
+        PunchingComparison,
+        PunchingConnection,
+        PunchingDesign,
+        PunchingFactor,
+        PunchingRequirement,
+        PunchingSectionCheck,
+    )
 
 Table = Dict[str, List[Any]]
 Row = Tuple[str, str, Any, str]
@@ -169,10 +178,11 @@ def node_data(self: "PunchingNode") -> None:
     column = self.column
 
     if isinstance(column, WallSupport):
-        header = (
-            f"**Punching node {self.id}** — {column.kind} of a long wall, $b$={_length(column.b, imperial)}, "
-            f"$l$={_length(column.l, imperial)} of each face."
-        )
+        header = f"**Punching node {self.id}** — {column.kind} of a long wall, $b$={_length(column.b, imperial)}, "
+        if column.l is None:
+            header += "$l$ of each face by the rule of the design code."
+        else:
+            header += f"$l$={_length(column.l, imperial)} of each face."
     else:
         if column.shape == "rectangular":
             dims = f"$b$={_length(column.b, imperial)}, $h$={_length(column.h, imperial)}"
@@ -232,8 +242,10 @@ def combination(
     return forces[index], checks[index]
 
 
-def _symbols(node: "PunchingNode") -> Dict[str, str]:
-    return design_code(node.slab.concrete).punching_symbols
+def _symbols(node: "PunchingNode", section: Optional["PunchingSectionCheck"] = None) -> Dict[str, str]:
+    """The names of the design code, and those a section has of its own over them."""
+    symbols = design_code(node.slab.concrete).punching_symbols
+    return symbols if section is None else {**symbols, **section.symbols}
 
 
 def _table(title: str, rows: List[Row]) -> Table:
@@ -302,25 +314,32 @@ def section_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Tabl
     imperial = node.slab.concrete.is_imperial
     length = unit_label("length", imperial)
     inertia = "in⁴" if imperial else "cm⁴"
-    J_xy = _shown_inertia(section.J_xy, imperial)
+    inertias: List[Row] = [
+        (name, symbol, _shown_inertia(value, imperial), inertia)
+        for name, symbol, value in (
+            ("Inertia for Mx", "Jx", section.J_x),
+            ("Inertia for My", "Jy", section.J_y),
+            ("Product of inertia", "Jxy", section.J_xy),
+        )
+        if value is not None and (symbol != "Jxy" or _shown_inertia(value, imperial))
+    ]
 
     def size(name: str, symbol: str, value: Quantity) -> Row:
-        return (name, symbol, shown(value, "length", imperial, 2), length)
+        # Adding 0 takes the sign out of a rounded -0.0.
+        return (name, symbol, shown(value, "length", imperial, 2) + 0, length)
 
     return _table(
         "Critical section",
         [
             size("Distance from the face", "", section.offset),
             size("Effective height", "d", section.d),
-            size("Perimeter", _symbols(node)["perimeter"], section.b_0),
+            size("Perimeter", _symbols(node, section)["perimeter"], section.b_0),
             size("Width along x", "bx", section.b_x),
             size("Width along y", "by", section.b_y),
             ("Free edges it runs to", "", section.free_edges, ""),
             size("Centroid from the column axis, x", "xg", section.x_g),
             size("Centroid from the column axis, y", "yg", section.y_g),
-            ("Inertia for Mx", "Jx", _shown_inertia(section.J_x, imperial), inertia),
-            ("Inertia for My", "Jy", _shown_inertia(section.J_y, imperial), inertia),
-            *([("Product of inertia", "Jxy", J_xy, inertia)] if J_xy else []),
+            *inertias,
             *([(_CORNER_METHOD[section.corner_method], "", "", "")] if section.corner_method else []),
         ],
     )
@@ -329,11 +348,9 @@ def section_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Tabl
 def strength_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Table:
     """The demand and the resistance of one critical section, ending on its DCR."""
     imperial = node.slab.concrete.is_imperial
-    symbols = _symbols(node)
+    symbols = _symbols(node, section)
     stress = unit_label("stress", imperial)
     moment = unit_label("moment", imperial)
-    point = section.critical_point
-    x, y = (f"{shown(value, 'length', imperial, 1):.1f}" for value in (point.x, point.y))
     rows: List[Row] = []
     if any(force.q_u.magnitude for force in node._checked_forces):
         rows.append(
@@ -344,23 +361,39 @@ def strength_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Tab
                 unit_label("force", imperial),
             )
         )
+    # A section with no inertia has one stress all around, and the moment is in its β.
+    where = "at the centroid of the section" if section.J_x is not None else "that goes into β"
     rows += [
-        ("Mx at the centroid of the section", "Mx", shown(section.M_x, "moment", imperial, 2), moment),
-        ("My at the centroid of the section", "My", shown(section.M_y, "moment", imperial, 2), moment),
+        (f"Mx {where}", "Mx", shown(section.M_x, "moment", imperial, 2), moment),
+        (f"My {where}", "My", shown(section.M_y, "moment", imperial, 2), moment),
     ]
-    for factor in section.factors:
-        if isinstance(factor.value, Quantity):
-            value, unit = _stress(factor.value, imperial), stress
-        else:
-            value, unit = round(factor.value, 3), ""
-        rows.append((factor.name, f"{factor.symbol} ({factor.clause})", value, unit))
+    rows += [_factor_row(factor, imperial) for factor in section.factors]
+    rows.append(("Largest shear stress", symbols["demand"], _stress(section.v_u, imperial), stress))
+    if section.J_x is not None:
+        # A stress spread evenly is the same everywhere.
+        point = section.critical_point
+        x, y = (f"{shown(value, 'length', imperial, 1):.1f}" for value in (point.x, point.y))
+        rows.append(("Where it is", "(x, y)", f"({x}, {y})", unit_label("length", imperial)))
     rows += [
-        ("Largest shear stress", symbols["demand"], _stress(section.v_u, imperial), stress),
-        ("Where it is", "(x, y)", f"({x}, {y})", unit_label("length", imperial)),
         ("Shear stress capacity", symbols["capacity"], _stress(section.v_c, imperial), stress),
         ("Demand Capacity Ratio", "DCR", round(section.DCR, 3), "✅" if section.DCR <= 1 else "❌"),
     ]
     return _table("Punching strength", rows)
+
+
+def _factor_row(factor: "PunchingFactor", imperial: bool) -> Row:
+    """A factor of the check in the units of what it is: a stress, a length, an area or a plain number."""
+    value, unit = factor.value, ""
+    if not isinstance(value, Quantity):
+        # A reinforcement ratio needs more decimals than a factor near one.
+        value = round(value, 3 if value >= 0.1 else 5)
+    elif value.check("[length]"):
+        value, unit = shown(value, "length", imperial, 2), unit_label("length", imperial)
+    elif value.check("[area]"):
+        value, unit = shown(value, "area", imperial, 2), unit_label("area", imperial)
+    else:
+        value, unit = _stress(value, imperial), unit_label("stress", imperial)
+    return factor.name, f"{factor.symbol} ({factor.clause})", value, unit
 
 
 def methods_table(node: "PunchingNode", check: "PunchingCheck") -> Optional[Table]:
@@ -417,11 +450,78 @@ def connection_table(node: "PunchingNode", check: "PunchingCheck") -> Table:
     return _table("Flexural transfer and minimum steel", rows)
 
 
+#: Rules on the detailing of the reinforcement: what the table calls them, the
+#: kind of their unit and the requirements that give the least and the most.
+_DETAILING = (
+    ("Slab thickness", "length", "slab_depth", None),
+    ("First row from the face", "length", "first_row_near", "first_row_far"),
+    ("Rows of reinforcement", "", "rows", None),
+    ("Spacing between rows", "length", None, "radial_spacing"),
+    ("Spacing between legs, first rows", "length", None, "tangential_spacing"),
+    ("Spacing between legs, outer rows", "length", None, "tangential_spacing_outside"),
+    ("Area of one leg", "area", "leg_area", None),
+)
+
+
+#: Column widths of the detailing table in Word: a limit table with the clause of each rule.
+_DETAILING_WIDTHS = [Cm(width) for width in (5.5, 2.2, 1.6, 1.6, 1.6, 1.6, 1.3)]
+
+
+def detailing_table(node: "PunchingNode") -> Optional[Table]:
+    """The rules on the detailing of a declared reinforcement, where the code of the slab checks them."""
+    assert node._connection is not None
+    found = {item.name: item for item in node._connection.requirements if item.load_index is None}
+    if node.reinforcement is None or "rows" not in found:
+        return None
+    imperial = node.slab.concrete.is_imperial
+    table: Table = {"Detailing of the reinforcement": [], "Clause": [], "Unit": []}
+    table |= {"Value": [], "Min.": [], "Max.": [], VERDICT_COLUMN: []}
+    for name, kind, least, most in _DETAILING:
+        if most and most not in found:
+            continue
+        cells: Dict[str, Any] = {"Max.": ""}
+        rules = [found[key] for key in (least, most) if key]
+        if kind:
+            # A least value is the demand of its rule, and what there is its capacity.
+            low, high = found.get(least or ""), found.get(most or "")
+            cells = {"Min.": low and low.demand, "Max.": high and high.capacity}
+            cells["Value"] = low.capacity if low else rules[0].demand
+            cells = {key: "" if x is None else shown(x, kind, imperial, 2) for key, x in cells.items()}
+        else:
+            placed, fewest = rules[0].capacity, rules[0].demand
+            assert placed is not None and fewest is not None
+            cells |= {"Value": int(placed.magnitude), "Min.": int(fewest.magnitude)}
+        cells |= {"Detailing of the reinforcement": name, "Clause": f"§{rules[0].clause}"}
+        cells |= {"Unit": unit_label(kind, imperial)}
+        cells |= {VERDICT_COLUMN: "✅" if all(rule.status == "pass" for rule in rules) else "❌"}
+        for column in table:
+            table[column].append(cells[column])
+    return table
+
+
 _STATUS = {
     "pass": "The connection complies in all combinations; {label} governs it.",
     "fail": "The connection does not comply; {label} governs it.",
     "incomplete": "The connection is not fully checked; see {label}.",
 }
+
+
+def _strip_requirements(result: "PunchingConnection") -> List["PunchingRequirement"]:
+    """What the connection asks of the slab around the column: nothing under a code that only checks punching."""
+    rules = {name for _, _, *names in _DETAILING for name in names}
+    return [item for item in result.requirements if item.name != "shear_stress" and item.name not in rules]
+
+
+def _slab_tables(node: "PunchingNode", check: "PunchingCheck") -> List[Tuple[str, Table]]:
+    """The tables that come after the critical sections, each with its heading."""
+    assert node._connection is not None
+    tables = []
+    detailing = detailing_table(node)
+    if detailing is not None:
+        tables.append(("Reinforcement", detailing))
+    if _strip_requirements(node._connection):
+        tables.append(("Slab around the column", connection_table(node, check)))
+    return tables
 
 
 def _closing(node: "PunchingNode") -> List[Tuple[str, Dict[str, str]]]:
@@ -433,6 +533,10 @@ def _closing(node: "PunchingNode") -> List[Tuple[str, Dict[str, str]]]:
     index = result.governing.load_index
     label = node.punching_checks[index].combination if index is not None else "-"
     lines = [(_STATUS[result.status], {"label": label or "-"})]
+    if result.governing.reason in ("detailing", "one_row"):
+        lines = [("The connection does not comply: the detailing of the reinforcement is out of its limits.", {})]
+    if not _strip_requirements(result):
+        lines.append(("Only punching is checked here: the flexure of the slab goes apart.", {}))
     if node.column_model == "circular_arc":
         lines.append(("The round contour is an exploratory model: review the moment transfer on its arcs.", {}))
     return lines
@@ -442,10 +546,11 @@ def node_results(node: "PunchingNode") -> None:
     """The governing combination in Markdown, one line per critical section."""
     force, check = combination(node)
     imperial = node.slab.concrete.is_imperial
-    symbols, unit = _symbols(node), unit_label("stress", imperial)
+    unit = unit_label("stress", imperial)
     formatter = Formatter()
     lines = [f"Punching, combination {force.label or 'unlabelled'}:", ""]
     for section in check.sections:
+        symbols = _symbols(node, section)
         lines.append(
             f"- {_place(section)}, {symbols['perimeter']} = {_length(section.b_0, imperial)}: "
             f"{symbols['demand']} = {_stress(section.v_u, imperial):g} {unit}, "
@@ -478,9 +583,9 @@ def node_results_detailed(node: "PunchingNode", force: Optional["PunchingForces"
         title = "Corner"
         print(f"----- {translate(title, language)} -----")
         TablePrinter(title, language).print_table_data(methods, headers="keys")
-    title = "Slab around the column"
-    print(f"----- {translate(title, language)} -----")
-    TablePrinter(title, language).print_table_data(connection_table(node, check), headers="keys")
+    for title, table in _slab_tables(node, check):
+        print(f"----- {translate(title, language)} -----")
+        TablePrinter(title, language).print_table_data(table, headers="keys")
     for text, fields in _closing(node):
         print(translate(text, language, **fields))
 
@@ -502,8 +607,12 @@ def node_results_detailed_doc(node: "PunchingNode", force: Optional["PunchingFor
     if methods is not None:
         doc.add_heading("Corner", level=2)
         doc.add_table_data(pd.DataFrame(methods))
-    doc.add_heading("Slab around the column", level=2)
-    doc.add_table_data(pd.DataFrame(connection_table(node, check)))
+    for title, table in _slab_tables(node, check):
+        doc.add_heading(title, level=2)
+        if VERDICT_COLUMN in table:
+            doc.add_table_min_max(pd.DataFrame(table), widths=_DETAILING_WIDTHS)
+        else:
+            doc.add_table_data(pd.DataFrame(table))
     for text, fields in _closing(node):
         doc.add_text(text, **fields)
     doc.save(f"Punching node {node.id} check {code}.docx")
@@ -582,7 +691,9 @@ def show_design(result: "PunchingDesign") -> None:
         if p.spans is not None:
             along = [f"{low:~P.1f} to {high:~P.1f} along {t}" for (low, high), t in zip(p.spans, "yx")]
             parts.append("Moved in from the free edge: legs from " + " and from ".join(along) + ", off the axis.")
-    if result.inner_DCR is not None:
+    if result.reinforcement is not None:
+        parts.append(_reinforcement_label(result.reinforcement, imperial=False))
+    if result.inner_DCR is not None and result.A_v_required is not None:
         parts.append(
             f"Inner DCR {result.inner_DCR:.6f}. Required per line {result.A_v_required:~P.6f}, "
             f"provided {result.A_v_provided:~P.6f}."

@@ -18,8 +18,9 @@ written.
 >   contours of `mento/punching_geometry.py` serve the placement of reinforcement, the section
 >   past it and the walls (`mento/punching_placement.py`). `test_punching_union.py` compares
 >   the two.
-> - **Left:** the check of a declared reinforcement, walls, a contour between two opposite free
->   edges, reinforcement around a capital or a polygonal column, and EN 1992-1-1.
+> - EN 1992-1-1 is in since 2026-12-28 (Phase 5), with walls and a declared reinforcement.
+> - **Left:** the check of a declared reinforcement and of walls under ACI, a contour between two
+>   opposite free edges, and reinforcement around a capital or a polygonal column.
 
 Companion documents: [`ROADMAP.md`](ROADMAP.md) (Phases 0–4, all done) and
 [`adr/`](adr/) — in particular [ADR-0001](adr/0001-immutable-result-dataclasses.md),
@@ -409,12 +410,8 @@ column positions, rectangular and circular:
 *Exit met.* A distant opening changes nothing, a near one reduces `b_0` by a hand-worked
 amount, and the centroid has its own tests (`tests/elements/test_punching_section.py`).
 
-**What is left** is in the checkers. Both refuse walls, and EN also capitals and openings:
-
-- **How much of a wall counts.** `WallSupport.l` has no default. The rule asked for is the
-  one Jiménez Montoya gives; it has to be read from the book before it becomes code.
-- EN 1992-1-1 §6.4.2(3) replaces the longer side of an opening by √(l1·l2) before drawing
-  its tangents (figure 6.14). `Opening` does not do it yet.
+**What is left** is in the ACI checker, which refuses walls: ACI has no rule for how much of
+one counts. EN takes the one of Jiménez Montoya when `WallSupport.l` is not declared.
 
 ### Phase 4 — Shear reinforcement design
 
@@ -436,24 +433,32 @@ amount, and the centroid has its own tests (`tests/elements/test_punching_sectio
 - `layout.top_bars_area(...)` gives the longitudinal bars that cross a section whole. They
   count as flexural reinforcement of the slab: ρ_l in EN, `A_s,min` of §8.6.1.2 in ACI.
 
-Both checkers refuse a node with reinforcement: a result for the concrete alone would look
-like the reinforced one. **Left**: the equations of each code, the limits on `s_0`, `s` and
-the distance between legs, reinforcement around a wall or a capital, and lengths and weights,
+The ACI checker refuses a node with reinforcement: a result for the concrete alone would look
+like the reinforced one. EN checks it. A code says which it takes in `DesignCode.punching_scope`.
+**Left**: the ACI check, reinforcement around a wall or a capital, and lengths and weights,
 which need the hook of each code.
 
 What is left, in the terms of ACI: closed stirrups and headed studs; §22.6.6 / §22.6.7
 upper limits, `A_v` per perimeter, iteration outward until an unreinforced perimeter passes,
 `s_r ≤ 0.5d`, `s_t ≤ 2d`. Returns a `PunchingDesign` frozen result.
 
-### Phase 5 — EN 1992-1-1 check and design
+### Phase 5 — EN 1992-1-1 check and design — **done 2026-12-28**
 
-Skeleton landed with Phase 2's: the checker, its ρ precondition, and the equation
-signatures. Left: `v_Rd,c` (eq. 6.47) with the ρ of Phase 1, `u_1` at 2d, β per position
-(eqs. 6.38–6.46), `v_Rd,max` at `u_0`, reinforcement per eq. (6.52) with `s_r ≤ 0.75d`,
-and `u_out`.
+`codes/EN_1992_2004_punching.py` and `codes/EN_1992_2004_punching_design.py`, over
+`codes/en_1992_2004/equations/punching.py`. What they cover and how they read the clauses that
+leave room is in `docs/source/theory/punching_en_1992_2004.rst`.
 
-*Exit:* a published EN worked example; and `test_a_new_design_code_needs_no_element_edited`
-still passes — i.e. EN was added without touching `punching.py`.
+Three things differ from the ACI side:
+
+- The contours are the shapely ones of `mento/punching_placement.py`, with round corners.
+- There is one stress per perimeter, raised by β, so the results come as `PunchingCheck.details`
+  and not as a `PunchingSection`: no inertias and nothing to plot along the contour.
+- `design()` gives the arrangement as an object to declare on a node, `PunchingDesign.reinforcement`,
+  with its check in `reinforced`.
+
+*Exit met* with two interior columns of EurocodeApplied.com. **Left**: a published example at an
+edge and one with openings, reinforcement for a base whose critical perimeter is closer than 2d,
+and the √(l1·l2) of figure 6.14, which would only make wide openings count less.
 
 ### Phase 6 — Plot, Word report, summary
 

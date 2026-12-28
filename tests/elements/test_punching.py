@@ -783,13 +783,13 @@ class TestPunchingCheckWiring:
         assert result.v_c.to("MPa").magnitude == pytest.approx(0.75 * 0.33 * 5)
         assert result.DCR == pytest.approx(500000 / (2440 * 210 * 1.2375))
 
-    def test_en_check_reaches_the_missing_equations(self, conc_en, steel, col_interior, f1):
+    def test_en_check_goes_through_the_same_door(self, conc_en, steel, col_interior, f1):
         slab_en = PunchingSlab(concrete=conc_en, steel_bar=steel, h=25 * cm, c_c=25 * mm)
         slab_en.set_rebar_x(d_b1=12 * mm, s_b1=15 * cm)
         slab_en.set_rebar_y(d_b1=12 * mm, s_b1=15 * cm)
         node = PunchingNode(slab=slab_en, column=col_interior, forces=f1)
-        with pytest.raises(NotImplementedError, match="Phase 5"):
-            node.check()
+        result = node.check()
+        assert [section.symbols.get("perimeter", "u1") for section in result.shear.sections] == ["u0", "u1"]
 
     def test_a_force_without_vertical_load_is_refused_by_name(self, slab, col_interior):
         node = PunchingNode(
@@ -830,6 +830,8 @@ class TestPunchingCheckWiring:
         results = iter([_check("a", 0.40), _check("b", 0.90)])
 
         class _StubCode:
+            punching_scope = ()
+
             def requires(self, hook: str):
                 assert hook == "check_punching"
                 return lambda node, force: next(results)
@@ -865,23 +867,10 @@ def _public_equations(module) -> list:
     ]
 
 
-class TestEquationStubs:
-    """The equations are recreated from a validated Calcpad sheet, one at a time.
-
-    Until each lands, its stub must raise rather than return a wrong number, and
-    these tests shrink as the module fills in.
-    """
-
+class TestEquationModules:
     @pytest.mark.parametrize("module", [aci_punching_eq, en_punching_eq], ids=["aci", "en"])
     def test_the_module_declares_equations(self, module):
         assert _public_equations(module), f"{module.__name__} declares no equations"
-
-    @pytest.mark.parametrize("module", [en_punching_eq], ids=["en"])
-    def test_no_stub_returns_a_number(self, module):
-        for function in _public_equations(module):
-            n_args = len(inspect.signature(function).parameters)
-            with pytest.raises(NotImplementedError, match="punching-roadmap"):
-                function(*([0.0] * n_args))
 
 
 class TestJointReference:

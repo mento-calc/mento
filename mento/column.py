@@ -95,7 +95,7 @@ class WallSupport:
     kind : "end" | "corner"
     b : wall thickness
     l : stretch of wall that takes part, measured on each face from the end
-        or from the outer vertex
+        or from the outer vertex. Left out, the rule of the design code sets it
 
     Notes
     -----
@@ -103,18 +103,18 @@ class WallSupport:
     with the wall running towards -x, or at the outer vertex, with the walls
     running towards -x and -y. ``PunchingNode`` measures its openings from there.
 
-    ``l`` has no default: how much of the wall counts is a design rule, not a
-    measure of the wall, and mento does not carry one yet.
+    How much of the wall counts is a design rule, not a measure of the wall:
+    EN 1992-1-1 checks have one, of Jiménez Montoya, and the others ask for ``l``.
     """
 
     kind: Literal["end", "corner"]
     b: Quantity
-    l: Quantity  # noqa: E741
+    l: Quantity | None = None  # noqa: E741
 
     def __post_init__(self) -> None:
         if self.kind not in ("end", "corner"):
             raise ValueError(f"kind must be 'end' or 'corner', got {self.kind!r}")
-        for name, value in (("b", self.b), ("l", self.l)):
+        for name, value in (("b", self.b), ("l", self.l)) if self.l is not None else (("b", self.b),):
             if not isinstance(value, Quantity) or not value.check("[length]"):
                 raise TypeError(f"{name} must be a length Quantity.")
             if not value.to("mm").magnitude > 0:
@@ -122,5 +122,5 @@ class WallSupport:
 
     def __repr__(self) -> str:
         b_cm = self.b.to("cm").magnitude
-        l_cm = self.l.to("cm").magnitude
-        return f"WallSupport({self.kind.capitalize()}, b={b_cm:.1f} cm, l={l_cm:.1f} cm)"
+        stretch = "" if self.l is None else f", l={self.l.to('cm').magnitude:.1f} cm"
+        return f"WallSupport({self.kind.capitalize()}, b={b_cm:.1f} cm{stretch})"

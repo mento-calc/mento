@@ -85,6 +85,9 @@ class DesignCode:
     #: What this code calls the quantities of a punching check. Keys: load,
     #: perimeter, demand, capacity.
     punching_symbols: Dict[str, str] = field(default_factory=dict)
+    #: What its ``check_punching`` takes past a bare column: ``"walls"``, the end
+    #: or the corner of a wall, and ``"reinforcement"``, a declared arrangement.
+    punching_scope: Tuple[str, ...] = ()
 
     #: Presentation the code owns: the symbols it names its quantities with and
     #: the unit rows of its summary tables. Not a calculation, but it is

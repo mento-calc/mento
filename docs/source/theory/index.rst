@@ -33,6 +33,7 @@ sheet are listed as regression tests.
    footing
    shear_wall_aci_318_19
    shear_wall_en_1992_2004
+   punching_en_1992_2004
 
 What is implemented
 -------------------
@@ -67,7 +68,7 @@ What is implemented
    * - Punching slab
      - Two-way shear
      - Two-way shear
-     - Documented in the API reference
+     - :doc:`EN <punching_en_1992_2004>`; ACI in the API reference
 
 **CIRSOC 201-25** is the Argentine adoption of ACI 318-19. ``Concrete_CIRSOC_201_25``
 subclasses ``Concrete_ACI_318_19``: the provisions are identical, the differences are

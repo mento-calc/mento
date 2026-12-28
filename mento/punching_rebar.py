@@ -67,6 +67,7 @@ class StudRails:
     width_x : Quantity — between the outer two of the ``rails_x``, centred on the
         column; its side along y by default, less the cover at a flush free edge
     width_y : Quantity — the same for the ``rails_y``, along x
+    f_y : Quantity — yield strength of the studs; the one of the slab's bars by default
     """
 
     d_b: Quantity
@@ -77,6 +78,7 @@ class StudRails:
     rails_y: int
     width_x: Optional[Quantity] = None
     width_y: Optional[Quantity] = None
+    f_y: Optional[Quantity] = None
 
     def __post_init__(self) -> None:
         _check_rows(self)
@@ -106,6 +108,7 @@ class StirrupStrips:
     width_y : Quantity — the same for the strips at ±y, along x
     d_b_long : Quantity — diameter of the longitudinal bars in the corners
     l_long : Quantity — how far the top ones go past the face of the column
+    f_y : Quantity — yield strength of the stirrups; the one of the slab's bars by default
     """
 
     d_b: Quantity
@@ -118,6 +121,7 @@ class StirrupStrips:
     width_y: Optional[Quantity] = None
     d_b_long: Optional[Quantity] = None
     l_long: Optional[Quantity] = None
+    f_y: Optional[Quantity] = None
 
     def __post_init__(self) -> None:
         _check_rows(self)
@@ -146,6 +150,7 @@ class StirrupGrid:
     n : int — rows, two or more
     d_b_long : Quantity — diameter of the longitudinal bars in the corners
     l_long : Quantity — how far the top ones go past the face of the column
+    f_y : Quantity — yield strength of the stirrups; the one of the slab's bars by default
     """
 
     d_b: Quantity
@@ -154,6 +159,7 @@ class StirrupGrid:
     n: int
     d_b_long: Optional[Quantity] = None
     l_long: Optional[Quantity] = None
+    f_y: Optional[Quantity] = None
 
     def __post_init__(self) -> None:
         _check_rows(self)
@@ -167,6 +173,11 @@ PunchingReinforcement = Union[StudRails, StirrupStrips, StirrupGrid]
 def _check_rows(rebar: PunchingReinforcement) -> None:
     for name in ("d_b", "s_0", "s"):
         _check_length(name, getattr(rebar, name))
+    if rebar.f_y is not None:
+        if not isinstance(rebar.f_y, Quantity) or not rebar.f_y.check("[pressure]"):
+            raise TypeError("f_y must be a stress Quantity.")
+        if not isfinite(rebar.f_y.magnitude) or rebar.f_y.magnitude <= 0:
+            raise ValueError("f_y must be finite and greater than zero.")
     _check_count("n", rebar.n, 1)
     if _mm(rebar.s) < _mm(rebar.d_b):
         raise ValueError("s must be at least d_b: the legs of two rows would overlap.")

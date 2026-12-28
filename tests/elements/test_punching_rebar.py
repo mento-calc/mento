@@ -17,7 +17,6 @@ from mento import (
     Capital,
     Column,
     Concrete_ACI_318_19,
-    Concrete_EN_1992_2004,
     PunchingForces,
     MPa,
     Opening,
@@ -484,10 +483,9 @@ def test_an_outer_section_knows_two_corner_styles() -> None:
         node(column(), grid()).outer_section(lambda d: d / 2, corner_style="sharp")  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("concrete", [Concrete_ACI_318_19, Concrete_EN_1992_2004])
-def test_a_check_does_not_ignore_the_reinforcement(concrete: Any) -> None:
-    with pytest.raises(NotImplementedError, match="punching reinforcement"):
-        node(column(), grid(), concrete=concrete(name="C30", f_c=30 * MPa)).check()
+def test_a_check_does_not_ignore_the_reinforcement() -> None:
+    with pytest.raises(NotImplementedError, match="punching reinforcement.*ACI 318-19"):
+        node(column(), grid()).check()
 
 
 # --- What the node shows -----------------------------------------------------

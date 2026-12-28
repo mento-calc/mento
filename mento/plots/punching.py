@@ -76,6 +76,10 @@ def _draw_critical_sections(node: "PunchingNode", ax: Any) -> None:
                 label="Critical section" if governs and number == 0 else None,
                 zorder=7,
             )
+    if check.governing_section.J_x is None:
+        # One stress all along the section: the ratio goes with its name.
+        ax.plot([], [], linestyle="none", label=f"DCR {check.governing_section.DCR:.2f}")
+        return
     point = check.governing_section.critical_point
     ax.plot(
         point.x.to("cm").magnitude,

@@ -18,25 +18,28 @@ Every quantity is a pint ``Quantity`` in the unit system of the slab's concrete.
 The two codes name these quantities differently and mento keeps its own names
 here, once, rather than a union of both spellings:
 
-===========  ============================  ==============================
-This module  ACI 318-19 / CIRSOC 201-25    EN 1992-1-1:2004
-===========  ============================  ==============================
-``b_0``      ``b_o``, at ``d/2`` (§22.6.4)  ``u_1``, at ``2d`` (§6.4.2)
-``d``        ``d`` (§22.6.4.1)              ``d_eff`` (eq. 6.32)
-``v_u``      ``v_u`` (§8.4.4.2.3)           ``v_Ed`` (eq. 6.38)
-``v_c``      ``φv_c`` (§22.6.5)             ``v_Rd,c`` (eq. 6.47)
-===========  ============================  ==============================
+===========  ===============================  ==============================
+This module  ACI 318-19 / CIRSOC 201-25       EN 1992-1-1:2004
+===========  ===============================  ==============================
+``b_0``      ``b_o``, at ``d/2`` (§22.6.4)    ``u_1``, at ``2d`` (§6.4.2)
+``d``        ``d`` (§22.6.4.1)                ``d_eff`` (eq. 6.32)
+``v_u``      ``v_u`` (§8.4.4.2.3)             ``v_Ed`` (eq. 6.38)
+``v_c``      ``φv_c`` (§22.6.5)               ``v_Rd,c`` (eq. 6.47)
+===========  ===============================  ==============================
 
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Iterator, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Iterator, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from mento.units import Quantity
+
+if TYPE_CHECKING:
+    from mento.punching_rebar import PunchingReinforcement
 
 
 class PunchingCheckNotRunError(RuntimeError):
@@ -91,6 +94,12 @@ class PunchingSectionCheck:
 
     ``contour`` is the section as polylines, one for each part the openings
     leave, with the stress at every vertex; the stress is linear in between.
+
+    EN 1992-1-1 spreads one stress over the whole contour, raised by β. Its
+    sections have no inertias, ``J_x`` to ``J_xy`` are ``None``, and their
+    ``M_x`` and ``M_y`` are the moments β was worked out with. ``symbols`` are
+    the names this section gives to its perimeter and its resistance where
+    they are not those of the code's basic one.
     """
 
     around: Literal["support", "capital", "reinforcement"]
@@ -102,9 +111,9 @@ class PunchingSectionCheck:
     free_edges: int
     x_g: Quantity
     y_g: Quantity
-    J_x: Quantity
-    J_y: Quantity
-    J_xy: Quantity
+    J_x: Optional[Quantity]
+    J_y: Optional[Quantity]
+    J_xy: Optional[Quantity]
     V: Quantity
     M_x: Quantity
     M_y: Quantity
@@ -115,6 +124,7 @@ class PunchingSectionCheck:
     factors: Tuple[PunchingFactor, ...] = ()
     #: How a section at a corner was solved: ``slab_axes_v11`` or ``principal_axes_421_20``.
     corner_method: Optional[str] = None
+    symbols: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def critical_point(self) -> PunchingPoint:
@@ -228,6 +238,8 @@ class PunchingCheck:
     section_checks: tuple[PunchingCheck, ...] = ()
     # Position in the input sequence, independent of a possibly repeated label.
     load_index: int | None = None
+    # The section as reported, given by a code that does not go through ``section``.
+    details: PunchingSectionCheck | None = None
 
     @cached_property
     def sections(self) -> Tuple[PunchingSectionCheck, ...]:
@@ -279,6 +291,8 @@ def _widths(section: PunchingSection) -> Tuple[Quantity, Quantity]:
 
 def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
     """One check of ours as the reports and the plan view read it."""
+    if check.details is not None:
+        return check.details
     section = check.section
     if section is None or section.J_xy_slab is None or section.phi_v is None or section.lambda_s is None:
         raise ValueError("The check has no section details.")
@@ -533,6 +547,9 @@ class PunchingDesign:
     pressure_centroid: tuple[Quantity, Quantity] | None = None
     advisories: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    #: Under EN 1992-1-1, the arrangement sized, to declare on a node, and its check.
+    reinforcement: PunchingReinforcement | None = None
+    reinforced: PunchingConnection | None = None
 
 
 def governing_check(checks: Sequence[PunchingCheck]) -> Optional[PunchingCheck]:

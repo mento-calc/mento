@@ -943,13 +943,14 @@ class PunchingNode(NodeGeometry):
         """Calculate one shear scenario without changing the saved run."""
         if not self.forces:
             raise ValueError(f"check() requires at least one {PunchingForces.__name__}.")
-        self.loaded_column
-        if self.reinforcement is not None:
-            raise NotImplementedError(
-                "The check of a declared punching reinforcement is not implemented yet. reinforcement_layout() "
-                "places its legs, and design() sizes one for a node without reinforcement."
-            )
         code = design_code(self.slab.concrete)
+        if "walls" not in code.punching_scope:
+            self.loaded_column
+        if self.reinforcement is not None and "reinforcement" not in code.punching_scope:
+            raise NotImplementedError(
+                f"The check of a declared punching reinforcement is not implemented yet for {code.title}. "
+                "reinforcement_layout() places its legs, and design() sizes one for a node without reinforcement."
+            )
         checker = code.requires("check_punching")
         forces = _punching_forces(self.forces)
         batch = getattr(code, "check_punching_many", None)
@@ -962,7 +963,8 @@ class PunchingNode(NodeGeometry):
         Read ``status`` and ``governing`` for the connection. The shear envelope
         is ``result.shear`` and individual shear checks stay on ``punching_checks``.
         Missing reinforcement can leave a connection incomplete even when
-        shear is within its limit. A corner without a ``corner_method`` is
+        shear is within its limit. EN 1992-1-1 checks punching alone, with the
+        detailing of a declared ``reinforcement``. A corner without a ``corner_method`` is
         solved by both: the status is theirs where they agree, and incomplete
         until one is chosen where they do not. Declared top bars are assumed distributed
         and developed across the strip. Anchorage, span design and shear
@@ -1051,12 +1053,14 @@ class PunchingNode(NodeGeometry):
             if result.comparison is not None:
                 return punching_reports.show_comparison(result.comparison)
             assert result.shear is not None
+            if result.shear.section is None:
+                return punching_reports.node_results(self)
             punching_reports.show_check(result.shear)
 
     def design(
         self,
         *,
-        system: Literal["studs", "stirrups"],
+        system: Literal["studs", "stirrups", "stirrup_grid"],
         diameter: Quantity,
         f_yt: Quantity,
         legs_x: int | None = None,
@@ -1090,11 +1094,18 @@ class PunchingNode(NodeGeometry):
         over what is left. Without those sizes nothing moves and the result is
         'incomplete', or 'rejected' where not even a round head of the least
         area would fit.
+
+        EN 1992-1-1 also sizes stirrups in a square grid, system="stirrup_grid".
+        Its result carries the arrangement in ``reinforcement``, ready for a
+        node of its own, and the check of it in ``reinforced``. It takes
+        neither bar_area, steel_grade, head, rail_width nor edge_cover.
         """
         if self.reinforcement is not None:
             raise ValueError("design() sizes a new reinforcement: call it on a node built without reinforcement=.")
-        self.loaded_column
-        design = design_code(self.slab.concrete).requires("design_punching")
+        code = design_code(self.slab.concrete)
+        if "walls" not in code.punching_scope:
+            self.loaded_column
+        design = code.requires("design_punching")
         return design(
             self,
             system=system,
@@ -1113,12 +1124,22 @@ class PunchingNode(NodeGeometry):
             edge_cover=edge_cover,
         )
 
+    def _stress_views(self, instead: str) -> None:
+        """Refuse the views of the stress along the section, for a code that spreads it evenly."""
+        code = design_code(self.slab.concrete)
+        if code.punching_rules is None:
+            raise NotImplementedError(
+                f"{code.title} spreads one shear stress over the whole perimeter, with nothing to plot along it. "
+                f"Use {instead}."
+            )
+
     def plot_results(self, *, compare: bool = False, design_options: dict[str, Any] | None = None) -> Any:
         """Return a fresh plan and stress diagram without changing saved check results.
 
         Pass compare=True for both corner methods, or supply design() arguments
         to show the reinforced outer perimeter. The returned figure supports savefig().
         """
+        self._stress_views("plot()")
         from mento.plots.punching_check import plot_results
 
         return plot_results(self, compare=compare, design_options=design_options)
@@ -1132,6 +1153,7 @@ class PunchingNode(NodeGeometry):
         design_options: dict[str, Any] | None = None,
     ) -> Path:
         """Write a Spanish Word calculation note for this node, recomputed on a copy."""
+        self._stress_views("results_detailed_doc()")
         from mento.reports.punching_doc import PunchingReport
 
         report = PunchingReport(title)

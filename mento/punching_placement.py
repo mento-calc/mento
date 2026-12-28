@@ -16,8 +16,9 @@ from dataclasses import replace
 from math import inf
 from typing import TYPE_CHECKING, Callable, Literal, Mapping, Optional, Sequence, Tuple
 
+from shapely import line_merge
 from shapely.affinity import translate
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
@@ -43,8 +44,61 @@ if TYPE_CHECKING:
     from mento.punching import Capital, Opening, PunchingSlab
 
 
+#: Sides of the loaded area along x and y and the effective depth, to the stretch of each side that counts.
+CornerReach = Callable[[Tuple[float, float], float], Tuple[float, float]]
+
+
 def _mm(length: Quantity) -> float:
     return float(length.to(mm).magnitude)
+
+
+def _stretch(wall: WallSupport) -> float:
+    """The stretch of wall that takes part, which a section has to know."""
+    if wall.l is None:
+        raise ValueError("This wall has no l, the stretch that takes part: declare it to ask for a section.")
+    return _mm(wall.l)
+
+
+def _side(edge: Segment) -> str:
+    """The name of a free edge, ``"+x"`` or the like, from where it runs."""
+    (x1, y1), (x2, _) = edge
+    return f"{'+' if x1 > 0 else '-'}x" if x1 == x2 else f"{'+' if y1 > 0 else '-'}y"
+
+
+def idle_bands(
+    bounds: Tuple[float, float, float, float], reach: Tuple[float, float], sides: Sequence[str]
+) -> list[Polygon]:
+    """What lies in front of the middle of the sides longer than what counts from their corners.
+
+    ``bounds`` is the loaded area and ``sides`` the free edges, ``"+x"`` or the
+    like, a contour runs to. A side that runs to a free edge has one corner
+    only, the inner one, and counts from it what it would from the two.
+    """
+    far, bands = 1e6, []
+    for axis, name in enumerate("xy"):
+        low, high = bounds[axis], bounds[axis + 2]
+        if 2 * reach[axis] >= high - low - 1e-6:
+            continue
+        first, last = low + reach[axis], high - reach[axis]
+        if f"+{name}" in sides:
+            first, last = low + 2 * reach[axis], far
+        elif f"-{name}" in sides:
+            first, last = -far, high - 2 * reach[axis]
+        bands.append(box(*((first, -far, last, far) if axis == 0 else (-far, first, far, last))))
+    return bands
+
+
+def _corners_only(
+    contour: PunchingPerimeterCandidate,
+    bounds: Tuple[float, float, float, float],
+    reach: Tuple[float, float],
+    origin: Tuple[float, float],
+) -> PunchingPerimeterCandidate:
+    """The contour, drawn from an origin, without what the middle of the long sides takes out."""
+    perimeter = contour.perimeter
+    for band in idle_bands(bounds, reach, [_side(edge) for edge in contour.reached_edges]):
+        perimeter = line_merge(perimeter.difference(translate(band, -origin[0], -origin[1])))
+    return replace(contour, perimeter=perimeter)
 
 
 class NodeGeometry:
@@ -140,6 +194,8 @@ class NodeGeometry:
         corner_style: Literal["sharp", "round"] = "sharp",
         quad_segs: int = 32,
         opening_reach: Optional[Quantity] = None,
+        corner_reach: Optional[CornerReach] = None,
+        past_capital: bool = False,
     ) -> Tuple[NodeSection, ...]:
         """Every section a check has to look at, as the node is now.
 
@@ -153,6 +209,14 @@ class NodeGeometry:
                 units of the concrete. Each section has its own depth and so its
                 own distance.
             corner_style, quad_segs, opening_reach: as in :meth:`critical_section`.
+            corner_reach: how much of each side of the loaded area counts from
+                the corners the contour turns around. It takes its sides along
+                x and y and the effective depth, and gives the two stretches,
+                all in mm; ``None`` counts the sides whole. What lies in
+                between is taken out of the contour. A circle has no corners
+                and is not asked.
+            past_capital: keep the section around the support also where it
+                leaves the capital.
 
         Returns:
             Plain floats in mm, coordinates from the axis of the column.
@@ -161,7 +225,9 @@ class NodeGeometry:
         found = []
         for around in places if self.capital is not None else places[:1]:
             distance = offset(_mm(self.section_depth(around)))
-            section = self._node_section(distance, around, corner_style, quad_segs, opening_reach)
+            section = self._node_section(
+                distance, around, corner_style, quad_segs, opening_reach, corner_reach, past_capital
+            )
             if section is not None:
                 found.append(section)
         return tuple(found)
@@ -173,15 +239,22 @@ class NodeGeometry:
         corner_style: Literal["sharp", "round"],
         quad_segs: int,
         opening_reach: Optional[Quantity],
+        corner_reach: Optional[CornerReach] = None,
+        past_capital: bool = False,
     ) -> Optional[NodeSection]:
         """The governing contour in one place, or ``None`` where it leaves the capital."""
         if isinstance(self.column, WallSupport):
             origin, candidates = self._wall_contour(self.column, offset, corner_style, quad_segs)
         else:
             origin = (0.0, 0.0)
-            candidates = self._column_contours(self.column, offset, around, corner_style, quad_segs)
+            candidates = self._column_contours(self.column, offset, around, corner_style, quad_segs, past_capital)
             if not candidates:
                 return None
+
+        if corner_reach is not None and (around == "capital" or getattr(self.column, "shape", "") != "circular"):
+            reach = corner_reach(self._loaded_sides(around), _mm(self.section_depth(around)))
+            bounds = self._loaded_bounds(around)
+            candidates = [_corners_only(item, bounds, reach, origin) for item in candidates]
 
         return self._governing_section(
             around, offset, _mm(self.section_depth(around)), candidates, origin, opening_reach
@@ -202,6 +275,8 @@ class NodeGeometry:
         contour, left = shortest_perimeter(candidates, shadows)
         xmin, ymin, xmax, ymax = contour.perimeter.bounds
         perimeter = translate(left, *origin)
+        middle = contour.perimeter.centroid
+        reached = tuple(_side(edge) for edge in contour.reached_edges)
         return NodeSection(
             around=around,
             offset=offset,
@@ -213,8 +288,22 @@ class NodeGeometry:
             ),
             widths=(xmax - xmin, ymax - ymin),
             loaded=self._loaded_sides(seen_from),
-            free_edges=len(contour.reached_edges),
+            free_edges=len(reached),
+            edges=reached,
+            bounds=self._loaded_bounds(seen_from),
+            whole_length=contour.perimeter.length,
+            whole_centroid=(middle.x + origin[0], middle.y + origin[1]),
+            enclosed=self._enclosed(contour),
         )
+
+    @staticmethod
+    def _enclosed(contour: PunchingPerimeterCandidate) -> float:
+        """Area between a contour and the free edges it runs to. The contours of this module are convex."""
+        points = [point for a, b in segments_of(contour.perimeter) for point in (a, b)]
+        if len(contour.reached_edges) == 2:
+            ends = dict(zip((_side(edge)[1] for edge in contour.reached_edges), contour.reached_edges, strict=True))
+            points.append((ends["x"][0][0], ends["y"][0][1]))
+        return float(MultiPoint(points).convex_hull.area)
 
     # ------------------------------------------------------------------
     # Shear reinforcement — where it goes, no design code
@@ -280,6 +369,8 @@ class NodeGeometry:
         corner_style: Literal["straight", "round"] = "straight",
         quad_segs: int = 32,
         opening_reach: Optional[Quantity] = None,
+        gap: Optional[float] = None,
+        corner_reach: Optional[CornerReach] = None,
     ) -> NodeSection:
         """The critical section past the shear reinforcement, as the node is now.
 
@@ -295,6 +386,11 @@ class NodeGeometry:
                 ``"round"`` for a contour at the offset from every leg, which
                 is longer before the openings are taken out.
             quad_segs, opening_reach: as in :meth:`critical_section`.
+            gap: with ``"round"``, how far apart in mm two neighbouring
+                outermost legs can be for the contour to go on between them.
+                Past it the contour stops half a gap beyond each. ``None``
+                keeps it whole.
+            corner_reach: as in :meth:`critical_sections`, for the sides of the column.
         """
         layout = self.reinforcement_layout(opening_reach=opening_reach)
         if rows is not None and not 1 <= rows <= len(layout.rows):
@@ -309,7 +405,12 @@ class NodeGeometry:
             edge_y=edge_y,
             corner_style=corner_style,
             quad_segs=quad_segs,
+            gap=gap,
         )
+        assert isinstance(self.column, Column)
+        if corner_reach is not None and self.column.shape != "circular":
+            reach, bounds = corner_reach(self._loaded_sides("support"), d), self._loaded_bounds("support")
+            candidates = [_corners_only(item, bounds, reach, (0.0, 0.0)) for item in candidates]
         return self._governing_section("reinforcement", offset(d), d, candidates, (0.0, 0.0), opening_reach)
 
     def _limits(self) -> dict[str, float]:
@@ -350,9 +451,18 @@ class NodeGeometry:
             xmin, ymin, xmax, ymax = self._capital_bounds(self.column).bounds
             return xmax - xmin, ymax - ymin
         if isinstance(self.column, WallSupport):
-            length = _mm(self.column.l)
+            length = _stretch(self.column)
             return (length, _mm(self.column.b)) if self.column.kind == "end" else (length, length)
         return self._column_size(self.column)
+
+    def _loaded_bounds(self, around: Literal["support", "capital"]) -> Tuple[float, float, float, float]:
+        """The area the slab sits on, from the lowest to the highest coordinates."""
+        if around == "capital" and isinstance(self.column, Column):
+            area = self._capital_bounds(self.column)
+        else:
+            area = self._support_outline()
+        xmin, ymin, xmax, ymax = area.bounds
+        return xmin, ymin, xmax, ymax
 
     def _wall_contour(
         self,
@@ -364,7 +474,7 @@ class NodeGeometry:
         """The one contour of a wall, and the center it is drawn from."""
         if self.capital is not None:
             raise NotImplementedError("A capital on the end or the corner of a wall is not supported.")
-        length = _mm(wall.l)
+        length = _stretch(wall)
         if wall.kind == "end":
             origin = (-length / 2, 0.0)
             contour = wall_end_perimeter(_mm(wall.b), length, offset, corner_style=corner_style, quad_segs=quad_segs)
@@ -380,10 +490,11 @@ class NodeGeometry:
         around: Literal["support", "capital"],
         corner_style: Literal["sharp", "round"],
         quad_segs: int,
+        past_capital: bool,
     ) -> list[PunchingPerimeterCandidate]:
         """The closed and open contours of a column or its capital, seen from the column axis.
 
-        Empty when every contour around the column leaves its capital.
+        Empty when every contour around the column leaves its capital, unless ``past_capital`` keeps them.
         """
         edge_x, edge_y = self._edges()
         x = y = 0.0
@@ -404,8 +515,15 @@ class NodeGeometry:
             quad_segs=quad_segs,
             column_shape=shape,
         )
-        placed = [replace(item, perimeter=translate(item.perimeter, x, y)) for item in candidates]
-        if around == "support" and capital is not None:
+        placed = [
+            replace(
+                item,
+                perimeter=translate(item.perimeter, x, y),
+                reached_edges=tuple(((a + x, b + y), (c + x, d + y)) for (a, b), (c, d) in item.reached_edges),
+            )
+            for item in candidates
+        ]
+        if around == "support" and capital is not None and not past_capital:
             inside = capital.buffer(1e-6)
             placed = [item for item in placed if inside.covers(item.perimeter)]
         return placed
@@ -432,7 +550,7 @@ class NodeGeometry:
     def _support_outline(self) -> Polygon:
         """The loaded area in plan. At a wall corner, the stretch of both walls."""
         if isinstance(self.column, WallSupport):
-            b, length = _mm(self.column.b), _mm(self.column.l)
+            b, length = _mm(self.column.b), _stretch(self.column)
             if self.column.kind == "end":
                 return plan_outline("rectangular", -length / 2, 0.0, length, b)
             b = min(b, length)

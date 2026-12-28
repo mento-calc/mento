@@ -18,7 +18,14 @@ from the release history and are summaries rather than complete lists.
   `PunchingConnection` with the shear on the critical section, the moment transferred by
   flexure and the minimum reinforcement, and says what is missing when it cannot decide. It
   covers rectangular, circular and polygonal columns, interior, edge or corner, openings,
-  capitals and drop panels. EN 1992-1-1 is still not implemented.
+  capitals and drop panels.
+- **Punching shear to EN 1992-1-1**, check and design. It covers rectangular and circular
+  columns, interior, edge or corner, with openings and capitals; column bases, where a
+  perimeter closer than 2d can govern; long columns; and the end and corner of a wall, whose
+  stretch follows Jiménez Montoya when `WallSupport` has no `l`. `check()` takes a declared
+  reinforcement and its detailing to §9.4.3, and `design()` sizes studs, stirrups in strips
+  or stirrups in a square grid, `system="stirrup_grid"`. The theory page says how it reads
+  the clauses that leave room.
 - `PunchingForces`: the actions at a punching node, taken at the axis of the column.
 - **Corner columns by two methods**, about the axes of the slab and about the principal axes
   of the section. `check()` solves both and gives a verdict when they agree. When they do
@@ -37,8 +44,8 @@ from the release history and are summaries rather than complete lists.
   takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
   longitudinal bars in their corners, in strips or in a square grid). `reinforcement_layout()`
   returns every leg by row, without the ones that do not fit by a free edge or an opening, and
-  `outer_section()` the section past the last row. `data` and `plot()` show it. It is geometry
-  only: no design code checks it yet, and `check()` refuses a node that has it.
+  `outer_section()` the section past the last row. `data` and `plot()` show it. `check()`
+  takes it under EN 1992-1-1 and still refuses it under ACI 318-19 and CIRSOC 201-25.
 - `PunchingNode.critical_section(offset)` and `critical_sections(offset)`: length, area,
   centroid and `J_x`, `J_y`, `J_xy` of the section at any offset, around the support or its
   capital.
