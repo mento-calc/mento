@@ -103,7 +103,7 @@ Across all of them:
 
 ## Validated against published examples
 
-The 58 tests in
+The 64 tests in
 [`tests/validation`](https://github.com/mento-calc/mento/tree/main/tests/validation)
 reproduce cases worked out outside mento: the CRSI *Design Guide on the ACI 318 Building
 Code*, CSI's software verification examples, ETABS runs, The Concrete Centre's Eurocode 2

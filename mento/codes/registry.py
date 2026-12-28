@@ -26,6 +26,7 @@ from mento.precompute import unit_label
 
 if TYPE_CHECKING:
     from mento.material import Concrete
+    from mento.punching_results import PunchingDesign
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class DesignCode:
     #: so by name through :func:`requires`, not fail somewhere inside a check.
     #: ``design_punching`` sizes the shear reinforcement and is Phase 4.
     check_punching: Callable[..., Any] | None = None
-    design_punching: Callable[..., None] | None = None
+    design_punching: Callable[..., "PunchingDesign"] | None = None
 
     #: One-way shear of a column section in one direction,
     #: ``(column, force, direction) -> ColumnShearCheck``. A column has its own
@@ -80,6 +81,13 @@ class DesignCode:
     #: VRd,c in EN §6.2.1(3)). Keys: axial, demand, concrete, threshold,
     #: threshold_share, capacity, max, required_clause.
     column_shear_symbols: Dict[str, Any] = field(default_factory=dict)
+
+    #: What this code calls the quantities of a punching check. Keys: load,
+    #: perimeter, demand, capacity.
+    punching_symbols: Dict[str, str] = field(default_factory=dict)
+    #: What its ``check_punching`` takes past a bare column: ``"walls"``, the end
+    #: or the corner of a wall, and ``"reinforcement"``, a declared arrangement.
+    punching_scope: Tuple[str, ...] = ()
 
     #: Presentation the code owns: the symbols it names its quantities with and
     #: the unit rows of its summary tables. Not a calculation, but it is
@@ -227,6 +235,11 @@ class DesignCode:
     #: Code-specific supplementary skin/surface warnings, including cases
     #: where requirement could not be evaluated. (section, requirement | None).
     skin_warnings: Callable[..., Any] | None = None
+
+    #: Select the applicable strength table and material rules for SI or in-lb.
+    punching_rules: Callable[[bool], Any] | None = None
+    check_punching_many: Callable[..., Any] | None = None
+    punching_requirements: Callable[..., Any] | None = None
 
     def requires(self, hook: str) -> Callable[..., Any]:
         """The hook, or a clear error naming the code that lacks it."""

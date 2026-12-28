@@ -905,14 +905,19 @@ class DocumentBuilder:
                 for run in paragraph.runs:
                     run.font.color.rgb = RGBColor.from_string(font_color)
 
-    def add_table_min_max(self, df: pd.DataFrame, verdict_column: str = VERDICT_COLUMN) -> None:
+    def add_table_min_max(
+        self,
+        df: pd.DataFrame,
+        verdict_column: str = VERDICT_COLUMN,
+        widths: List[Cm] = LIMIT_TABLE_WIDTHS,
+    ) -> None:
         """Add a limit-check table, with its verdict column shaded.
 
         Same colouring as the summary's Status column: a limit check is a
         pass/fail statement too, and reading a column of ticks for the one
         cross is what the colour saves.
         """
-        self.add_table(df, LIMIT_TABLE_WIDTHS, font_size=self.font_size)
+        self.add_table(df, widths, font_size=self.font_size)
         self._shade_verdicts(self.doc.tables[-1], df, verdict_column)
 
     def add_figure(self, fig: "plt.Figure", width: float = 16) -> None:

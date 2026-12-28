@@ -26,11 +26,11 @@ different number. What actually differs, with the clause on each side, is:
 * Eq. (11.5.4.4) -- the stress divisor for walls under net axial tension:
   3.45 MPa (500 psi) against 3.5 MPa. Hook ``wall_axial_tension_divisor``.
 
-Two further differences are not reflected in the hooks, and are written down
-here rather than left implied:
+* Two-way shear Table 22.6.5.2, the minimum concrete strength and
+  transverse steel assumptions are selected by the punching_rules hook.
 
 * ACI 318-19 Table 19.2.1.1 / CIRSOC 201-25 Tabla 19.2.1.1 -- smallest f'c the
-  code is written for, 17 MPa (2500 psi) against 20 MPa. Neither is checked.
+  code is written for, 17 MPa (2500 psi) against 20 MPa. Checked for punching only.
 * ACI 318-19 §8.7.2.2 / CIRSOC 201-25 art. 8.7.2.2 -- the same spacing cap for
   a two-way solid slab: the lesser of 2h and 450 mm at the critical sections
   and of 3h and 450 mm elsewhere, against 300 mm in place of both 450 mm.
@@ -54,7 +54,10 @@ from mento.codes.ACI_318_19_beam import (
     _stirrup_compression_support_ACI_318_19,
 )
 from mento.codes.ACI_318_19_column import check_column_shear_ACI_318_19
-from mento.codes.ACI_318_19_punching import check_punching_ACI_318_19
+from mento.codes.ACI_318_19_punching_design import design_punching_ACI_318_19
+from mento.codes.ACI_318_19_punching import check_punching, check_punching_many
+from mento.codes.aci_318_19.punching_connection import punching_requirements
+from mento.codes.aci_318_19.punching_rules import aci_rules, cirsoc_rules
 from mento.codes.ACI_318_19_wall import _check_shear_ACI_318_19_wall, _design_shear_ACI_318_19_wall
 from mento.codes.check_state import (
     apply_flexure_state,
@@ -501,8 +504,8 @@ _COMMON = dict(
         "v": "§11.7.2.1; lw/3 where Vu > φVc",
     },
     wall_summary_columns={"rho_h": "ρt", "rho_v": "ρl", "shear_demand": "Vu,max", "shear_capacity": "ØVn"},
-    # Two-way shear. `design_punching` is Phase 4; requires() names the code.
-    check_punching=check_punching_ACI_318_19,
+    # Two-way shear hooks are registered separately for each code.
+    punching_symbols={"load": "Vu", "perimeter": "bo", "demand": "vu", "capacity": "Øvc"},
     # One-way shear of a column: §10.6.2.1, §10.6.2.2 and Table 10.7.6.5.2, the
     # same clauses in both; the spacing caps come from ``stirrup_spacing_caps``.
     check_column_shear=check_column_shear_ACI_318_19,
@@ -543,6 +546,11 @@ _COMMON = dict(
 ACI_318_19 = register(
     DesignCode(
         title="ACI 318-19",
+        check_punching=check_punching,
+        check_punching_many=check_punching_many,
+        punching_requirements=punching_requirements,
+        punching_rules=aci_rules,
+        design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
         year=2019,
@@ -562,6 +570,11 @@ ACI_318_19 = register(
 CIRSOC_201_25 = register(
     DesignCode(
         title="CIRSOC 201-25",
+        check_punching=check_punching,
+        check_punching_many=check_punching_many,
+        punching_requirements=punching_requirements,
+        punching_rules=cirsoc_rules,
+        design_punching=design_punching_ACI_318_19,
         skin_reinforcement_threshold=_skin_threshold_cirsoc,
         max_skin_bar_spacing=_max_bar_spacing_for_cover,
         year=2025,

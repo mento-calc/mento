@@ -16,7 +16,12 @@ from mento.codes.EN_1992_2004_beam import (
     _flexure_admissible_EN_1992_2004,
 )
 from mento.codes.EN_1992_2004_column import check_column_shear_EN_1992_2004
-from mento.codes.EN_1992_2004_punching import check_punching_EN_1992_2004
+from mento.codes.EN_1992_2004_punching import (
+    check_punching_EN_1992_2004,
+    check_punching_many_EN_1992_2004,
+    punching_requirements_EN_1992_2004,
+)
+from mento.codes.EN_1992_2004_punching_design import design_punching_EN_1992_2004
 from mento.codes.EN_1992_2004_wall import _check_shear_EN_1992_2004_wall, _design_shear_EN_1992_2004_wall
 from mento.codes.registry import DesignCode, register
 from mento.material import Concrete_EN_1992_2004
@@ -232,6 +237,11 @@ EN_1992_2004 = register(
         wall_mesh_spacing_clauses={"h": "§9.6.3(2)", "v": "§9.6.2(3)"},
         wall_summary_columns={"rho_h": "ρh", "rho_v": "ρv", "shear_demand": "VEd,max", "shear_capacity": "VRd"},
         check_punching=check_punching_EN_1992_2004,
+        check_punching_many=check_punching_many_EN_1992_2004,
+        punching_requirements=punching_requirements_EN_1992_2004,
+        punching_scope=("walls", "reinforcement"),
+        design_punching=design_punching_EN_1992_2004,
+        punching_symbols={"load": "VEd", "perimeter": "u1", "demand": "vEd", "capacity": "vRd,c"},
         # One-way shear of a column: §6.2 with no §9.2.2(5) minimum (§9.5.3 is the column's).
         check_column_shear=check_column_shear_EN_1992_2004,
         column_shear_symbols={

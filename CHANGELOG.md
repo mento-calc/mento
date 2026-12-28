@@ -12,8 +12,54 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+### Added
+
+- **Punching shear check to ACI 318-19 and CIRSOC 201-25.** `PunchingNode.check()` returns a
+  `PunchingConnection` with the shear on the critical section, the moment transferred by
+  flexure and the minimum reinforcement, and says what is missing when it cannot decide. It
+  covers rectangular, circular and polygonal columns, interior, edge or corner, openings,
+  capitals and drop panels.
+- **Punching shear to EN 1992-1-1**, check and design. It covers rectangular and circular
+  columns, interior, edge or corner, with openings and capitals; column bases, where a
+  perimeter closer than 2d can govern; long columns; and the end and corner of a wall, whose
+  stretch follows Jiménez Montoya when `WallSupport` has no `l`. `check()` takes a declared
+  reinforcement and its detailing to §9.4.3, and `design()` sizes studs, stirrups in strips
+  or stirrups in a square grid, `system="stirrup_grid"`. The theory page says how it reads
+  the clauses that leave room.
+- `PunchingForces`: the actions at a punching node, taken at the axis of the column.
+- **Corner columns by two methods**, about the axes of the slab and about the principal axes
+  of the section. `check()` solves both and gives a verdict when they agree. When they do
+  not, the connection is incomplete until `corner_method` picks one.
+- `PunchingNode.design()`: a first size of studs or stirrups. By a free edge it checks that the
+  steel keeps its cover, `edge_cover` or the `c_c` of the slab. Studs are measured at their
+  widest part, `head` or `rail_width`, and the outer ones move in from the edge as far as they
+  need. Without those two sizes nothing moves and the design is `incomplete` or `rejected`.
+- `PunchingNode.results`, `results_detailed()` and `results_detailed_doc()`: the combination
+  that governs, or the one asked for, section by section on screen and as a Word document, in
+  English and Spanish. `plot()` draws the critical sections once the node is checked.
+- `PunchingNode.plot_results()` and `punching_results_detailed_doc()`: the stresses in plan and
+  a longer calculation note, in Spanish. Results go stale, and say so, when the node
+  changes: `is_checked`.
+- **Punching reinforcement, placed around the column.** `PunchingNode(reinforcement=...)`
+  takes `StudRails` (studs on rails), `StirrupStrips` or `StirrupGrid` (hairpin stirrups with
+  longitudinal bars in their corners, in strips or in a square grid). `reinforcement_layout()`
+  returns every leg by row, without the ones that do not fit by a free edge or an opening, and
+  `outer_section()` the section past the last row. `data` and `plot()` show it. `check()`
+  takes it under EN 1992-1-1 and still refuses it under ACI 318-19 and CIRSOC 201-25.
+- `PunchingNode.critical_section(offset)` and `critical_sections(offset)`: length, area,
+  centroid and `J_x`, `J_y`, `J_xy` of the section at any offset, around the support or its
+  capital.
+- `WallSupport`: the end or the outer corner of a long wall as a punching support.
+- `Opening(rotation=...)` turns a rectangular opening, in the check and in the drawings.
+- mento now depends on `shapely`. `import mento` does not load it.
+
 ### Changed
 
+- `PunchingNode` takes `PunchingForces` instead of `Forces`, and its free edges as `edges`,
+  measured from the face of the column. `Column` no longer has `position`, `edge_distance_x`
+  or `edge_distance_y`.
+- `M_x` and `M_y` at a punching node are signed by the side they load: `M_x > 0` the +y side
+  and `M_y > 0` the +x side. See "Coordinate System" in the user guide.
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the
   function calls of 1.7.0: a design round that would start where the one before it did is
   now skipped, the closest round is put back instead of designed again, and the area,
