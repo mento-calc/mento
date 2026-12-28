@@ -6,7 +6,7 @@ The caller defines the perimeter and supplies the effective depth.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from math import asin, atan2, copysign, cos, hypot, inf, isclose, isfinite, pi, sin, ulp
 from typing import List, Literal, Sequence, Tuple
 from shapely import line_merge
@@ -67,29 +67,6 @@ class PunchingSectionProperties:
         ys = [p[1] for p in self.vertices]
         return (max(xs) - min(xs), max(ys) - min(ys))
 
-    def scaled(self, factor: float) -> "PunchingSectionProperties":
-        """The same section with every length multiplied by ``factor``."""
-
-        def xy(point: XY) -> XY:
-            return (point[0] * factor, point[1] * factor)
-
-        return PunchingSectionProperties(
-            b_0=self.b_0 * factor,
-            A_c=self.A_c * factor**2,
-            x_g=self.x_g * factor,
-            y_g=self.y_g * factor,
-            J_x_plan=self.J_x_plan * factor**4,
-            J_y_plan=self.J_y_plan * factor**4,
-            dJ_x=self.dJ_x * factor**4,
-            dJ_y=self.dJ_y * factor**4,
-            J_x=self.J_x * factor**4,
-            J_y=self.J_y * factor**4,
-            J_xy=self.J_xy * factor**4,
-            vertices=tuple(xy(point) for point in self.vertices),
-            segments=tuple((xy(a), xy(b)) for a, b in self.segments),
-            parts=self.parts,
-        )
-
     @property
     def lines(self) -> Tuple[Tuple[XY, ...], ...]:
         """The contour as polylines, one for each part the openings leave."""
@@ -137,26 +114,6 @@ class NodeSection:
     whole_length: float
     whole_centroid: XY
     enclosed: float
-
-    def scaled(self, factor: float) -> "NodeSection":
-        """The same section with every length multiplied by ``factor``."""
-        return replace(
-            self,
-            offset=self.offset * factor,
-            d=self.d * factor,
-            properties=self.properties.scaled(factor),
-            widths=(self.widths[0] * factor, self.widths[1] * factor),
-            loaded=(self.loaded[0] * factor, self.loaded[1] * factor),
-            bounds=(
-                self.bounds[0] * factor,
-                self.bounds[1] * factor,
-                self.bounds[2] * factor,
-                self.bounds[3] * factor,
-            ),
-            whole_length=self.whole_length * factor,
-            whole_centroid=(self.whole_centroid[0] * factor, self.whole_centroid[1] * factor),
-            enclosed=self.enclosed * factor**2,
-        )
 
 
 def clip_segments(segments: Sequence[Segment], axis: int, limit: float, side: int) -> Tuple[Segment, ...]:
