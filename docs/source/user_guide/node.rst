@@ -129,6 +129,10 @@ You can print those results from the previous method.
     flexure_results = node_1.design_flexure()
     flexure_results
 
+A design never changes the geometry of the section. For a `Footing`, `node_1.design(suggest_geometry=True)`
+leaves the stirrups out, with a heavier mat if that is what the shear needs, and suggests a height where the one
+given is not enough: see :doc:`footings`.
+
 You can see the best rebar configuration designed by *Mento* when you print `beam.results` un a Jupyter Notebook.
 
 .. code-block:: python

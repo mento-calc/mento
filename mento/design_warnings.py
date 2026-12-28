@@ -105,6 +105,28 @@ Codes
     closest and the DCR past 1, with ``As_below_required`` and
     ``section_too_small_for_moment`` where they apply. ``values`` carries
     ``d_b``, that bar, and ``h``, the depth. No face or combination label.
+``mat_raised_for_shear``
+    A footing designed with ``suggest_geometry=True`` carries more steel on
+    that face than the flexure asks for, so that the concrete carries the
+    shear without stirrups. ``values`` carries ``A_s``, the steel it has, and
+    ``A_s_flexure``, what the flexure had laid, which
+    ``flexure_design.<face>.A_s_raised_from`` reads too. Informative. It lasts
+    while the design's layout is on the section.
+``height_not_enough``
+    A footing designed with ``suggest_geometry=True`` does not verify at its
+    height, in shear without stirrups or in flexure, and a greater one does.
+    ``values`` carries ``h``, the height of the section, which the design
+    leaves as it is; ``h_suggested``, the one that verifies for the same
+    forces (:attr:`mento.slab.Footing.geometry_suggestion` has its mat);
+    ``DCR_shear`` and ``DCR_flexure``, those of the section as it is; and
+    ``DCR_flexure_max``, the ``BeamSettings.target_DCR`` the flexure was
+    designed to. It lasts as long as the suggestion: another design, a check
+    of other forces or after a change to the section, or bars or stirrups set
+    by hand drop it.
+``no_height_verifies``
+    The same footing, when none of the heights tried verifies: there is no
+    suggestion. ``values`` carries ``h_max``, the greatest height it stands
+    for, instead of ``h_suggested``.
 ``stirrups_required``
     The section has no stirrups, and a combination asks for shear
     reinforcement -- beyond what the concrete carries, or the code minimum.
@@ -340,6 +362,20 @@ _MESSAGES: Dict[str, str] = {
     "depth_too_small_for_one_layer": (
         "Not even one layer of {d_b}, the largest bar in the catalogue, carries the moment within the "
         "code's limits at h = {h}: the footing needs more depth."
+    ),
+    "mat_raised_for_shear": (
+        "Steel on the {face}: the shear sets it. A_s = {A_s} instead of the {A_s_flexure} laid for the flexure, so that "
+        "the concrete carries the shear without stirrups."
+    ),
+    "height_not_enough": (
+        "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
+        "(at most {DCR_flexure_max}). For these same forces h = {h_suggested} verifies; the section keeps its "
+        "height. Work the forces out again if you change it: the self-weight and the critical sections move."
+    ),
+    "no_height_verifies": (
+        "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
+        "(at most {DCR_flexure_max}), and no height up to {h_max} verifies for these forces without stirrups "
+        "either."
     ),
     "clear_spacing_below_vibrator": (
         "Clear spacing between the bars on the {face}: {s} leaves no room for the vibrator, {s_min}. "
@@ -771,6 +807,20 @@ def bar_limit_warnings(beam: "RectangularBeam") -> List[_Raw]:
     if largest is not None:
         found.append(_Raw("depth_too_small_for_one_layer", {"d_b": largest, "h": beam.height}))
     return [_with_units(raw, beam) for raw in found]
+
+
+def geometry_warnings(beam: "RectangularBeam") -> List[_Raw]:
+    """What a design asked to suggest a geometry did and found, while it holds. Only a footing has it to give."""
+    found: List[_Raw] = []
+    for letter, A_s in (("b", beam._A_s_bot), ("t", beam._A_s_top)):
+        before = beam._flexure_area_before_shear(letter)
+        if before is not None:
+            values = {"A_s": A_s, "A_s_flexure": before}
+            found.append(_with_units(_Raw("mat_raised_for_shear", values, _face_name(letter)), beam))
+    verdict = getattr(beam, "_geometry_verdict", None)
+    if verdict is not None:
+        found.append(_Raw(verdict[0], dict(verdict[1])))
+    return found
 
 
 # ---------------------------------------------------------------------------

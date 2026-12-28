@@ -79,8 +79,16 @@ class Section:
     def check(self, forces: List[Forces]) -> None:
         pass
 
-    def design(self, forces: List[Forces]) -> None:
-        pass
+    def design(self, forces: List[Forces], *, suggest_geometry: bool = False) -> None:
+        self._refuse_geometry_suggestion(suggest_geometry)
+
+    def _refuse_geometry_suggestion(self, suggest_geometry: bool) -> None:
+        """Say that this element cannot suggest a geometry, rather than leave the option unanswered."""
+        if suggest_geometry:
+            raise NotImplementedError(
+                f"suggest_geometry is only implemented for Footing: {type(self).__name__} does not suggest a "
+                "geometry yet. Design it without the option."
+            )
 
     def check_shear(self, forces: List[Forces]) -> None:
         pass

@@ -211,7 +211,8 @@ class ColumnSection(Section):
         """Check the shear of ``forces`` in both directions; the results are :attr:`shear_checks`."""
         self.shear_check_results(forces)
 
-    def design(self, forces: List[Forces]) -> None:
+    def design(self, forces: List[Forces], *, suggest_geometry: bool = False) -> None:
+        self._refuse_geometry_suggestion(suggest_geometry)
         raise NotImplementedError(
             f"mento checks the ties of a column but does not design them yet; set them with set_ties() (see {_ROADMAP})."
         )

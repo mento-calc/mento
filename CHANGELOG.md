@@ -12,6 +12,20 @@ from the release history and are summaries rather than complete lists.
 
 ## [Unreleased]
 
+### Added
+
+- **`node.design(suggest_geometry=True)` suggests a height for a `Footing` that is not enough.**
+  The mat is designed for the height given and no stirrups are placed. Where the concrete does
+  not carry the shear over the mat of the flexure, the lightest one-layer mat that lets it is
+  laid, up to `Footing.max_shear_ratio` (`A_s / (b·d)`, 0.6 % by default), and the warning
+  `mat_raised_for_shear` and `flexure_design.bottom.A_s_raised_from` say so. If the shear or the
+  flexure still does not verify, `footing.geometry_suggestion` holds the first multiple of
+  `Footing.height_step` (5 cm or 2 in. by default) that does, with its mat and its checks, and
+  the warning `height_not_enough` says so. If no height tried verifies, the warning is
+  `no_height_verifies`. The section keeps its geometry in every case. ACI 318-19, CIRSOC 201-25
+  and EN 1992-1-1. Off by default, and nothing changes without it; the other elements raise
+  `NotImplementedError` for now.
+
 ### Changed
 
 - **`design()` no longer does the same work twice** (#237). 1.8.0 made 1.5 to 4.9 times the

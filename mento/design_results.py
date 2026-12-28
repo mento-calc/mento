@@ -937,6 +937,12 @@ class FlexureFaceDesign:
     catalogue that carries the moment (:class:`~mento.slab.Footing`), and says
     so with the warning ``bar_diameter_above_max``.
 
+    ``A_s_raised_from`` is the steel the flexure had put on this face where
+    the shear sets the mat: a footing designed with ``suggest_geometry=True``
+    lays a heavier one so that the concrete carries the shear without
+    stirrups, and says so with the warning ``mat_raised_for_shear``. ``None``
+    everywhere else.
+
     ``epsilon_t`` (ACI 318-19, CIRSOC 201-25) and ``x_u_d`` (EN 1992-1-1)
     are the ductility of the face as reinforced, as the governing
     combination saw it, which the limits on moment redistribution read --
@@ -959,6 +965,7 @@ class FlexureFaceDesign:
     d_b_above_max: Optional[Quantity] = None
     epsilon_t: Optional[float] = None
     x_u_d: Optional[float] = None
+    A_s_raised_from: Optional[Quantity] = None
 
     @property
     def complies(self) -> bool:
@@ -1187,6 +1194,40 @@ class ShearDesign:
         return self.notation(language="en")
 
 
+@dataclass(frozen=True)
+class GeometrySuggestion:
+    """A height a footing verifies with, where the one it has is not enough.
+
+    What :attr:`mento.slab.Footing.geometry_suggestion` returns after
+    ``node.design(suggest_geometry=True)``. The section keeps its own height.
+    ``height`` is the first multiple of ``Footing.height_step`` above it at
+    which the design ends without stirrups and passes its own checks, found
+    by designing and checking a copy of the footing at each.
+
+    ``reinforcement``, ``flexure_design`` and ``shear_design`` are those of
+    that copy, the same objects the section gives of itself, so the mat is
+    ``reinforcement.bottom`` and ``reinforcement.top``.
+
+    ``flexure_design.bottom.A_s_raised_from`` says whether the shear sets the
+    mat. To get it on a footing of that height, design it with
+    ``suggest_geometry=True`` as well: a plain ``design()`` answers the shear
+    with stirrups over the mat of the flexure.
+
+    It holds for the forces the design was given. Another height changes the
+    self-weight and moves the critical sections, so the forces have to be
+    worked out again and the section designed with them. It is about the
+    height only: the width comes from the soil, which mento does not see.
+    """
+
+    height: Quantity
+    reinforcement: SectionReinforcement
+    flexure_design: FlexureDesign
+    shear_design: ShearDesign
+
+    def __str__(self) -> str:
+        return f"h = {self.height:.4g~P}, {self.flexure_design}"
+
+
 def transverse_layout(beam: RectangularBeam) -> str:
     """Which notation the section's transverse reinforcement is written in."""
     return GRID if getattr(beam, "mode", "beam") == "slab" else STIRRUPS
@@ -1243,6 +1284,7 @@ def _face(beam: RectangularBeam, face: str) -> FlexureFaceDesign:
         d_b_above_max=beam._bar_above_max(face),
         epsilon_t=worst.epsilon_t,
         x_u_d=worst.x_u_d,
+        A_s_raised_from=beam._flexure_area_before_shear(face),
     )
 
 

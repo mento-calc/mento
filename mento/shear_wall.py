@@ -379,8 +379,9 @@ class ShearWall(RectangularBeam):
         """Complete check for a shear wall: shear only (no flexure in Phase 0)."""
         self.check_shear(forces)
 
-    def design(self, forces: list[Forces]) -> None:
+    def design(self, forces: list[Forces], *, suggest_geometry: bool = False) -> None:
         """Complete design for a shear wall: shear only (no flexure in Phase 0)."""
+        self._refuse_geometry_suggestion(suggest_geometry)
         self.design_shear(forces)
 
     # ------------------------------------------------------------------

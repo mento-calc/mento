@@ -51,6 +51,7 @@ from mento.design_warnings import (
     collect,
     combination_label,
     flexure_warnings,
+    geometry_warnings,
     compression_detailing_warnings,
     shear_warnings,
     shortfall_warnings,
@@ -564,6 +565,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
     def _bar_above_max(self, face: str) -> Optional[Quantity]:
         """The bar a design put on ``face`` past ``max_longitudinal_diameter``. A beam's never goes past it."""
+        return None
+
+    def _flexure_area_before_shear(self, face: str) -> Optional[Quantity]:
+        """What the flexure asked of ``face`` where a design laid more for the shear: only a footing does."""
         return None
 
     def _bar_short_of_depth(self) -> Optional[Quantity]:
@@ -1856,6 +1861,14 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         """
         return self.mode == "slab"
 
+    def _leaves_out_stirrups(self, A_v_req: Quantity) -> bool:
+        """Whether a shear design that found ``A_v_req`` over its combinations places no stirrups.
+
+        It does where no combination asks for shear reinforcement and the code
+        does not impose a minimum on this element (:attr:`_stirrups_optional`).
+        """
+        return self._stirrups_optional and bool(A_v_req <= 0 * cm**2 / m)
+
     def _shear_demand(self, forces: list[Forces]) -> Tuple[Quantity, Quantity]:
         """The governing ``(A_v_req, V_s_req)`` over the combinations, at the current depth."""
         max_A_v_req = 0 * cm**2 / m
@@ -1960,9 +1973,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
 
         max_A_v_req, max_V_s_req = self._shear_demand(forces)
 
-        if self._stirrups_optional and max_A_v_req <= 0 * cm**2 / m:
-            # No combination asks for shear reinforcement and the code does not
-            # impose a minimum here, so the section is built without stirrups.
+        if self._leaves_out_stirrups(max_A_v_req):
             self._clear_transverse_rebar_design()
             self._update_longitudinal_rebar_attributes()
             return self.check_shear(forces)
@@ -2070,7 +2081,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
     # CHECK & DESIGN ALL
     ##########################################################
 
-    def design(self, forces: list[Forces]) -> None:
+    def design(self, forces: list[Forces], *, suggest_geometry: bool = False) -> None:
         """
         Complete design: flexure + shear + flexure check.
 
@@ -2082,7 +2093,11 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         (:meth:`_settle_design`). The longitudinal alternatives are verified
         last, on the section the shear design finished: its stirrup sets the
         depth the bars sit at.
+
+        ``suggest_geometry`` is only for a :class:`~mento.slab.Footing`: any
+        other element raises ``NotImplementedError`` when it is ``True``.
         """
+        self._refuse_geometry_suggestion(suggest_geometry)
         validate_supported_forces(self, forces)
         # What the search for the closest layout of a design that does not
         # close finds, by stirrup, moments and starting pair: the rounds of
@@ -2678,6 +2693,7 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         raws += list(getattr(self, "_target_warnings", []))
         raws += redistribution_warnings(self)
         raws += bar_limit_warnings(self)
+        raws += geometry_warnings(self)
         raws += list(self._shear_warning_raws()) if self._shear_checked else []
         return collect(raws)
 

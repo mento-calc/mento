@@ -343,6 +343,32 @@ ES.update(
             "la norma con h = {h}: la zapata necesita más canto."
         ),
         (
+            "Steel on the {face}: the shear sets it. A_s = {A_s} instead of the {A_s_flexure} laid for the flexure, so that "
+            "the concrete carries the shear without stirrups."
+        ): (
+            "Armadura de la {face}: la fija el corte. A_s = {A_s} en vez de los {A_s_flexure} puestos por "
+            "flexión, para que el hormigón resista el corte sin estribos."
+        ),
+        (
+            "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
+            "(at most {DCR_flexure_max}). For these same forces h = {h_suggested} verifies; the section keeps its "
+            "height. Work the forces out again if you change it: the self-weight and the critical sections move."
+        ): (
+            "El canto h = {h} no alcanza: DCR a corte {DCR_shear} sin estribos, DCR a flexión {DCR_flexure} "
+            "(máximo {DCR_flexure_max}). Con estas mismas solicitaciones verifica h = {h_suggested}; la sección "
+            "conserva su canto. Si lo cambia, recalcule las solicitaciones: cambian el peso propio y las "
+            "secciones críticas."
+        ),
+        (
+            "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
+            "(at most {DCR_flexure_max}), and no height up to {h_max} verifies for these forces without stirrups "
+            "either."
+        ): (
+            "El canto h = {h} no alcanza: DCR a corte {DCR_shear} sin estribos, DCR a flexión {DCR_flexure} "
+            "(máximo {DCR_flexure_max}), y ningún canto hasta {h_max} verifica tampoco sin estribos con estas "
+            "solicitaciones."
+        ),
+        (
             "Clear spacing between the bars on the {face}: {s} leaves no room for the vibrator, {s_min}. "
             "The concrete cannot be consolidated."
         ): (
