@@ -102,22 +102,33 @@ height is not enough.
     [w.code for w in node.warnings]               # ['height_not_enough', 'stirrups_required']
 
     suggestion = footing.geometry_suggestion
-    suggestion.height                             # 80 cm
-    suggestion.reinforcement.bottom               # Ø12 mm/120 mm
-    suggestion.shear_design.DCR                   # 0.95
+    suggestion.height                             # 60 cm
+    suggestion.reinforcement.bottom               # Ø20 mm/120 mm
+    suggestion.shear_design.DCR                   # 1.00 (0.996)
+
+The shear the concrete carries grows with the steel in tension, so a heavier mat is tried before
+more height:
+
+- At each height, yours first, if the concrete does not carry the shear over the mat the flexure
+  asks for, the design lays the lightest one-layer mat that lets it, with the bars and spacings a
+  footing is allowed. If that is enough at your height, the design keeps it and suggests nothing.
+  The warning `mat_raised_for_shear` says that the shear sets the mat, and
+  `flexure_design.bottom.A_s_raised_from` the steel the flexure had laid.
+- That steel stops at ``A_s / (b·d) = 0.006``, or what you pass as
+  `Footing(..., max_shear_ratio=0.004)`; without a limit the answer would always be the thinnest
+  footing with a mat too heavy to build. With 0 no steel is laid for the shear. It does not limit
+  what the flexure or the minimum ask for.
 
 - The height is the first multiple of `height_step` above yours that verifies: 5 cm by default,
   2 in. in US customary units, or what you pass as `Footing(..., height_step=10 * cm)`. The
   shear the concrete carries depends on the steel, so each height is designed and checked on a
-  copy: designing with the height suggested gives the mat suggested, without stirrups.
-- If your height is enough, `geometry_suggestion` is `None`, there is no warning, and the design
-  is the one you get without the option.
+  copy. Design the height suggested with `suggest_geometry=True` as well to get its mat: a plain
+  `design()` may answer the shear with stirrups instead.
+- If your height is enough, `geometry_suggestion` is `None`; if it is with the mat of the flexure,
+  there is no warning either, and the design is the one you get without the option.
 - If nothing verifies up to three times your height (or 1.5 m, 60 in., if that is more), the
   warning is `no_height_verifies` and there is no suggestion.
 - A mat short only of its minimum steel gets no suggestion: the minimum grows with the height.
-- The mat is the one the flexure asks for. It is not made heavier to raise the shear strength,
-  which can be the cheaper way out under ACI 318-19 and CIRSOC 201-25, where the strength without
-  stirrups grows slowly with the depth (see :doc:`../theory/footing`).
 - Only the height is suggested. The width comes from the soil, which mento does not see.
 
 .. warning::

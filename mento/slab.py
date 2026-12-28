@@ -7,7 +7,15 @@ import math
 import warnings
 
 from mento.beam import RectangularBeam
-from mento.design_results import FlexureCheck, GeometrySuggestion, RebarLayer, ShearCheck, _current_flexure_options
+from mento.design_results import (
+    FlexureCheck,
+    GeometrySuggestion,
+    RebarLayer,
+    ShearCheck,
+    _current_flexure_options,
+    capture_shear_check,
+)
+from mento.design_warnings import target_dcr_warnings
 from mento.codes.registry import design_code
 from mento.units import Quantity, m, mm, cm, inch
 
@@ -504,6 +512,10 @@ class Footing(OneWaySlab):
         bend_clearance: What the first bar of a layer keeps from that cover, per
             side, to stay clear of the bend of the bars running across it.
             Defaults to 4 cm, 1.5 in. in imperial units.
+        max_shear_ratio: The most tension steel, as A_s / (b·d), that
+            ``design(suggest_geometry=True)`` may lay so that the concrete
+            carries the shear without stirrups: 0.006 by default, 0 to lay none
+            for it. It does not limit what the flexure or the minimum ask for.
         height_step: The step a suggested height is rounded up to, 5 cm by
             default, 2 in. in imperial units. Only
             ``design(suggest_geometry=True)`` reads it.
@@ -522,6 +534,7 @@ class Footing(OneWaySlab):
     edge_cover: Quantity = field(default=cast("Quantity", None), kw_only=True)
     bend_clearance: Quantity = field(default=cast("Quantity", None), kw_only=True)
     height_step: Quantity = field(default=cast("Quantity", None), kw_only=True)
+    max_shear_ratio: float = field(default=0.006, kw_only=True)
     max_layers: int = field(default=1, kw_only=True)
 
     #: The thinnest bar a footing mat is detailed with, whatever the catalogue
@@ -543,8 +556,13 @@ class Footing(OneWaySlab):
             raise TypeError("height_step must be a length Quantity.")
         if not self.height_step.m_as(mm) > 0:
             raise ValueError("height_step must be greater than zero.")
+        ratio = self.max_shear_ratio
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 0 <= ratio < 1:
+            raise ValueError(f"max_shear_ratio must be a number in [0, 1), not {ratio!r}.")
         # Whether the design running leaves the shear to the concrete alone.
         self._concrete_only = False
+        # The area the flexure asked for on each face a heavier mat was laid on for the shear.
+        self._raised_for_shear: dict[str, Quantity] = {}
         self._forget_geometry()
         super().__post_init__()
         # The slab caps the count the search may ask for at width / s_min, its
@@ -787,6 +805,10 @@ class Footing(OneWaySlab):
         limit = self.settings.max_longitudinal_diameter.to(mm).magnitude
         return bar if bar.to(mm).magnitude > limit + 1e-6 else None
 
+    def _flexure_area_before_shear(self, face: str) -> Quantity | None:
+        """What the flexure asked of ``face`` (``"b"``/``"t"``), if the mat on it is a heavier one laid for the shear."""
+        return self._raised_for_shear.get(face) if _current_flexure_options(self, face) else None
+
     def _bar_short_of_depth(self) -> Quantity | None:
         """The verdict of the last design, while what it left is on both faces."""
         if self._short_of_depth_with is None:
@@ -939,8 +961,12 @@ class Footing(OneWaySlab):
         Without the option, the design of a slab: where the concrete alone does
         not carry the shear, it places stirrups. With it, the mat is designed
         for the height given and no stirrups are placed, since a footing is
-        thickened instead. Where that does not verify -- the shear past what
-        the concrete carries, or a face no layout brings up to its moment --
+        thickened instead. Where the concrete does not carry the
+        shear over the mat the flexure asks for, the lightest one-layer mat that
+        lets it is laid instead, up to ``max_shear_ratio``; the warning
+        ``mat_raised_for_shear`` and ``flexure_design.bottom.A_s_raised_from``
+        say so. Where that does not verify either -- the shear past what the
+        concrete carries with that much steel, or a face no layout brings up to its moment --
         the results keep the DCR it has, the warning ``height_not_enough`` says
         so, and :attr:`geometry_suggestion` holds a height that does verify,
         with its mat. ``height`` and the rest of the geometry never change.
@@ -948,11 +974,10 @@ class Footing(OneWaySlab):
         The shear the concrete carries depends on the steel in tension, and the
         mat on the depth, so no formula is solved for the height: a copy of the
         footing is designed and checked at each multiple of ``height_step``
-        above the one given, and the first that verifies is suggested. If none
+        above the one given, by the same rules, and the first that verifies is
+        suggested: designing with the option at that height gives its mat. If none
         does up to three times the height given (or 1.5 m, 60 in., if that is
         more), the warning is ``no_height_verifies`` and there is no suggestion.
-        The mat is the one the flexure asks for: it is not made heavier to
-        raise the shear strength.
 
         Steel short of nothing but its minimum is no reason to suggest a
         height, because the minimum grows with it.
@@ -963,6 +988,11 @@ class Footing(OneWaySlab):
         if not suggest_geometry:
             super().design(forces)
             return
+        self._design_without_stirrups(forces)
+        self._suggest_height(forces)
+
+    def _design_without_stirrups(self, forces: list[Forces]) -> None:
+        """Design this height for the concrete to carry the shear, with a heavier mat than the flexure's if need be."""
         # The design as it always is, first: where it ends without stirrups there
         # is nothing to leave out, and the section gets the design it always got.
         # What it has to say about its depth is only passed on if it is kept.
@@ -979,7 +1009,184 @@ class Footing(OneWaySlab):
                 super().design(forces)
             finally:
                 self._concrete_only = False
-        self._suggest_height(forces)
+            self._raise_mat_for_shear(forces)
+
+    def _raise_mat_for_shear(self, forces: list[Forces]) -> None:
+        """Lay the lightest one-layer mat that carries the shear on the concrete, if the flexure's does not.
+
+        The strength without stirrups grows with the steel in tension, in the
+        table of ACI 318-19 / CIRSOC 201-25 as in EN 1992-1-1, so on each face
+        some failing combination pulls the least steel that carries its shear
+        is found first (:meth:`_area_for_shear`). From there the mats are tried
+        lightest first, both faces on one module, and the first that passes
+        the shear and the flexure of every combination is kept: the bars of the
+        settings, the spacings of the code and ``max_shear_ratio`` on every
+        face that takes more than the flexure's. A mat past the x_u/d of
+        EN 1992-1-1 §5.5(4) is passed over where the flexure's is within it.
+        If none does, the mat of the
+        flexure stays, with the ratio it has.
+        """
+        verdict = self._flexure_verdict(forces, ("bot", "top"))
+        limits = self._mat_spacing_limits()
+        short = {self._pulled_face(f) for f in forces if not self._concrete_carries([f])}
+        if not short or not verdict.passes or limits is None:
+            return
+        area = {"b": self._A_s_bot.m_as(_MM2), "t": self._A_s_top.m_as(_MM2)}
+        before = {"b": self._A_s_bot, "t": self._A_s_top}
+        kept = [self._longitudinal_snapshot(face) for face in ("b", "t")]
+        layers = {face: self._layers_up_to_the_ratio(limits, area[face]) for face in ("b", "t")}
+
+        # A face the shear does not ask more of keeps what the flexure asked for:
+        # all it has where that is compression steel, which no requirement names.
+        required = {"b": self.flexure_design.bottom.A_s_req, "t": self.flexure_design.top.A_s_req}
+        floor = {face: required[face].m_as(_MM2) or area[face] for face in ("b", "t")}
+        carries = self._shear_reader(forces)
+        for face, other in (("b", "t"), ("t", "b")):
+            if face in short:
+                # The shear reads the shallower of the two faces, so the least steel is
+                # sought beside the thinnest bar the other can have: no mat does with less.
+                beside = min((d_b for _, _, d_b in layers[other]), default=0.0) if floor[other] > 0 else 0.0
+                least = self._area_for_shear(layers[face], lambda layer: carries(face, layer, beside))
+                if least is None:
+                    self._put_back(kept)
+                    return
+                floor[face] = max(floor[face], least)
+
+        for bottom, top in self._mats_over(floor, layers):
+            if carries("b", bottom, top[2]) and carries("t", top, bottom[2]):
+                self._apply_mat((bottom[1], top[1]), (bottom[2], top[2]))
+                found = self._flexure_verdict(forces, ("bot", "top"))
+                if self._concrete_carries(forces) and found.passes and (found.preferred or not verdict.preferred):
+                    break
+        else:
+            self._put_back(kept)
+            return
+
+        with self._design_in_progress():
+            for face in ("b", "t"):
+                self._record_longitudinal_options(face, None, None)
+            self.check_flexure(forces)
+            self.check_shear(forces)
+            self._verify_longitudinal_options(forces)
+            self._target_warnings = target_dcr_warnings(self)
+        after = {"b": self._A_s_bot, "t": self._A_s_top}
+        # The other face too where it takes more, to keep the module or for its bars to sit no deeper.
+        self._raised_for_shear = {
+            face: before[face] for face in ("b", "t") if face in short or after[face] > before[face] * (1 + 1e-9)
+        }
+
+    @staticmethod
+    def _pulled_face(force: Forces) -> str:
+        """The face whose steel the shear strength reads under ``force``: the bottom where there is no moment."""
+        return "b" if force._M_y.magnitude >= 0 else "t"
+
+    def _put_back(self, snapshots: list[dict[str, Any]]) -> None:
+        for snapshot in snapshots:
+            self._restore_longitudinal(snapshot)
+
+    def _concrete_carries(self, forces: list[Forces]) -> bool:
+        """:meth:`_concrete_carries_the_shear` of the bars now on the section, under ``forces``; values only."""
+        for force in forces:
+            check = capture_shear_check(self, force.label, self._run_shear_check(force, report=False))
+            if not self._needs_no_stirrups(check):
+                return False
+        return True
+
+    def _layers_up_to_the_ratio(
+        self, limits: tuple[float, float, float], flexure_area: float
+    ) -> list[tuple[float, float, float]]:
+        """The layers a face may take, as (area, spacing, diameter) in mm, lightest first.
+
+        The bars and spacings of :meth:`_mat_candidates`, and at most
+        ``max_shear_ratio`` of steel where that is more than the
+        ``flexure_area`` the face already has.
+        """
+        s_lo, s_hi, step = limits
+        span = self._bar_span().m_as(mm)
+        clear = self.settings.clear_spacing.m_as(mm)
+        width, depth = self.width.m_as(mm), (self.height - self.c_c).m_as(mm)
+        rebar = self._create_rebar_designer()
+        found = []
+        for bar in rebar.rebar_diameters:
+            if not self.settings.minimum_longitudinal_diameter <= bar <= self.settings.max_longitudinal_diameter:
+                continue
+            d_b, bar_area = bar.m_as(mm), rebar.rebar_areas[bar].m_as(_MM2)
+            most = max(self.max_shear_ratio * width * (depth - d_b / 2), flexure_area) * (1 + 1e-9)
+            for k in range(math.ceil(s_lo / step), math.floor(s_hi / step + 1e-9) + 1):
+                area = _whole_bars_in_span(span, k * step) * bar_area
+                if k * step - d_b >= clear and area <= most:
+                    found.append((area, k * step, d_b))
+        return sorted(found)
+
+    def _shear_reader(self, forces: list[Forces]) -> Callable[[str, tuple[float, float, float], float], bool]:
+        """Whether the concrete carries the shear of the combinations that pull a face, by its layer and the bar opposite.
+
+        ``carries(face, layer, beside)``, with ``beside`` the diameter on the
+        other face, 0 for none. That shear reads the area of the layer and the
+        shallower of the two depths, which the thicker bar sets, so each such
+        pair is checked once. It leaves its bars on the section.
+        """
+        known: dict[tuple[str, float, float], bool] = {}
+
+        def carries(face: str, layer: tuple[float, float, float], beside: float) -> bool:
+            pulling = [force for force in forces if self._pulled_face(force) == face]
+            if not pulling:
+                return True
+            area, spacing, d_b = layer
+            key = (face, round(area, 3), max(d_b, beside))
+            if key not in known:
+                self._apply_mat(
+                    (spacing or beside * 10, spacing or beside * 10), (d_b, beside) if face == "b" else (beside, d_b)
+                )
+                known[key] = self._concrete_carries(pulling)
+            return known[key]
+
+        return carries
+
+    @staticmethod
+    def _area_for_shear(
+        layers: list[tuple[float, float, float]], carries: Callable[[tuple[float, float, float]], bool]
+    ) -> float | None:
+        """The least area of ``layers``, sorted by it, that ``carries`` the shear.
+
+        Halved rather than walked: the strength grows with the area but for the
+        few per cent of depth a thicker bar costs. As it grows with the cube
+        root of the area at most, 20 % less steel is 7 % less strength, more
+        than those bars differ by, so the layers just below are walked too.
+        """
+        first, last = 0, len(layers) - 1
+        reached = bool(layers) and carries(layers[last])
+        while reached and first < last:
+            middle = (first + last) // 2
+            if carries(layers[middle]):
+                last = middle
+            else:
+                first = middle + 1
+        for layer in layers[:last]:
+            if layer[0] >= 0.8 * layers[last][0] and carries(layer):
+                return layer[0]
+        return layers[last][0] if reached else None
+
+    def _mats_over(
+        self, floor: Mapping[str, float], layers: Mapping[str, list[tuple[float, float, float]]]
+    ) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
+        """The mats of ``layers`` with at least ``floor`` on each face, lightest first, as (bottom, top).
+
+        The top at the module of the bottom or at twice it, and among equals the
+        wider module, as :meth:`_mat_candidates` ranks them.
+        """
+        bare = [(0.0, 0.0, 0.0)]
+        bottoms, tops = (
+            [layer for layer in layers[face] if layer[0] >= floor[face] * (1 - 1e-9)] if floor[face] > 0 else bare
+            for face in ("b", "t")
+        )
+        mats = [
+            (bottom[0] + top[0], -max(bottom[1], top[1]), bottom, top)
+            for bottom in bottoms
+            for top in tops
+            if not bottom[1] or not top[1] or any(math.isclose(top[1], factor * bottom[1]) for factor in (1, 2))
+        ]
+        return [(bottom, top) for _, _, bottom, top in sorted(mats)]
 
     def _leaves_out_stirrups(self, A_v_req: Quantity) -> bool:
         """Always, in a design that may only suggest more height."""
@@ -1033,15 +1240,17 @@ class Footing(OneWaySlab):
 
     def _concrete_carries_the_shear(self) -> bool:
         """Whether the section has no stirrups and its last shear check asks for none under any combination."""
-        return not self._stirrup_n and all(
-            check.DCR <= 1.0 and (check.A_v_req is None or check.A_v_req.magnitude <= 0) for check in self.shear_checks
-        )
+        return not self._stirrup_n and all(self._needs_no_stirrups(check) for check in self.shear_checks)
+
+    @staticmethod
+    def _needs_no_stirrups(check: ShearCheck) -> bool:
+        return check.DCR <= 1.0 and (check.A_v_req is None or check.A_v_req.magnitude <= 0)
 
     def _first_height_that_verifies(self, forces: list[Forces], h_max: Quantity) -> Footing | None:
         """A copy of this footing, designed at the first step above its height that ends without stirrups and verifies.
 
-        The copy gets the plain design, the one the caller will run at the
-        height suggested, so the two cannot disagree.
+        The copy gets the design the caller will run at the height suggested,
+        with the option, so the two cannot disagree.
         """
         step = self.height_step
         # The tolerance keeps a height that is a multiple of the step from being its own next one.
@@ -1052,7 +1261,7 @@ class Footing(OneWaySlab):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 trial = replace(self, height=k * step, settings=copy(self.settings))
-                super(Footing, trial).design(forces)
+                trial._design_without_stirrups(forces)
             verdict = trial._flexure_verdict(forces, ("bot", "top"))
             if (
                 trial._concrete_carries_the_shear()
@@ -1072,6 +1281,7 @@ class Footing(OneWaySlab):
         return (
             *(round(float(length.m_as(mm)), 6) for length in lengths),
             self.max_layers,
+            self.max_shear_ratio,
             repr(self.concrete),
             repr(self.steel_bar),
             repr(self.settings),
@@ -1094,8 +1304,9 @@ class Footing(OneWaySlab):
 
     @contextmanager
     def _design_in_progress(self) -> Iterator[None]:
-        """Any design starts by dropping what the last one suggested."""
+        """Any design starts by dropping what the last one suggested, and why it laid its mat."""
         self._forget_geometry()
+        self._raised_for_shear = {}
         with super()._design_in_progress():
             yield
 
@@ -1103,6 +1314,7 @@ class Footing(OneWaySlab):
         super()._drop_results()
         if not self._designing:
             self._forget_geometry()
+            self._raised_for_shear = {}
 
     def flexure_check_results(self, forces: list[Forces]) -> tuple[FlexureCheck, ...]:
         self._forget_geometry_of_another_question(forces)

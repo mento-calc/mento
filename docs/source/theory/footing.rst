@@ -365,16 +365,25 @@ Suggesting a height
 
 ``design(suggest_geometry=True)`` answers a section that is not enough with a height instead of
 stirrups. It adds no formula. The section is designed as always; if that ends with stirrups, it is
-designed again leaving them out, and its DCR is the one of the concrete alone. If the shear or the
-flexure does not verify, a copy is designed at each multiple of ``height_step`` above the height
-given, and the first that ends without stirrups and passes its own checks is the suggestion. The
+designed again leaving them out. If the concrete alone does not carry the shear over that mat, the
+lightest one-layer mat that lets it is looked for: the least steel that carries the shear on each
+face, found by checking the section with it, and from there the mats lightest first, verified in
+shear and flexure. The steel laid for the shear stops at
+:math:`A_s / (b\,d) \le` ``max_shear_ratio``, 0.6 % by default. That limit is practice, not a clause.
+
+If no mat within it carries the shear, or the flexure does not verify, the section keeps the mat of
+the flexure and its DCR, and a copy is designed in the same way at each multiple of ``height_step``
+above the height given. The first that passes its own checks is the suggestion. The
 heights are tried in order and none is skipped, because verifying is not monotonic in the height:
 the mat changes from one to the next, and the shear strength without stirrups reads its steel ratio.
 
 Under ACI 318-19 and CIRSOC 201-25 that strength (row (c) of Table 22.5.5.1) grows slowly with the
 depth. With :math:`\lambda_s` of Eq. (22.5.5.1.3), which mento applies to footings, it goes as
 :math:`\lambda_s \rho_w^{1/3} b_w d`: about :math:`d^{1/2}` in a deep mat governed by its minimum
-steel, whose ratio stays constant. A shear DCR well above 1 therefore asks for a lot of height.
+steel, whose ratio stays constant. A shear DCR well above 1 therefore asks for a lot of height over
+the mat of the flexure, which is why a heavier one is tried first. In EN 1992-1-1 Eq. (6.2a) the
+strength goes with :math:`\rho_l^{1/3}` too, up to :math:`\rho_l = 0.02`, and :math:`v_{min}` does
+not read the steel.
 
 A face short of nothing but :math:`A_{s,min}` is not a reason to suggest a height, since that
 minimum grows with it.

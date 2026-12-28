@@ -105,6 +105,13 @@ Codes
     closest and the DCR past 1, with ``As_below_required`` and
     ``section_too_small_for_moment`` where they apply. ``values`` carries
     ``d_b``, that bar, and ``h``, the depth. No face or combination label.
+``mat_raised_for_shear``
+    A footing designed with ``suggest_geometry=True`` carries more steel on
+    that face than the flexure asks for, so that the concrete carries the
+    shear without stirrups. ``values`` carries ``A_s``, the steel it has, and
+    ``A_s_flexure``, what the flexure had laid, which
+    ``flexure_design.<face>.A_s_raised_from`` reads too. Informative. It lasts
+    while the design's layout is on the section.
 ``height_not_enough``
     A footing designed with ``suggest_geometry=True`` does not verify at its
     height, in shear without stirrups or in flexure, and a greater one does.
@@ -355,6 +362,10 @@ _MESSAGES: Dict[str, str] = {
     "depth_too_small_for_one_layer": (
         "Not even one layer of {d_b}, the largest bar in the catalogue, carries the moment within the "
         "code's limits at h = {h}: the footing needs more depth."
+    ),
+    "mat_raised_for_shear": (
+        "Steel on the {face}: the shear sets it. A_s = {A_s} instead of the {A_s_flexure} laid for the flexure, so that "
+        "the concrete carries the shear without stirrups."
     ),
     "height_not_enough": (
         "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
@@ -799,12 +810,17 @@ def bar_limit_warnings(beam: "RectangularBeam") -> List[_Raw]:
 
 
 def geometry_warnings(beam: "RectangularBeam") -> List[_Raw]:
-    """What a design asked to suggest a geometry found, while it holds. Only a footing has it to give."""
+    """What a design asked to suggest a geometry did and found, while it holds. Only a footing has it to give."""
+    found: List[_Raw] = []
+    for letter, A_s in (("b", beam._A_s_bot), ("t", beam._A_s_top)):
+        before = beam._flexure_area_before_shear(letter)
+        if before is not None:
+            values = {"A_s": A_s, "A_s_flexure": before}
+            found.append(_with_units(_Raw("mat_raised_for_shear", values, _face_name(letter)), beam))
     verdict = getattr(beam, "_geometry_verdict", None)
-    if verdict is None:
-        return []
-    code, values = verdict
-    return [_Raw(code, dict(values))]
+    if verdict is not None:
+        found.append(_Raw(verdict[0], dict(verdict[1])))
+    return found
 
 
 # ---------------------------------------------------------------------------

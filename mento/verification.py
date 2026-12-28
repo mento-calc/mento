@@ -103,6 +103,7 @@ WARNING_CATEGORY: dict[str, str] = {
     "bar_diameter_above_max": "informative",
     "depth_too_small_for_one_layer": "resistance",
     # The DCRs and the limits missed say whether the section fails; these say what to do about it.
+    "mat_raised_for_shear": "informative",
     "height_not_enough": "informative",
     "no_height_verifies": "informative",
     "stirrups_required": "resistance",

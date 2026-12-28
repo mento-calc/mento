@@ -343,6 +343,13 @@ ES.update(
             "la norma con h = {h}: la zapata necesita más canto."
         ),
         (
+            "Steel on the {face}: the shear sets it. A_s = {A_s} instead of the {A_s_flexure} laid for the flexure, so that "
+            "the concrete carries the shear without stirrups."
+        ): (
+            "Armadura de la {face}: la fija el corte. A_s = {A_s} en vez de los {A_s_flexure} puestos por "
+            "flexión, para que el hormigón resista el corte sin estribos."
+        ),
+        (
             "Height h = {h} is not enough: shear DCR {DCR_shear} without stirrups, flexural DCR {DCR_flexure} "
             "(at most {DCR_flexure_max}). For these same forces h = {h_suggested} verifies; the section keeps its "
             "height. Work the forces out again if you change it: the self-weight and the critical sections move."

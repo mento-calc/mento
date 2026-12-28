@@ -567,6 +567,10 @@ class RectangularBeam(RectangularSection, _DesignCodeAttributes):
         """The bar a design put on ``face`` past ``max_longitudinal_diameter``. A beam's never goes past it."""
         return None
 
+    def _flexure_area_before_shear(self, face: str) -> Optional[Quantity]:
+        """What the flexure asked of ``face`` where a design laid more for the shear: only a footing does."""
+        return None
+
     def _bar_short_of_depth(self) -> Optional[Quantity]:
         """The largest bar there is, if a design found the section too shallow even for it. Not a beam's verdict."""
         return None

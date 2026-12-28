@@ -937,6 +937,12 @@ class FlexureFaceDesign:
     catalogue that carries the moment (:class:`~mento.slab.Footing`), and says
     so with the warning ``bar_diameter_above_max``.
 
+    ``A_s_raised_from`` is the steel the flexure had put on this face where
+    the shear sets the mat: a footing designed with ``suggest_geometry=True``
+    lays a heavier one so that the concrete carries the shear without
+    stirrups, and says so with the warning ``mat_raised_for_shear``. ``None``
+    everywhere else.
+
     ``epsilon_t`` (ACI 318-19, CIRSOC 201-25) and ``x_u_d`` (EN 1992-1-1)
     are the ductility of the face as reinforced, as the governing
     combination saw it, which the limits on moment redistribution read --
@@ -959,6 +965,7 @@ class FlexureFaceDesign:
     d_b_above_max: Optional[Quantity] = None
     epsilon_t: Optional[float] = None
     x_u_d: Optional[float] = None
+    A_s_raised_from: Optional[Quantity] = None
 
     @property
     def complies(self) -> bool:
@@ -1201,6 +1208,11 @@ class GeometrySuggestion:
     that copy, the same objects the section gives of itself, so the mat is
     ``reinforcement.bottom`` and ``reinforcement.top``.
 
+    ``flexure_design.bottom.A_s_raised_from`` says whether the shear sets the
+    mat. To get it on a footing of that height, design it with
+    ``suggest_geometry=True`` as well: a plain ``design()`` answers the shear
+    with stirrups over the mat of the flexure.
+
     It holds for the forces the design was given. Another height changes the
     self-weight and moves the critical sections, so the forces have to be
     worked out again and the section designed with them. It is about the
@@ -1272,6 +1284,7 @@ def _face(beam: RectangularBeam, face: str) -> FlexureFaceDesign:
         d_b_above_max=beam._bar_above_max(face),
         epsilon_t=worst.epsilon_t,
         x_u_d=worst.x_u_d,
+        A_s_raised_from=beam._flexure_area_before_shear(face),
     )
 
 
