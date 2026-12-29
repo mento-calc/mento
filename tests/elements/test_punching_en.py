@@ -778,3 +778,23 @@ class TestReports:
             reports.show_design(found)
         assert "stirrups Ø10 in a square grid; 3 rows every 18.0 cm" in shown[0]
         assert "reinforced_ceiling" in shown[1]
+
+
+class TestFarFreeEdge:
+    """An edge the slab reaches metres away changes nothing."""
+
+    def test_long_column(self) -> None:
+        alone = node(rectangle(400, 1200), load(500)).check().shear
+        for distance in (1000, 6000):
+            case = PunchingNode(slab(), rectangle(400, 1200), load(500), edges={"+y": distance * mm})
+            assert case.check().shear.DCR == pytest.approx(alone.DCR, rel=1e-9)
+
+    @pytest.mark.parametrize("rebar", [strips(), grid_of_studs(3)])
+    def test_section_past_the_reinforcement(self, rebar: Any) -> None:
+        def outer(distance: float | None) -> float:
+            edges = None if distance is None else {"+x": distance * mm}
+            case = PunchingNode(slab(), rectangle(400, 400), load(500), edges=edges, reinforcement=rebar)
+            return case.outer_section(lambda d: 1.5 * d, corner_style="round", gap=2 * D).properties.b_0
+
+        assert outer(6000) == pytest.approx(outer(None), rel=1e-9)
+        assert outer(300) < outer(None)

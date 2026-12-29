@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import asin, atan2, copysign, cos, hypot, inf, isclose, isfinite, pi, sin, ulp
-from typing import List, Literal, Sequence, Tuple
+from typing import List, Literal, Optional, Sequence, Tuple
 from shapely import line_merge
 from shapely.affinity import rotate, translate
 from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon, box
@@ -27,10 +27,15 @@ class PunchingPerimeterCandidate:
     perimeter is the contour before reductions due to openings.
     reached_edges stores the slab edge segments where the contour ends,
     using the same coordinates and length unit as the perimeter.
+
+    located is the contour before the stretches a rule does not count, such as
+    the middle of a long side or what lies far from any leg, were taken out of
+    perimeter. None when nothing was.
     """
 
     perimeter: LineString | MultiLineString
     reached_edges: Tuple[Segment, ...] = ()
+    located: Optional[LineString | MultiLineString] = None
 
 
 @dataclass(frozen=True)
@@ -991,9 +996,11 @@ def enclosing_perimeter_candidates(
             contour = LineString(opened.exterior.coords)
             if reached:
                 contour = line_merge(contour.intersection(slab_inside))
+            located = None
             if gap is not None:
+                located = contour
                 contour = line_merge(contour.difference(_bare_stretches(points, steel, offset, gap)))
-            candidates.append(PunchingPerimeterCandidate(perimeter=contour, reached_edges=tuple(reached)))
+            candidates.append(PunchingPerimeterCandidate(contour, tuple(reached), located))
     return candidates
 
 
@@ -1070,12 +1077,17 @@ def longest_visible(line: LineString, hidden: Sequence[XY], bands: Sequence[Poly
 
     ``hidden`` are the (start, end) angles of the shadows seen from the origin.
     """
-    left: LineString | MultiLineString = line
-    for start, end in hidden:
-        left = subtract_opening_shadow(left, start, end)
+    left = _in_the_open(line, hidden)
     for band in bands:
         left = left.difference(band)
     return float(max((piece.length for piece in getattr(left, "geoms", [left])), default=0.0))
+
+
+def _in_the_open(line: LineString | MultiLineString, shadows: Sequence[XY]) -> LineString | MultiLineString:
+    """What the shadows of the openings leave of a line."""
+    for start, end in shadows:
+        line = subtract_opening_shadow(line, start, end)
+    return line
 
 
 def shortest_perimeter(
@@ -1087,18 +1099,21 @@ def shortest_perimeter(
     shadows are (start, end) angles seen from the origin. Between contours
     of equal length the one that reaches more free edges is returned: its
     centroid is the farthest from the column.
+
+    The contours are compared as located. The legs to a far edge count for
+    nothing under some rules, and without them its contour would come out the
+    shortest however far the edge is.
     """
     if not candidates:
         raise ValueError("No contour fits the slab around this support.")
     best, left, best_length = candidates[0], LineString(), inf
     for candidate in candidates:
-        perimeter = candidate.perimeter
-        for start, end in shadows:
-            perimeter = subtract_opening_shadow(perimeter, start, end)
-        same = isclose(perimeter.length, best_length, rel_tol=1e-9)
+        perimeter = _in_the_open(candidate.perimeter, shadows)
+        length = perimeter.length if candidate.located is None else _in_the_open(candidate.located, shadows).length
+        same = isclose(length, best_length, rel_tol=1e-9)
         more_edges = len(candidate.reached_edges) > len(best.reached_edges)
-        if more_edges if same else perimeter.length < best_length:
-            best, left, best_length = candidate, perimeter, perimeter.length
+        if more_edges if same else length < best_length:
+            best, left, best_length = candidate, perimeter, length
     if left.is_empty:
         raise ValueError("The openings leave no critical perimeter around this support.")
     return best, left

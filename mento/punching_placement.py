@@ -98,7 +98,7 @@ def _corners_only(
     perimeter = contour.perimeter
     for band in idle_bands(bounds, reach, [_side(edge) for edge in contour.reached_edges]):
         perimeter = line_merge(perimeter.difference(translate(band, -origin[0], -origin[1])))
-    return replace(contour, perimeter=perimeter)
+    return replace(contour, perimeter=perimeter, located=contour.located or contour.perimeter)
 
 
 class NodeGeometry:
