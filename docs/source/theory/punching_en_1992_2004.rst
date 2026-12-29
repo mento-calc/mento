@@ -16,8 +16,8 @@ with openings and capitals; the check of the end and the corner of a wall.
 
    **Only punching is checked.** The flexure of the slab around the column, the minimum
    moments of §6.4.5(1) and the integrity reinforcement of §9.4.1(3) go apart. Not covered
-   either: polygonal columns, a contour between two opposite free edges, reinforcement around
-   a wall, a capital or a perimeter closer than 2d, inclined reinforcement and prestress.
+   either: polygonal columns, a contour that runs to two opposite free edges, where one-way
+   shear is the check to make, reinforcement around a wall, a capital or a perimeter closer than 2d, inclined reinforcement and prestress.
 
 .. code-block:: python
 

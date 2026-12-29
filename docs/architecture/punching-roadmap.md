@@ -19,8 +19,10 @@ written.
 >   past it and the walls (`mento/punching_placement.py`). `test_punching_union.py` compares
 >   the two.
 > - EN 1992-1-1 is in since 2026-12-28 (Phase 5), with walls and a declared reinforcement.
-> - **Left:** the check of a declared reinforcement and of walls under ACI, a contour between two
->   opposite free edges, and reinforcement around a capital or a polygonal column.
+> - A section that runs to two opposite free edges is refused: the slab is a strip there, in
+>   one-way shear.
+> - **Left:** the check of a declared reinforcement and of walls under ACI, and reinforcement
+>   around a capital or a polygonal column.
 
 Companion documents: [`ROADMAP.md`](ROADMAP.md) (Phases 0–4, all done) and
 [`adr/`](adr/) — in particular [ADR-0001](adr/0001-immutable-result-dataclasses.md),

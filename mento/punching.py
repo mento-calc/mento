@@ -1093,7 +1093,9 @@ class PunchingNode(NodeGeometry):
         then move in from the edge as far as they need, and the others spread
         over what is left. Without those sizes nothing moves and the result is
         'incomplete', or 'rejected' where not even a round head of the least
-        area would fit.
+        area would fit. Towards an edge farther away the lines stop where they
+        no longer fit, and the outer section runs to that edge if it is the
+        shorter. Openings past 4h and past the outer section change nothing.
 
         EN 1992-1-1 also sizes stirrups in a square grid, system="stirrup_grid".
         Its result carries the arrangement in ``reinforcement``, ready for a

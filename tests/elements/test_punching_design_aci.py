@@ -3,7 +3,7 @@
 import math
 import pytest
 
-from mento import Column, PunchingSlab, PunchingNode, PunchingForces, StudRails
+from mento import Column, Opening, PunchingSlab, PunchingNode, PunchingForces, StudRails
 from mento.material import Concrete_ACI_318_19
 from mento.codes.aci_318_19.equations import punching_reinforcement as eq
 from mento.punching_results import PunchingCheckNotRunError
@@ -163,8 +163,6 @@ def test_si_beta_size_limit_and_threshold():
 
 def test_no_false_pass_at_ceiling_or_unsupported_topology(steel):
     assert "stress_ceiling" in design(us(steel, v=500)).issues
-    with pytest.raises(NotImplementedError, match="unique"):
-        design(us(steel, edges={"+x": 50 * inch}), lines=4)
     with pytest.raises(ValueError, match="corner_method"):
         design(us(steel, edges={"+x": 0 * inch, "+y": 0 * inch}, method=None))
 
@@ -429,3 +427,70 @@ def test_rejected_plot_identifies_failure_even_when_outer_passes(steel):
     text = " ".join(t.get_text() for t in fig.texts)
     assert "RECHAZADO" in text and "Exterior" in text
     assert "Primera línea" in text and "Paso radial" in text and "Separación transversal" in text
+
+
+# --- Free edges and openings away from the column ----------------------------
+
+BY_EDGE = dict(diameter=0.375 * inch, head=1.25 * inch, rail_width=1 * inch)
+
+
+def test_a_far_edge_or_opening_changes_nothing(steel):
+    alone = design(us(steel, v=261), **BY_EDGE)
+    assert alone.status == "sized"
+    far = us(steel, v=261)
+    far.openings = [Opening("rectangular", x=200 * inch, y=0 * inch, b=12 * inch, h=12 * inch)]
+    cases = [far] + [us(steel, v=261, edges=dict.fromkeys(e, 240 * inch)) for e in (["+x"], ["+x", "-x"], ["-x", "+y"])]
+    for node in cases:
+        found = design(node, **BY_EDGE)
+        assert found.status == "sized" and found.layout.cut_short == ()
+        assert found.layout.lines == alone.layout.lines
+        assert found.outer.DCR == pytest.approx(alone.outer.DCR)
+    # So far away the size of the head cannot matter.
+    assert design(us(steel, v=261, edges={"+x": 120 * inch}), diameter=0.375 * inch).missing == ()
+
+
+def test_the_outer_section_runs_to_an_edge_past_the_inner_one(steel):
+    fixed = dict(first=4 * inch, spacing=5 * inch, lines=4, legs_x=3, legs_y=3)
+    # r = 19, so the closed section is 23 from the faces and its corners lose 19 + 4 (2 - sqrt 2).
+    corner = 23 - 4 * (math.sqrt(2) - 1)
+    lost = corner * (2 - math.sqrt(2))
+    closed = design(us(steel, v=261), **BY_EDGE, **fixed)
+    assert closed.outer.b_0.magnitude == pytest.approx(4 * 66 - 4 * lost)
+    result = design(us(steel, v=261, edges={"+x": 20 * inch}), **BY_EDGE, **fixed)
+    assert result.bare.section.edges == () and result.outer.section.edges == ("+x",)
+    assert result.outer.b_0.magnitude == pytest.approx(66 + 2 * (20 + 23 + 20) - 2 * lost)
+    # 20 less 1 of cover and half a head leaves room at 4, 9 and 14, not at 19.
+    assert result.layout.cut_short == (("+x", 3),)
+    assert sum(x.magnitude > 10.01 and abs(y.magnitude) <= 10 for x, y in result.layout.centers(2)) == 3
+    assert not any(x.magnitude > 10.01 and abs(y.magnitude) <= 10 for x, y in result.layout.centers(3))
+    assert not {"edge_cover", "edge_lines"} & set(result.issues)
+
+
+def test_too_few_lines_towards_an_edge(steel):
+    # A narrow column: the closed inner section is the shortest although only one line fits.
+    node = us(steel, v=150, h=2, edges={"+x": 9.3 * inch})
+    result = design(node, **BY_EDGE, first=4 * inch, spacing=4 * inch, lines=3, legs_x=2, legs_y=3)
+    assert result.bare.section.edges == ()
+    assert result.layout.cut_short == (("+x", 1),) and "edge_lines" in result.issues
+
+
+def test_an_opening_that_counts_is_refused(steel):
+    # 4h is 40 in. The second one is past it but inside a long arrangement.
+    for x, lines in ((45, None), (56, 12)):
+        node = us(steel, v=261)
+        node.openings = [Opening("rectangular", x=x * inch, y=0 * inch, b=10 * inch, h=10 * inch)]
+        with pytest.raises(NotImplementedError, match="22.6.4.3"):
+            design(node, **BY_EDGE, first=4 * inch, spacing=5 * inch, lines=lines)
+
+
+def test_the_reports_say_where_lines_stop(steel, tmp_path, monkeypatch):
+    from docx import Document
+
+    node = us(steel, v=261, edges={"+x": 20 * inch})
+    options = dict(system="studs", f_yt=50 * ksi, first=4 * inch, spacing=5 * inch, lines=4, **BY_EDGE)
+    shown = []
+    monkeypatch.setattr("mento.reports.punching._show", shown.append)
+    show_design(node.design(**options))
+    assert "at +x only 3 of the 4 lines" in shown[0]
+    doc = Document(node.punching_results_detailed_doc(tmp_path / "far.docx", design_options=options))
+    assert any("+x entran 3 de las 4 líneas" in p.text for p in doc.paragraphs)

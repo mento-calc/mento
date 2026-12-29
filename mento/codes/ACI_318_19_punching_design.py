@@ -6,11 +6,13 @@ import math
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
+from mento._geometry.edges import refuse_strip
 from mento.codes.ACI_318_19_punching import _section_check
 from mento.codes.aci_318_19.equations import punching_reinforcement as eq
 from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
-from mento.punching_perimeter import build_critical_perimeter
+from mento.codes.aci_318_19.punching_sections import opening_clearances
+from mento.punching_perimeter import PerimeterFloats, build_critical_perimeter
 from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching, identify_checks
 from mento.units import MPa, psi, inch, mm, Quantity
 
@@ -94,6 +96,53 @@ def _spans(
     return along(1), along(0)
 
 
+def _outer_sections(
+    node: PunchingNode, offset: float, unit: str, inner: tuple[str, ...], short: tuple[str, ...]
+) -> list[PerimeterFloats]:
+    """The shortest polygon past the reinforcement that fits on the slab, and any other as long.
+
+    It runs to the edges the inner section reaches, where there is no
+    reinforcement, and to those that stop some lines short. Whether it runs to
+    another one depends on how far that edge is.
+    """
+    column = node.loaded_column
+    trim = eq.outer_chamfer(offset, float(node.slab.d_avg.to(unit).magnitude))
+    L = node.slab.d_avg.to(unit).units
+    found = []
+    for reach in node.free_edge_subsets():
+        if len(reach) == 4 or not {*inner, *short} <= set(reach):
+            continue
+        section = build_critical_perimeter(
+            column.b, column.h, offset * L, corners="straight", edges=node.edges, reach=reach, chamfer=trim * L
+        ).floats(unit)
+        if section.fits:
+            found.append(section)
+    if not found:
+        raise ValueError("No section past the reinforcement fits on the slab.")
+    least = min(section.length for section in found)
+    found = [section for section in found if math.isclose(section.length, least, rel_tol=1e-12)]
+    for section in found:
+        refuse_strip(section.edges_reached)
+    return found
+
+
+def _clear_of_openings(node: PunchingNode, sections: list[PerimeterFloats], unit: str) -> None:
+    """Refuse an opening that weakens a section or lies inside it, and pass over the rest."""
+    if not node.openings:
+        return
+    x, y = (float(size.to(unit).magnitude) / 2 for size in (node.loaded_column.b, node.loaded_column.h))
+    farthest = max(
+        (math.hypot(max(abs(a) - x, 0.0), max(abs(b) - y, 0.0)) for section in sections for a, b in section.vertices),
+        default=0.0,
+    )
+    nearest = min(opening_clearances(node, unit))
+    if nearest < 4 * float(node.slab.h.to(unit).magnitude) or nearest <= farthest:
+        raise NotImplementedError(
+            "An opening within 4h of the column (22.6.4.3) or inside the section past the reinforcement "
+            "needs a separate layout. Use check() for the slab without reinforcement."
+        )
+
+
 def design_punching_ACI_318_19(
     node: PunchingNode,
     *,
@@ -115,9 +164,9 @@ def design_punching_ACI_318_19(
     """One common layout for all combinations, without changing the bare check snapshot."""
     if node.loaded_column.shape != "rectangular":
         raise NotImplementedError("Reinforcement design requires a rectangular column. Use check() for other supports.")
-    if node.openings or node.capital is not None:
+    if node.capital is not None:
         raise NotImplementedError(
-            "Use check() for openings and capitals. Reinforcement layout across voids or steps needs separate verification."
+            "Use check() for capitals. Reinforcement layout across a step needs separate verification."
         )
     if system not in ("studs", "stirrups"):
         raise ValueError("Use studs or stirrups.")
@@ -160,11 +209,9 @@ def design_punching_ACI_318_19(
     ny = math.ceil(b / (2 * d)) + 1 if legs_y is None else _count(legs_y, 2, "legs_y")
     if bare.DCR <= 1 and lines is None:
         return PunchingDesign("not_required", bare)
-    if (
-        set(section.edges) != set(node.edges)
-        or sum(math.isclose(float(p.to(L).magnitude), b0, rel_tol=1e-12) for p in section.candidate_lengths) != 1
-    ):
-        raise NotImplementedError("Cruciform design needs a unique inner perimeter reaching every declared free edge.")
+    _clear_of_openings(node, [], unit)
+    if sum(math.isclose(float(p.to(L).magnitude), b0, rel_tol=1e-12) for p in section.candidate_lengths) != 1:
+        raise NotImplementedError("Cruciform design needs a unique inner perimeter.")
     faces_x = 2 - sum(e.endswith("x") for e in section.edges)
     faces_y = 2 - sum(e.endswith("y") for e in section.edges)
     # Automatic counts for stirrups allow pairing. Fixed counts may represent multiple-leg stirrups.
@@ -238,33 +285,57 @@ def design_punching_ACI_318_19(
             A_v_required=need * s * L**2,
             A_v_provided=provided * L**2,
         )
+    # The lines that fit before each free edge the inner section does not reach.
+    least_body = db if not studs else max(wide or math.sqrt(eq.MIN_HEAD_AREA_RATIO) * db, rail or 0.0)
+    room_for = {
+        side: max(0, math.floor((gap - cover - least_body / 2 - s0) / s + 1 + 1e-9))
+        for side, gap in gaps.items()
+        if side not in section.edges
+    }
     history: list[tuple[int, str, float]] = []
     for n in [lines] if lines is not None else range(1, max_lines + 1):
-        offset, trim = eq.outer_offsets(s0 + (n - 1) * s, d)
-        poly = build_critical_perimeter(
-            node.loaded_column.b,
-            node.loaded_column.h,
-            offset * L,
-            corners="straight",
-            edges=node.edges,
-            reach=section.edges,
-            chamfer=trim * L,
-        ).floats(unit)
-        checks = tuple(
-            _section_check(
-                node, f, poly, (poly.length,), outer_capacity=phi * exterior, outer_row="e" if studs else "a"
+        short = {side: fit for side, fit in room_for.items() if fit < n}
+        polygons = _outer_sections(node, eq.outer_offset(s0 + (n - 1) * s, d), unit, section.edges, tuple(short))
+        checks = identify_checks(
+            tuple(
+                max(
+                    (
+                        _section_check(
+                            node, f, p, (p.length,), outer_capacity=phi * exterior, outer_row="e" if studs else "a"
+                        )
+                        for p in polygons
+                    ),
+                    key=lambda check: check.DCR,
+                )
+                for f in node.forces
             )
-            for f in node.forces
         )
-        checks = identify_checks(checks)
         outer = envelope_punching(checks)
         history.append((n, outer.combination, outer.DCR))
         if outer.DCR <= 1:
             break
     if outer.DCR > 1:
         issues.append("outer_strength" if lines is not None else "search_limit")
+    poly = polygons[0]
+    _clear_of_openings(node, polygons, unit)
+    # A crack at 45 degrees from the column crosses the lines within d of it, on every side.
+    if any(fit < sum(s0 + k * s <= d * (1 + 1e-9) for k in range(n)) for fit in short.values()):
+        issues.append("edge_lines")
     layout = PunchingLayout(
-        system, db * L, fy * S, ab * L**2, nx, ny, count, s0 * L, s * L, n, grade, (b / 2 * L, h / 2 * L), section.edges
+        system,
+        db * L,
+        fy * S,
+        ab * L**2,
+        nx,
+        ny,
+        count,
+        s0 * L,
+        s * L,
+        n,
+        grade,
+        (b / 2 * L, h / 2 * L),
+        section.edges,
+        cut_short=tuple(short.items()),
     )
     if spans != ((-h / 2, h / 2), (-b / 2, b / 2)):
         (low_x, high_x), (low_y, high_y) = spans
@@ -273,7 +344,12 @@ def design_punching_ACI_318_19(
     missing: tuple[str, ...] = ()
     room = layout.edge_distance(node.edges)
     if room is not None:
-        misfit, missing = _edge_fit(float(room.to(L).magnitude), db, cover, studs, wide, rail)
+        space = float(room.to(L).magnitude)
+        # Heads and rails closer than a pitch would touch each other, so farther than this they always fit.
+        if known or space < max(s, pitch_x, pitch_y) / 2 + cover:
+            misfit, missing = _edge_fit(space, db, cover, studs, wide, rail)
+        else:
+            misfit = None
         if misfit is not None:
             issues.append(misfit)
     return PunchingDesign(

@@ -72,6 +72,15 @@ def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, 
     return holes
 
 
+def opening_clearances(node: PunchingNode, unit: str) -> list[float]:
+    """From the faces of a rectangular column to each opening."""
+    column = node.loaded_column
+    b, h = _length(column.b, unit), _length(column.h, unit)
+    face = column.face_distances(unit)
+    limits = {side: face[side] + _length(g, unit, positive=False) for side, g in node.edges.items()}
+    return [_clearance(node, void, b, h) for void in _holes(node, unit, b, h, limits)]
+
+
 def _effective(p: PerimeterFloats, holes: list[Void], active: tuple[int, ...]) -> PerimeterFloats:
     """Project from O. Only the physical void footprint is unloaded."""
     if not holes:

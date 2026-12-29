@@ -34,6 +34,11 @@ from the release history and are summaries rather than complete lists.
   steel keeps its cover, `edge_cover` or the `c_c` of the slab. Studs are measured at their
   widest part, `head` or `rail_width`, and the outer ones move in from the edge as far as they
   need. Without those two sizes nothing moves and the design is `incomplete` or `rejected`.
+  Towards an edge farther away the lines stop where they no longer fit, and an opening that
+  weakens no section is passed over.
+- **Free edges on opposite sides.** The node is checked as any other while its shortest section
+  goes around the column. Where it runs straight from one edge to the other the slab is a strip,
+  and `check()` asks for one-way shear instead.
 - `PunchingNode.results`, `results_detailed()` and `results_detailed_doc()`: the combination
   that governs, or the one asked for, section by section on screen and as a Word document, in
   English and Spanish. `plot()` draws the critical sections once the node is checked.

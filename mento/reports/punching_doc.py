@@ -661,6 +661,8 @@ class PunchingReport:
                 "Junto al borde libre las ramas se corren hacia adentro para respetar el recubrimiento. "
                 "Las posiciones se miden desde el eje de la columna. " + " ".join(along)
             )
+        for side, fit in layout.cut_short:
+            self.paragraph(f"Hacia el borde libre {side} entran {fit} de las {layout.lines} líneas.")
         self.figure(
             plot_check(n, outer, design=design),
             "Los puntos azules representan las ramas y el trazo azul punteado marca la sección interior. El perímetro verde y la tensión corresponden a la sección exterior de §22.6.4.2.",

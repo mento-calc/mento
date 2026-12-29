@@ -691,6 +691,8 @@ def show_design(result: "PunchingDesign") -> None:
         if p.spans is not None:
             along = [f"{low:~P.1f} to {high:~P.1f} along {t}" for (low, high), t in zip(p.spans, "yx")]
             parts.append("Moved in from the free edge: legs from " + " and from ".join(along) + ", off the axis.")
+        for side, fit in p.cut_short:
+            parts.append(f"Towards the free edge at {side} only {fit} of the {p.lines} lines fit.")
     if result.reinforcement is not None:
         parts.append(_reinforcement_label(result.reinforcement, imperial=False))
     if result.inner_DCR is not None and result.A_v_required is not None:

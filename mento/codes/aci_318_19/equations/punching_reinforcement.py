@@ -55,10 +55,15 @@ def steel_per_spacing(
     return need, minimum
 
 
-def outer_offsets(radius: float, d: float) -> tuple[float, float]:
-    """Face offset and chamfer for a cruciform array, ACI 318-19 §22.6.4.2.
+def outer_offset(radius: float, d: float) -> float:
+    """Face offset of the section past a cruciform array, d/2 from its last line. ACI 318-19 §22.6.4.2."""
+    return radius + d / 2
 
-    Normal offset d/2 to each straight leg and to the diagonal joining
-    adjacent rail ends. Each diagonal plane advances sqrt(2)*d/2 in x+y.
+
+def outer_chamfer(offset: float, d: float) -> float:
+    """Cut of the corners of that section along both sides.
+
+    The diagonal is d/2 away, along its normal, from the line that joins the
+    ends of adjacent rails, as in example D.3 of ACI 421.1R-20.
     """
-    return radius + d / 2, radius + (2 - math.sqrt(2)) * d / 2
+    return offset - (math.sqrt(2) - 1) * d / 2

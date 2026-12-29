@@ -14,6 +14,7 @@ _MESSAGES = {
     "search_limit": "Se agotaron las líneas ensayadas",
     "review_short_first_offset": "Revisar proximidad de la primera línea",
     "edge_cover": "Recubrimiento insuficiente en el borde libre",
+    "edge_lines": "No entran suficientes líneas hacia un borde libre",
     "head": "Falta declarar la cabeza del perno (head)",
     "rail_width": "Falta declarar el ancho del riel (rail_width)",
     "review_stirrup_pairing": "Revisar pares de ramas",

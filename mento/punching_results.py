@@ -477,17 +477,20 @@ class PunchingLayout:
     # First and last leg of the faces normal to x, along y, and of those normal to y, along x.
     # None while they stay flush with the sides of the column.
     spans: tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]] | None = None
+    # Faces towards a free edge where fewer lines fit, and how many do.
+    cut_short: tuple[tuple[str, int], ...] = ()
 
     def centers(self, line: int) -> Iterator[tuple[Quantity, Quantity]]:
         """Shaft centres on a zero-based peripheral line, measured from O."""
         if self.half_widths is None or not 0 <= line < self.lines:
             raise ValueError("Layout geometry and a valid line index are required.")
         offset: Quantity = self.first + line * self.spacing
+        ended = {side for side, lines in self.cut_short if line >= lines}
         for axis, count in enumerate((self.legs_x, self.legs_y)):
             half = self.half_widths[1 - axis]
             low, high = (-half, half) if self.spans is None else self.spans[axis]
             for sign in (-1, 1):
-                if ("+" if sign > 0 else "-") + "xy"[axis] in self.inactive:
+                if ("+" if sign > 0 else "-") + "xy"[axis] in (*self.inactive, *ended):
                     continue
                 t: Quantity = sign * (self.half_widths[axis] + offset)
                 for i in range(count):
@@ -497,19 +500,17 @@ class PunchingLayout:
                     yield (t, coord) if axis == 0 else (coord, t)
 
     def edge_distance(self, edges: Mapping[str, Quantity]) -> Quantity | None:
-        """From the closest free edge to the axis of a leg, negative past the edge. None without edges.
-
-        Only rails parallel to an edge can approach it, so the distance is the same on every line.
-        """
+        """From the closest free edge to the axis of a leg, negative past the edge. None without edges."""
         if not edges:
             return None
         assert self.half_widths is not None
         room: list[Quantity] = []
+        centers = [center for line in range(self.lines) for center in self.centers(line)]
         for face, gap in edges.items():
             axis = "xy".index(face[1])
             sign = 1 if face[0] == "+" else -1
             limit: Quantity = self.half_widths[axis] + gap
-            room.extend(limit - sign * center[axis] for center in self.centers(0))
+            room.extend(limit - sign * center[axis] for center in centers)
         return min(room)
 
 
