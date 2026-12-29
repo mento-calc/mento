@@ -7,7 +7,7 @@ import math
 from typing import TYPE_CHECKING
 
 from mento._geometry.contours import rectangle_offset
-from mento._geometry.edges import FreeEdge
+from mento._geometry.edges import FreeEdge, refuse_strip
 from mento._geometry.lines import Segment, XY, vertices, line_properties, width
 from mento._geometry.openings import Void, subtract_shadows, void_integrals
 from mento.punching_perimeter import PerimeterFloats
@@ -126,6 +126,8 @@ def _candidates(
 
     options = []
     for reach in node.free_edge_subsets():
+        if len(reach) == 4:
+            continue
         c = rectangle_offset(b, h, depth / 2, corners="straight", edges=edges, reach=reach)
         if not c.fits:
             continue
@@ -147,6 +149,8 @@ def _round_sections(
     """Research model with perpendicular end legs. No shadow or step on a curved section."""
     if node.capital is not None or node.openings:
         raise NotImplementedError("Use equivalent_square for circular columns with openings or capitals.")
+    if len({side[1] for side in limits}) != len(limits):
+        raise NotImplementedError("Opposite free edges need column_model equivalent_square on a circular column.")
     radius = (diameter + d) / 2
     options = [
         PerimeterFloats.round_section(radius, {k: limits[k] for k in reach}, unit)
@@ -228,6 +232,7 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
         for p in options:
             if not math.isclose(p.length, min(lengths), rel_tol=1e-12):
                 continue
+            refuse_strip(p.edges_reached)
             # The section at (d + t)/2 may fall past the edge of the thickening. The 45° crack it
             # stands for still has the full d + t while the projection is no shorter than t (§8.2.5).
             if cap is not None and name == "column" and min((cb - b) / 2, (ch - h) / 2) < t - 1e-12 * t:

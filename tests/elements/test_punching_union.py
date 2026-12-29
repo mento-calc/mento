@@ -166,14 +166,30 @@ def test_the_reinforcement_mirrors_with_the_edges(mirror: tuple[int, int]) -> No
     assert outer_turned.properties.y_g == pytest.approx(mirror[1] * outer.properties.y_g)
 
 
-def test_a_section_between_opposite_edges_is_refused() -> None:
-    """The legs know both edges; the generators of contours take one per axis."""
+def test_a_section_that_runs_to_opposite_edges_is_refused() -> None:
+    """There the slab is a strip in one-way shear."""
     node = make({"+x": 0, "-x": 0}, reinforcement=rails())
     assert all(abs(x) <= 150 for row in node.reinforcement_layout().rows for x, _ in row)
     with pytest.raises(NotImplementedError, match="opposite free edges"):
         node.critical_section(100 * mm)
     with pytest.raises(NotImplementedError, match="opposite free edges"):
         node.outer_section(lambda d: d / 2)
+
+
+@pytest.mark.parametrize("third", [{}, {"+y": 3000}])
+def test_opposite_edges_count_where_they_cut_the_section(third: dict[str, float]) -> None:
+    """Straight across the slab or closed around the column, whichever is shorter."""
+    alone = make({}, reinforcement=rails())
+    for gap in (3000,) if third else (3000, 1500):
+        node = make({"+x": gap, "-x": gap, **third}, reinforcement=rails())
+        for of in (lambda n: n.critical_section(100 * mm).b_0, lambda n: n.outer_section(lambda d: d / 2).widths):
+            assert of(node) == pytest.approx(of(alone))
+    # 300 wide, so 2 x 700 across the slab against 4 x 100 more than the outline of the column.
+    with pytest.raises(NotImplementedError, match="opposite free edges"):
+        make({"+x": 200, "-x": 200, **third}).critical_section(100 * mm)
+    # One edge near and one far: open to the near one alone.
+    one = make({"+x": 0, "-x": 3000}).critical_section(100 * mm)
+    assert one.b_0 == pytest.approx(make({"+x": 0}).critical_section(100 * mm).b_0)
 
 
 # --- The node ----------------------------------------------------------------

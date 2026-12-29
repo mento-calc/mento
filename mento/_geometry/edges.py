@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import hypot, isfinite
-from typing import Dict
+from typing import Collection, Dict
 
 from mento._geometry.lines import XY
 
@@ -94,3 +94,16 @@ class FreeEdge:
     def beyond(self, point: XY) -> float:
         """How far ``point`` lies past the edge, out of the slab; negative inside it."""
         return -(self.inward[0] * (point[0] - self.point[0]) + self.inward[1] * (point[1] - self.point[1]))
+
+
+def refuse_strip(reached: Collection[str]) -> None:
+    """Refuse a governing contour that runs to two opposite free edges.
+
+    Between them the slab is a strip, or the tip of one, and fails in one-way
+    shear across its width. A punching ratio would say nothing about that.
+    """
+    if any(f"+{axis}" in reached and f"-{axis}" in reached for axis in "xy"):
+        raise NotImplementedError(
+            "The critical section runs to two opposite free edges: there the slab works as a strip, not in "
+            "two-way shear. Check one-way shear across it; no punching ratio is given."
+        )

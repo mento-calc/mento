@@ -19,6 +19,7 @@ from dataclasses import replace
 from mento.codes.aci_318_19.punching_sections import SectionGeometry, special_sections
 from typing import TYPE_CHECKING, cast
 
+from mento._geometry.edges import refuse_strip
 from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.punching_results import PunchingCheck, PunchingSection
@@ -89,8 +90,6 @@ def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) ->
         punching_load(force)
         if force.V_z.magnitude < 0:
             raise NotImplementedError("Reversed punching is not supported.")
-    if len({side[-1] for side in node.edges}) != len(node.edges):
-        raise NotImplementedError("Opposite free edges are outside this punching check.")
     unit = "inch" if node.slab.unit_system == "imperial" else "mm"
     h = float(node.slab.h.to(unit).magnitude)
     for depth in (node.slab.d_x, node.slab.d_y):
@@ -113,6 +112,8 @@ def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) ->
     lengths = tuple(p.length for p in perimeters)
     shortest = min(lengths)
     minima = [p for p in perimeters if math.isclose(p.length, shortest, rel_tol=1e-12)]
+    for p in minima:
+        refuse_strip(p.edges_reached)
     return tuple(
         max((_section_check(node, force, p, lengths) for p in minima), key=lambda r: (r.DCR, -r.v_c.magnitude))
         for force in forces

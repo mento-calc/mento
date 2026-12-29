@@ -973,7 +973,7 @@ class PunchingNode(NodeGeometry):
         self._punching_checked = False
         self._punching_checks = ()
         self._checked_inputs = None
-        checks, result = self._solve() if self._corner_method or len(self.edges) != 2 else self._solve_corner()
+        checks, result = self._solve() if self._corner_method or len(self.edges) < 2 else self._solve_corner()
         self._punching_checks = checks
         self._punching_checked = True
         self._checked_inputs = self._inputs()

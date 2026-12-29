@@ -13,15 +13,17 @@ The unreinforced ACI check integrates its own contours in
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import product
 from math import inf
 from typing import TYPE_CHECKING, Callable, Literal, Mapping, Optional, Sequence, Tuple
 
 from shapely import line_merge
 from shapely.affinity import translate
-from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
+from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
+from mento._geometry.edges import refuse_strip
 from mento.column import Column, WallSupport
 from mento.punching_geometry import (
     NodeSection,
@@ -65,6 +67,11 @@ def _side(edge: Segment) -> str:
     return f"{'+' if x1 > 0 else '-'}x" if x1 == x2 else f"{'+' if y1 > 0 else '-'}y"
 
 
+def _to(contour: PunchingPerimeterCandidate, side: str) -> bool:
+    """Whether a contour runs to the free edge on a side."""
+    return side in [_side(edge) for edge in contour.reached_edges]
+
+
 def idle_bands(
     bounds: Tuple[float, float, float, float], reach: Tuple[float, float], sides: Sequence[str]
 ) -> list[Polygon]:
@@ -96,7 +103,10 @@ def _corners_only(
 ) -> PunchingPerimeterCandidate:
     """The contour, drawn from an origin, without what the middle of the long sides takes out."""
     perimeter = contour.perimeter
-    for band in idle_bands(bounds, reach, [_side(edge) for edge in contour.reached_edges]):
+    sides = [_side(edge) for edge in contour.reached_edges]
+    if len({side[1] for side in sides}) != len(sides):
+        return contour  # between two opposite edges it is only compared, never checked
+    for band in idle_bands(bounds, reach, sides):
         perimeter = line_merge(perimeter.difference(translate(band, -origin[0], -origin[1])))
     return replace(contour, perimeter=perimeter, located=contour.located or contour.perimeter)
 
@@ -273,6 +283,7 @@ class NodeGeometry:
         seen_from: Literal["support", "capital"] = "capital" if around == "capital" else "support"
         shadows = self._opening_shadows(origin, seen_from, opening_reach)
         contour, left = shortest_perimeter(candidates, shadows)
+        refuse_strip([_side(edge) for edge in contour.reached_edges])
         xmin, ymin, xmax, ymax = contour.perimeter.bounds
         perimeter = translate(left, *origin)
         middle = contour.perimeter.centroid
@@ -396,16 +407,17 @@ class NodeGeometry:
         if rows is not None and not 1 <= rows <= len(layout.rows):
             raise ValueError(f"rows must be between 1 and {len(layout.rows)}, got {rows}.")
         d = _mm(self.slab.d_avg)
-        edge_x, edge_y = self._edges()
-        candidates = enclosing_perimeter_candidates(
-            [leg for row in layout.rows[:rows] for leg in row],
-            self._support_outline(),
-            offset(d),
-            edge_x=edge_x,
-            edge_y=edge_y,
-            corner_style=corner_style,
-            quad_segs=quad_segs,
-            gap=gap,
+        candidates = self._between_edges(
+            lambda edge_x, edge_y: enclosing_perimeter_candidates(
+                [leg for row in layout.rows[:rows] for leg in row],
+                self._support_outline(),
+                offset(d),
+                edge_x=edge_x,
+                edge_y=edge_y,
+                corner_style=corner_style,
+                quad_segs=quad_segs,
+                gap=gap,
+            )
         )
         assert isinstance(self.column, Column)
         if corner_reach is not None and self.column.shape != "circular":
@@ -421,18 +433,52 @@ class NodeGeometry:
         face = self.column.face_distances("mm")
         return {side: face[side] + _mm(distance) for side, distance in self.edges.items()}
 
-    def _edges(self) -> Tuple[Optional[float], Optional[float]]:
-        """Signed coordinates of the free edges along x and y, ``None`` where the slab goes on.
+    def _between_edges(
+        self, build: Callable[[Optional[float], Optional[float]], list[PunchingPerimeterCandidate]]
+    ) -> list[PunchingPerimeterCandidate]:
+        """The contours on the slab, from a generator that takes one free edge per axis.
 
-        The generators of :mod:`mento.punching_geometry` take one edge per
-        axis. With one on each side of the column the contours that reach both
-        would be missing, and the shortest of the others is not the governing one.
+        ``build`` takes the signed coordinates of an edge along x and of one
+        along y, ``None`` where the slab goes on. With an edge on each side of
+        the column it is asked for one and for the other, and the contours that
+        run to both, straight lines across the slab, are added.
         """
         limits = self._limits()
-        if len({side[1] for side in limits}) != len(limits):
-            raise NotImplementedError("A section between two opposite free edges is not supported here yet.")
-        found = {side[1]: distance if side[0] == "+" else -distance for side, distance in limits.items()}
-        return found.get("x"), found.get("y")
+        choices: list[list[float]] = [
+            [(-1 if s == "-" else 1) * limits[s + axis] for s in "-+" if s + axis in limits] for axis in "xy"
+        ]
+        open_ends: list[Sequence[Optional[float]]] = [ends or [None] for ends in choices]
+        built = [item for x, y in product(*open_ends) for item in build(x, y)]
+        if all(len(choice) < 2 for choice in choices):
+            return built
+
+        far = 1e6
+        slab = self._cut_at_edges(far, far, -1e-6)
+        found = [item for item in built if slab.covers(item.perimeter)]
+
+        def line(axis: int, at: float, start: float, end: float) -> Segment:
+            """A segment along an axis, at a coordinate of the other one."""
+            return ((start, at), (end, at)) if axis == 0 else ((at, start), (at, end))
+
+        for axis, ends in enumerate(choices):
+            if len(ends) < 2:
+                continue
+            cross = 1 - axis
+            both = tuple(line(cross, end, -far, far) for end in ends)
+            across = {}
+            for high, side in enumerate(("-" + "xy"[cross], "+" + "xy"[cross])):
+                past = [(item.located or item.perimeter).bounds for item in built if not _to(item, side)]
+                if past and abs(past[0][cross + 2 * high]) <= limits.get(side, far) + 1e-6:
+                    across[side] = line(axis, past[0][cross + 2 * high], ends[0], ends[1])
+            if len(across) == 2:
+                found.append(PunchingPerimeterCandidate(MultiLineString(list(across.values())), both))
+            # With a third edge one of the two lines is enough: the tip of a slab.
+            for edge in choices[cross]:
+                side = ("-" if edge > 0 else "+") + "xy"[cross]
+                if side in across:
+                    third = line(axis, edge, -far, far)
+                    found.append(PunchingPerimeterCandidate(LineString(across[side]), (*both, third)))
+        return found
 
     def _slab_outline(self, inset: float) -> Polygon:
         """The slab in plan, ``inset`` from its free edges and without end elsewhere."""
@@ -496,7 +542,6 @@ class NodeGeometry:
 
         Empty when every contour around the column leaves its capital, unless ``past_capital`` keeps them.
         """
-        edge_x, edge_y = self._edges()
         x = y = 0.0
         c_x, c_y = self._column_size(column)
         shape: Literal["rectangular", "circular"] = "circular" if column.shape == "circular" else "rectangular"
@@ -505,24 +550,27 @@ class NodeGeometry:
             xmin, ymin, xmax, ymax = capital.bounds
             x, y, c_x, c_y, shape = (xmin + xmax) / 2, (ymin + ymax) / 2, xmax - xmin, ymax - ymin, "rectangular"
 
-        candidates = perimeter_candidates_near_edges(
-            c_x,
-            c_y,
-            offset,
-            edge_x=None if edge_x is None else edge_x - x,
-            edge_y=None if edge_y is None else edge_y - y,
-            corner_style=corner_style,
-            quad_segs=quad_segs,
-            column_shape=shape,
-        )
-        placed = [
-            replace(
-                item,
-                perimeter=translate(item.perimeter, x, y),
-                reached_edges=tuple(((a + x, b + y), (c + x, d + y)) for (a, b), (c, d) in item.reached_edges),
+        def build(edge_x: Optional[float], edge_y: Optional[float]) -> list[PunchingPerimeterCandidate]:
+            candidates = perimeter_candidates_near_edges(
+                c_x,
+                c_y,
+                offset,
+                edge_x=None if edge_x is None else edge_x - x,
+                edge_y=None if edge_y is None else edge_y - y,
+                corner_style=corner_style,
+                quad_segs=quad_segs,
+                column_shape=shape,
             )
-            for item in candidates
-        ]
+            return [
+                replace(
+                    item,
+                    perimeter=translate(item.perimeter, x, y),
+                    reached_edges=tuple(((a + x, b + y), (c + x, d + y)) for (a, b), (c, d) in item.reached_edges),
+                )
+                for item in candidates
+            ]
+
+        placed = self._between_edges(build)
         if around == "support" and capital is not None and not past_capital:
             inside = capital.buffer(1e-6)
             placed = [item for item in placed if inside.covers(item.perimeter)]

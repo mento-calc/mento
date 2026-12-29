@@ -903,8 +903,15 @@ class TestJointReference:
         edges = {"+x": 0 * cm, "-x": 0 * cm}
         node = PunchingNode(slab, col_interior, f1, edges=edges)
         assert node.edges == edges
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(NotImplementedError, match="one-way shear"):
             node.check()
+
+    def test_far_opposite_edges(self, slab, col_interior, f1):
+        alone = PunchingNode(slab, col_interior, f1).check()
+        edges = {side: 300 * cm for side in ("+x", "-x", "+y", "-y")}
+        for sides in (("+x", "-x"), ("+x", "-x", "+y"), tuple(edges)):
+            far = PunchingNode(slab, col_interior, f1, edges={side: edges[side] for side in sides}).check()
+            assert far.shear.DCR == alone.shear.DCR and far.status == alone.status
 
 
 def test_rechecking_after_edit_matches_new_slab(conc_aci, steel):
