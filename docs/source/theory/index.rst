@@ -68,7 +68,7 @@ What is implemented
    * - Punching slab
      - Two-way shear
      - Two-way shear
-     - :doc:`EN <punching_en_1992_2004>`; ACI in the API reference
+     - :doc:`EN <punching_en_1992_2004>`; ACI in the :doc:`user guide <../user_guide/punching>`
 
 **CIRSOC 201-25** is the Argentine adoption of ACI 318-19. ``Concrete_CIRSOC_201_25``
 subclasses ``Concrete_ACI_318_19``: the provisions are identical, the differences are

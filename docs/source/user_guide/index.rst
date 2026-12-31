@@ -18,6 +18,7 @@ User Guide
    footings
    shear_wall
    columns
+   punching
    node
    design_results
    language
