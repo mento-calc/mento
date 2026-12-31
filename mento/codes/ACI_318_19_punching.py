@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, cast
 
 from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
-from mento.punching_results import PunchingCheck, PunchingSection
+from mento.punching_results import PunchingCheck, PunchingSection, rotated
 from mento.codes.aci_318_19.equations import punching as eq
 from mento.units import mm, inch, N, lbf, MPa, psi
 
@@ -155,10 +155,14 @@ def _section_check(
         strengths = ((outer_row, outer_capacity),)
         table = "22.6.6.1"
     capacity = min(value for _, value in strengths)
+    # A turned column is solved in its own axes, where the section and the shares of moment are
+    # defined, and reported in those of the slab. (M_y, M_x) turns with the axes as (x, y) does.
+    turn = node.turn()
+    m_y, m_x = rotated(float(force.M_y.to(F * L).magnitude), float(force.M_x.to(F * L).magnitude), -turn)
     V, mx, my = eq.net_section_actions(
         float(force.V_z.to(F).magnitude),
-        float(force.M_x.to(F * L).magnitude),
-        float(force.M_y.to(F * L).magnitude),
+        m_x,
+        m_y,
         float(force.q_u.to(S).magnitude),
         p.enclosed_area,
         (p.x_G, p.y_G),
@@ -246,6 +250,7 @@ def _section_check(
         pressure_area=p.enclosed_area * L**2,
         pressure_centroid=(p.enclosed_centroid[0] * L, p.enclosed_centroid[1] * L),
         J_xy_slab=product * L**4,
+        J_xy=jxy * L**4,
         edges=p.edges_reached,
         centroid=(p.x_G * L, p.y_G * L),
         vertex=(x * L, y * L),
@@ -271,7 +276,7 @@ def _section_check(
         v_u=abs(peak) * S,
         v_c=capacity * S,
         DCR=abs(peak) / capacity,
-        section=section,
+        section=section.turned(turn) if turn else section,
     )
 
 

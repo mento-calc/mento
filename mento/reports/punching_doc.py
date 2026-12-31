@@ -434,6 +434,8 @@ class PunchingReport:
         size = _q(col.b, length, 2)
         if col.shape == "rectangular":
             size += " × " + _q(col.h, length, 2)
+            if n.rotation.magnitude:
+                size += f" {length} girada {fmt(float(n.rotation.to('degree').magnitude), 2)}°, en"
         else:
             size = "Ø " + size + (f" ({col.sides} lados)" if col.sides else "")
         edges = ", ".join(f"{k} a {_q(v, length, 2)} {length}" for k, v in n.edges.items()) or "sin bordes declarados"

@@ -142,6 +142,12 @@ class PunchingSectionCheck:
         raise KeyError(f"No factor {key!r} here; there are {[item.key for item in self.factors]}.")
 
 
+def rotated(x: float, y: float, angle: float) -> tuple[float, float]:
+    """The vector (x, y) turned ``angle`` radians counterclockwise."""
+    c, s = math.cos(angle), math.sin(angle)
+    return c * x - s * y, s * x + c * y
+
+
 @dataclass(frozen=True)
 class PunchingSection:
     """Governing section. Positions from O, moments at G in slab axes.
@@ -149,6 +155,7 @@ class PunchingSection:
     Stresses are signed. Angle in radians counterclockwise from slab x to
     calculation x. Fractions and J refer to calculation axes. J_xy_slab is the product
     before rotation. active_openings uses 1-based indices in node input order.
+    J_xy goes with J, and is zero where the calculation leaves the product out.
     Those in openings_as_edge take a whole side of the section, as a free edge
     does, in place of the shadow between their tangents. openings_beyond are the
     ones among them that the section does not touch, where the code draws no edge.
@@ -182,6 +189,7 @@ class PunchingSection:
     pressure_area: Quantity | None = None
     pressure_centroid: tuple[Quantity, Quantity] | None = None
     J_xy_slab: Quantity | None = None
+    J_xy: Quantity | None = None
     column_model: str = "rectangular"
     equivalent_side: Quantity | None = None
     # Straight legs are in resisting_segments. For curves, vertex_stresses
@@ -214,6 +222,49 @@ class PunchingSection:
         vx: Quantity = gx * (c * x - s * y)
         vy: Quantity = gy * (s * x + c * y)
         return x - (c * vx + s * vy), y - (-s * vx + c * vy)
+
+    @property
+    def J_slab(self) -> tuple[Quantity, Quantity, Quantity]:
+        """J_x, J_y and J_xy about the slab axes, which are those of the moments."""
+        assert self.J_xy_slab is not None
+        if self.angle == 0:
+            return (*self.J, self.J_xy_slab)
+        c, s = math.cos(self.angle), math.sin(self.angle)
+        cross: Quantity = 0 * self.J[0] if self.J_xy is None else 2 * c * s * self.J_xy
+        j_x: Quantity = c * c * self.J[0] + s * s * self.J[1] + cross
+        j_y: Quantity = s * s * self.J[0] + c * c * self.J[1] - cross
+        return j_x, j_y, self.J_xy_slab
+
+    def turned(self, angle: float) -> PunchingSection:
+        """This section, solved in the axes of a column turned ``angle`` radians, in the axes of the slab."""
+        c, s = math.cos(angle), math.sin(angle)
+
+        def move(point: tuple[Quantity, Quantity]) -> tuple[Quantity, Quantity]:
+            x, y = point
+            return c * x - s * y, s * x + c * y
+
+        def segments(
+            given: tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...],
+        ) -> tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...]:
+            return tuple((move(a), move(b)) for a, b in given)
+
+        assert self.J_xy_slab is not None and self.pressure_centroid is not None and self.stress_gradient is not None
+        m_y, m_x = move((self.M_y_G, self.M_x_G))
+        product: Quantity = c * s * (self.J[1] - self.J[0]) + (c * c - s * s) * self.J_xy_slab
+        return replace(
+            self,
+            centroid=move(self.centroid),
+            vertex=move(self.vertex),
+            M_x_G=m_x,
+            M_y_G=m_y,
+            angle=self.angle + angle,
+            vertex_stresses=tuple((*move((x, y)), v) for x, y, v in self.vertex_stresses),
+            gross_segments=segments(self.gross_segments),
+            resisting_segments=segments(self.resisting_segments),
+            pressure_centroid=move(self.pressure_centroid),
+            stress_gradient=move(self.stress_gradient),
+            J_xy_slab=product,
+        )
 
     @property
     def flexural_fractions(self) -> tuple[float | None, float | None]:
@@ -311,9 +362,7 @@ def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
         around = "reinforcement" if section.reference == "reinforcement" else "capital"
     b_x, b_y = _widths(section)
     # The inertias go about the slab axes, which is where the moments are given.
-    c, s = math.cos(section.angle), math.sin(section.angle)
-    J_x: Quantity = c * c * section.J[0] + s * s * section.J[1]
-    J_y: Quantity = s * s * section.J[0] + c * c * section.J[1]
+    J_x, J_y, J_xy = section.J_slab
     v_c: Quantity = check.v_c / section.phi_v
     factors = [
         PunchingFactor("beta", "Long to short side of the loaded area", "β", section.beta, "Table 22.6.5.2"),
@@ -323,6 +372,11 @@ def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
     ]
     if section.angle == 0:
         names = ("Share of Mx carried by shear", "Share of My carried by shear")
+    elif not section.edges:
+        names = ("Share about the x axis of the column", "Share about the y axis of the column")
+        factors.append(
+            PunchingFactor("angle", "Turn of the column, degrees", "θ", math.degrees(section.angle), "§8.4.4.2.2")
+        )
     else:
         names = ("Share about the first principal axis", "Share about the second principal axis")
         factors.append(
@@ -344,7 +398,7 @@ def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
         y_g=section.centroid[1],
         J_x=J_x,
         J_y=J_y,
-        J_xy=section.J_xy_slab,
+        J_xy=J_xy,
         V=section.V_net,
         M_x=section.M_x_G,
         M_y=section.M_y_G,

@@ -13,6 +13,7 @@ from mento._geometry.lines import Segment, XY, vertices, line_properties, width
 from mento._geometry.notches import shortest_exits
 from mento._geometry.openings import Void, subtract_shadows, void_integrals
 from mento.punching_perimeter import PerimeterFloats
+from mento.punching_results import rotated
 from mento.units import Quantity
 
 if TYPE_CHECKING:
@@ -59,11 +60,16 @@ def _box(x: float, y: float, a: float, b: float, angle: float) -> Void:
 
 
 def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, float]) -> list[Void]:
+    """The openings in the axes of the column, where the section is built."""
     holes = []
+    turn = node.turn()
     for op in node.openings:
         x, y = _length(op.x, unit, positive=False), _length(op.y, unit, positive=False)
+        if turn:
+            x, y = rotated(x, y, -turn)
         if op.shape == "rectangular":
-            v = _box(x, y, _length(op.b, unit) / 2, _length(op.h, unit) / 2, float(op.rotation.to("radian").magnitude))
+            angle = float(op.rotation.to("radian").magnitude) - turn
+            v = _box(x, y, _length(op.b, unit) / 2, _length(op.h, unit) / 2, angle)
         elif op.shape == "circular":
             r = _length(op.diameter, unit) / 2
             v = Void(x, y, r, r, True)

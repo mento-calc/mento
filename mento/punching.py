@@ -733,6 +733,11 @@ class PunchingNode(NodeGeometry):
         Choose "equivalent_square" for a circle or regular polygon, or
         "circular_arc" for an experimental round perimeter on a circle.
         Give edge distances from the actual support, before conversion.
+    rotation : Quantity, optional, keyword only
+        Counterclockwise turn of a rectangular column about its axis, from the
+        axes of the slab. Forces and openings stay in the axes of the slab, and
+        so do the results. For interior columns only: near a free edge or under
+        a thickening the section of a turned column has no rule yet.
     corner_method : str, optional
         For a governing L choose "slab_axes_v11" or "principal_axes_421_20".
         The choice applies to all combinations. Closed and U sections use slab axes.
@@ -763,6 +768,7 @@ class PunchingNode(NodeGeometry):
         column_model: Literal["equivalent_square", "circular_arc"] | None = None,
         corner_method: Literal["slab_axes_v11", "principal_axes_421_20"] | None = None,
         reinforcement: Optional[PunchingReinforcement] = None,
+        rotation: Optional[Quantity] = None,
     ) -> None:
         actions = _punching_forces(forces)
         free_edges = _free_edges(edges)
@@ -786,6 +792,8 @@ class PunchingNode(NodeGeometry):
         self.capital = capital
         self.edges = free_edges
         self.reinforcement = reinforcement
+        self.rotation = 0 * deg if rotation is None else rotation
+        self.turn()
         if reinforcement is not None:
             self._reinforceable()
         PunchingNode._last_id += 1
@@ -819,6 +827,23 @@ class PunchingNode(NodeGeometry):
                 "docs/architecture/punching-roadmap.md. Its section is PunchingNode.critical_section()."
             )
         return self.column
+
+    def turn(self) -> float:
+        """The turn of the column in radians, refused where a turned column has no model."""
+        if not isinstance(self.rotation, Quantity) or not self.rotation.check("[]"):
+            raise TypeError("rotation takes an angle, such as 30 * deg.")
+        angle = float(self.rotation.to("radian").magnitude)
+        if not math.isfinite(angle):
+            raise ValueError("The rotation of the column must be finite.")
+        if angle:
+            if isinstance(self.column, WallSupport) or self.column.shape != "rectangular":
+                raise ValueError("Only a rectangular column takes a rotation.")
+            if self.edges or self.capital is not None:
+                raise NotImplementedError(
+                    "A turned column is checked as an interior one only: near a free edge or under a thickening "
+                    "its section has no rule yet."
+                )
+        return angle
 
     def critical_perimeter(
         self,
@@ -946,6 +971,8 @@ class PunchingNode(NodeGeometry):
         code = design_code(self.slab.concrete)
         if "walls" not in code.punching_scope:
             self.loaded_column
+        if self.turn() and "rotation" not in code.punching_scope:
+            raise NotImplementedError(f"The check of a turned column is not implemented yet for {code.title}.")
         if self.reinforcement is not None and "reinforcement" not in code.punching_scope:
             raise NotImplementedError(
                 f"The check of a declared punching reinforcement is not implemented yet for {code.title}. "
@@ -1017,7 +1044,7 @@ class PunchingNode(NodeGeometry):
             (
                 (vars(slab.concrete), vars(slab.steel_bar)),
                 (slab.h, slab.c_c, slab.d_x, slab.d_y, slab.A_s_x, slab.A_s_y),
-                (self.column, self.capital, list(self.openings), dict(self.edges), self.reinforcement),
+                (self.column, self.rotation, self.capital, list(self.openings), dict(self.edges), self.reinforcement),
                 (self._column_model, self._corner_method, tuple(_punching_forces(self.forces))),
             )
         )
@@ -1104,6 +1131,8 @@ class PunchingNode(NodeGeometry):
         """
         if self.reinforcement is not None:
             raise ValueError("design() sizes a new reinforcement: call it on a node built without reinforcement=.")
+        if self.turn():
+            raise NotImplementedError("design() does not place reinforcement around a turned column yet.")
         code = design_code(self.slab.concrete)
         if "walls" not in code.punching_scope:
             self.loaded_column
@@ -1202,5 +1231,6 @@ class PunchingNode(NodeGeometry):
         else:
             cap = ""
         op = f", openings={n_openings}" if n_openings else ""
+        op += f", rotation={self.rotation.to('degree').magnitude:g}°" if self.rotation.magnitude else ""
         free = f", edges={'/'.join(self.edges)}" if self.edges else ""
         return f"PunchingNode(id={self._id}, {self.column!r}, forces={n_forces}{free}{op}{cap})"

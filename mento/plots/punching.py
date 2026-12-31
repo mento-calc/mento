@@ -177,7 +177,10 @@ def plot_punching_node(self: "PunchingNode") -> None:
             mpatches.Rectangle((x, y), width, height, **style) for x, y, width, height in _wall_rectangles(col, extent)
         ]
     elif col.shape == "rectangular":
-        patches = [mpatches.Rectangle((-b_col / 2, -h_col / 2), b_col, h_col, **style)]
+        turn = self.rotation.to("degree").magnitude
+        patches = [
+            mpatches.Rectangle((-b_col / 2, -h_col / 2), b_col, h_col, angle=turn, rotation_point="center", **style)
+        ]
     elif col.shape == "regular_polygon":
         patches = [mpatches.Polygon(list(col.polygon_vertices("cm")), **style)]
     else:

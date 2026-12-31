@@ -181,8 +181,11 @@ def punching_requirements(node: PunchingNode, checks: tuple[PunchingCheck, ...])
                 )
                 continue
             mx, my = section.flexural_moments
-            if section.active_openings or node.loaded_column.shape == "regular_polygon":
-                reason = "opening_reinforcement" if section.active_openings else "polygon_strip"
+            turned = node.turn() != 0
+            if section.active_openings or turned or node.loaded_column.shape == "regular_polygon":
+                reason = "rotated_strip" if turned else "polygon_strip"
+                if section.active_openings:
+                    reason = "opening_reinforcement"
                 direction: Axis
                 for direction, moment in (("x", mx), ("y", my)):
                     result.append(

@@ -150,6 +150,10 @@ An opening may touch the column, and it may cut a free edge. Give such a notch a
 across the edge. Each leg of the section then leaves the slab by its shortest way, the notch or the
 edge, and the tangents of the notch are taken out after that.
 
+A rectangular interior column may be turned from the axes of the slab with ``rotation=30 * deg``,
+counterclockwise. Forces and openings are still given in the axes of the slab. Near a free edge or
+under a thickening a turned column is refused, and the strip that takes the moment is left to you.
+
 A ``shear_cap`` has to project at least its own thickness (§8.2.5), and a ``drop_panel`` has to
 meet §8.2.4. Both add a critical section around their edge, and the worse of the two governs.
 

@@ -190,6 +190,8 @@ def node_data(self: "PunchingNode") -> None:
             dims = f"$D$={_length(column.b, imperial)}"
         if column.shape == "regular_polygon":
             dims += f", {column.sides} sides, first vertex on +x"
+        if self.rotation.magnitude:
+            dims += f", turned {self.rotation.to('degree').magnitude:g}°"
         if self.column_model:
             dims += f", model `{self.column_model}`"
         header = f"**Punching node {self.id}** — {column.shape} column, {dims}."
@@ -433,6 +435,7 @@ REASONS = {
     "step_reinforcement": "Not checked: strip past the capital",
     "opening_reinforcement": "Not checked: an opening cuts the strip",
     "polygon_strip": "Not checked: strip of a polygonal column",
+    "rotated_strip": "Not checked: strip of a turned column",
     "strip_checks_unavailable": "Not checked: the code has no strip checks yet",
 }
 

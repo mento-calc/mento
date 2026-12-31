@@ -120,6 +120,7 @@ class NodeGeometry:
     capital: Optional[Capital]
     edges: Mapping[str, Quantity]
     reinforcement: Optional[PunchingReinforcement]
+    rotation: Quantity
 
     # ------------------------------------------------------------------
     # Critical section — geometry only, no design code
@@ -369,6 +370,7 @@ class NodeGeometry:
 
     def _reinforceable(self) -> None:
         """Refuse a support whose reinforcement has no arrangement yet."""
+        self._straight()
         if isinstance(self.column, WallSupport) or self.capital is not None:
             raise NotImplementedError("Punching reinforcement around a wall or a capital is not supported yet.")
 
@@ -542,6 +544,7 @@ class NodeGeometry:
 
         Empty when every contour around the column leaves its capital, unless ``past_capital`` keeps them.
         """
+        self._straight()
         x = y = 0.0
         c_x, c_y = self._column_size(column)
         shape: Literal["rectangular", "circular"] = "circular" if column.shape == "circular" else "rectangular"
@@ -575,6 +578,11 @@ class NodeGeometry:
             inside = capital.buffer(1e-6)
             placed = [item for item in placed if inside.covers(item.perimeter)]
         return placed
+
+    def _straight(self) -> None:
+        """Refuse a turned column, whose section only the check knows how to place."""
+        if self.rotation.magnitude:
+            raise NotImplementedError("Around a turned column use check(): this geometry follows the axes of the slab.")
 
     @staticmethod
     def _column_size(column: Column) -> Tuple[float, float]:

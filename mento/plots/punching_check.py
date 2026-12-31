@@ -240,7 +240,13 @@ def plot_check(
             Rectangle((cap_left, lo), cap_right - cap_left, hi - lo, fc="#dce9ee", ec=MUTED, ls="--", lw=0.9)
         )
     if col.shape == "rectangular":
-        patch: Any = Rectangle((-face["-x"], -face["-y"]), 2 * face["+x"], 2 * face["+y"])
+        patch: Any = Rectangle(
+            (-face["-x"], -face["-y"]),
+            2 * face["+x"],
+            2 * face["+y"],
+            angle=math.degrees(node.turn()),
+            rotation_point="center",
+        )
     elif col.shape == "regular_polygon":
         patch = Polygon(col.polygon_vertices(unit))
     else:
