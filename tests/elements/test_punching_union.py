@@ -143,7 +143,7 @@ def test_the_loaded_area_loses_a_turned_box() -> None:
 
 
 def test_a_turned_opening_over_the_column_is_refused() -> None:
-    with pytest.raises(ValueError, match="touching or intersecting"):
+    with pytest.raises(ValueError, match="cannot overlap"):
         make(openings=[hole(280, 0, 200, 200, 45)]).check()
 
 

@@ -191,7 +191,7 @@ def _section_check(
             jx, jy, product = eq.polar_moments_tensor(d, p.I_x, p.I_y, p.I_xy, p.Q_xx, p.Q_yy, p.Q_xy)
             # Opening-induced asymmetry on closed/U sections. Keep the slab-axis
             # fractions, solve the full tensor. Explicit corner choices remain unchanged.
-            if not is_corner and p.length < p.located_length and abs(product) > 1e-12 * math.sqrt(jx * jy):
+            if not is_corner and geometry is not None and geometry.active and abs(product) > 1e-12 * math.sqrt(jx * jy):
                 method = "coupled_tensor"
                 jxy = product
         gx = eq.moment_fraction_by_shear(eq.moment_fraction_by_flexure(p.width_y, p.width_x))

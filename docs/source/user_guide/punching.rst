@@ -146,6 +146,10 @@ unfavourable of the two:
 * Where it does not, the section gives up the whole side facing it. The code does not say this. It
   is an interpretation, and the results say so whenever it is used, for you to accept or not.
 
+An opening may touch the column, and it may cut a free edge. Give such a notch as any other opening,
+across the edge. Each leg of the section then leaves the slab by its shortest way, the notch or the
+edge, and the tangents of the notch are taken out after that.
+
 A ``shear_cap`` has to project at least its own thickness (§8.2.5), and a ``drop_panel`` has to
 meet §8.2.4. Both add a critical section around their edge, and the worse of the two governs.
 

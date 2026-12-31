@@ -94,7 +94,7 @@ def _polygon_gap(p: Sequence[XY], q: Sequence[XY]) -> float:
     return min(min(away(a, e) for a in s for e in edges(z)) for s, z in ((p, q), (q, p)))
 
 
-def _intersection(a: XY, b: XY, rays: tuple[XY, XY]) -> tuple[float, float]:
+def shaded(a: XY, b: XY, rays: tuple[XY, XY]) -> tuple[float, float]:
     """Clip a+t(b-a) against two directed half planes, not the opposite rays."""
     lo, hi = 0.0, 1.0
     for (x, y), sign in zip(rays, (1, -1), strict=True):
@@ -114,7 +114,7 @@ def subtract_shadows(segments: Sequence[Segment], holes: Sequence[Void]) -> tupl
     cones = [hole.tangents() for hole in holes]
     kept: list[Segment] = []
     for a, b in segments:
-        intervals = sorted(_intersection(a, b, c) for c in cones)
+        intervals = sorted(shaded(a, b, c) for c in cones)
         cursor = 0.0
 
         def at(t: float, p: XY = a, q: XY = b) -> XY:

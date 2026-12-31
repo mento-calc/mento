@@ -181,7 +181,7 @@ def test_circle_clearance_real_face(steel):
     assert node(steel, SQ, openings=[opening(1299)]).check().shear.section.active_openings == (1,)
     assert not node(steel, SQ, openings=[opening(1300)]).check().shear.section.active_openings
     assert not node(steel, SQ, openings=[opening(930, 930)]).check().shear.section.active_openings
-    with pytest.raises(ValueError, match="intersecting"):
+    with pytest.raises(ValueError, match="cannot overlap"):
         node(steel, SQ, openings=[opening(299)]).check()
     with pytest.raises(NotImplementedError, match="equivalent_square"):
         node(steel, ARC, openings=[opening(780)]).check()

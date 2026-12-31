@@ -160,8 +160,11 @@ def test_edge_notch_and_guard_against_unsafe_design(steel):
     assert r.section.gross_length.magnitude == pytest.approx(1600)
     with pytest.raises(NotImplementedError, match="layout"):
         n.design(system="studs", diameter=10 * mm, f_yt=420 * MPa)
+    # A disc across the edge is a notch. Out of the slab, or over two edges, it is not one.
     n.openings = [circle(100, -10)]
-    with pytest.raises(ValueError, match="notch"):
+    assert n.check().shear.section.edges == ("-y",)
+    n.openings = [circle(100, -40)]
+    with pytest.raises(ValueError, match="past a free edge"):
         n.check()
 
 

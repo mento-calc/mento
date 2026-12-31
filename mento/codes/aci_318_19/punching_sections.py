@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from itertools import combinations
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 from mento._geometry.contours import rectangle_offset
 from mento._geometry.edges import SIDES, FreeEdge, refuse_strip
 from mento._geometry.lines import Segment, XY, vertices, line_properties, width
+from mento._geometry.notches import shortest_exits
 from mento._geometry.openings import Void, subtract_shadows, void_integrals
 from mento.punching_perimeter import PerimeterFloats
 from mento.units import Quantity
@@ -68,12 +69,13 @@ def _holes(node: PunchingNode, unit: str, b: float, h: float, limits: dict[str, 
             v = Void(x, y, r, r, True)
         else:
             raise ValueError("Unknown opening shape.")
-        if _clearance(node, v, b, h) <= 0:
-            raise ValueError("An opening touching or intersecting the column needs a separate model.")
-        a, c = v.reach()
-        ext = {"+x": x + a, "-x": -x + a, "+y": y + c, "-y": -y + c}
-        if any(ext[k] >= bound for k, bound in limits.items()):
-            raise ValueError("Opening touches or crosses a free edge. A notch needs a separate model.")
+        # An opening may touch the column. The margin is for sizes typed in different units.
+        if _clearance(node, v, b * (1 - 1e-9), h * (1 - 1e-9)) <= 0:
+            raise ValueError("An opening cannot overlap the column.")
+        if any(_near(v, side) >= bound for side, bound in limits.items()):
+            raise ValueError("An opening lies past a free edge, out of the slab.")
+        if len(_cut_edges(v, limits)) > 1:
+            raise NotImplementedError("An opening over the corner of two free edges needs a separate model.")
         holes.append(v)
     return holes
 
@@ -92,6 +94,12 @@ def _near(v: Void, side: str) -> float:
     a, b = v.reach()
     centre, half = (v.x, a) if side[1] == "x" else (v.y, b)
     return (centre if side[0] == "+" else -centre) - half
+
+
+def _cut_edges(v: Void, limits: dict[str, float]) -> tuple[str, ...]:
+    """The free edges an opening reaches, and so makes a notch in."""
+    a, b = v.reach()
+    return tuple(s for s, bound in limits.items() if _near(v, s) + 2 * (a if s[1] == "x" else b) >= bound)
 
 
 def _opposite(sides: set[str]) -> bool:
@@ -159,12 +167,21 @@ def _effective(p: PerimeterFloats, holes: list[Void], shading: list[Void]) -> Pe
 
 
 def _candidates(
-    unit: str, sides: XY, shift: XY, limits: dict[str, float], depth: float, cut: dict[str, float]
-) -> list[PerimeterFloats]:
+    unit: str,
+    sides: XY,
+    shift: XY,
+    limits: dict[str, float],
+    depth: float,
+    cut: dict[str, float],
+    voids: Sequence[Void] = (),
+) -> list[tuple[float, PerimeterFloats]]:
     """Build around the actual loaded rectangle and express all points back in column axes.
 
     The section always runs to a line of ``cut``. Of the free edges it reaches any subset where it fits.
+    Among ``voids``, one that makes a notch in an edge gives the section another way out of the slab.
+    Each section comes with the length to choose it by, less what the notches take.
     """
+    notches = {s: found for s in limits if s not in cut and (found := [v for v in voids if s in _cut_edges(v, limits)])}
     limits = {**limits, **cut}
     b, h = sides
     cx, cy = shift
@@ -174,7 +191,8 @@ def _candidates(
     def move(pt: XY) -> XY:
         return pt[0] + cx, pt[1] + cy
 
-    options = []
+    options: list[tuple[tuple[str, ...], float, PerimeterFloats]] = []
+    opened: set[str] = set()
     for reach in (chosen for size in range(len(limits) + 1) for chosen in combinations(limits, size)):
         if len(reach) == 4 or not {*cut} <= {*reach}:
             continue
@@ -187,10 +205,20 @@ def _candidates(
             vertices=tuple(map(move, c.vertices)),
             region=tuple(map(move, c.region)),
         )
-        options.append(PerimeterFloats.of(shifted, unit))
+        ways = {s: shortest_exits(shifted, s, offsets[s] + depth / 2, notches[s]) for s in reach if s in notches}
+        turned = [way for way in ways.values() if way is not None]
+        if len(turned) > 1:
+            raise NotImplementedError("Notches in two free edges next to the column need a separate model.")
+        p = PerimeterFloats.of(turned[0] if turned else shifted, unit)
+        opened |= {s for s, way in ways.items() if way is not None}
+        shading = [v for found in notches.values() for v in found]
+        lit = line_properties(subtract_shadows(p.segments, shading)).length if shading else p.length
+        options.append((reach, lit, p))
+    # A notch that opens the front leaves no closed front there: its two stretches are ways out already.
+    options = [option for option in options if opened <= {*option[0]}]
     if not options:
         raise ValueError("No fitting critical perimeter.")
-    return options
+    return [(lit, p) for _, lit, p in options]
 
 
 def _round_sections(
@@ -246,25 +274,25 @@ def _level(
     gross: tuple[Segment, ...] = ()
     located = 0.0
     for cut in _cuts(holes, active, faces):
+        behind = {i: [s for s, z in cut.items() if _near(holes[i - 1], s) >= z] for i in active}
+        shading = [holes[i - 1] for i in active if not behind[i]]
         try:
             stops = {side: min(z, faces[side] + depth / 2) for side, z in cut.items()}
-            options = _candidates(unit, sides, shift, limits, depth, stops)
+            options = _candidates(unit, sides, shift, limits, depth, stops, shading)
         except ValueError:
             if not cut:
                 raise
             continue
-        lengths = tuple(o.length for o in options)
-        shortest = [o for o in options if math.isclose(o.length, min(lengths), rel_tol=1e-12)]
+        lengths = tuple(lit for lit, _ in options)
+        shortest = [p for lit, p in options if math.isclose(lit, min(lengths), rel_tol=1e-12)]
         if not cut:
             for p in shortest:
                 refuse_strip(p.edges_reached)
             gross, located = shortest[0].segments, shortest[0].length
         elif any(_opposite({*p.edges_reached}) for p in shortest):
             continue
-        behind = {i: [s for s, z in cut.items() if _near(holes[i - 1], s) >= z] for i in active}
         as_edge = tuple(i for i in active if behind[i])
         beyond = tuple(i for i in as_edge if all(cut[s] > faces[s] + depth / 2 for s in behind[i]))
-        shading = [holes[i - 1] for i in active if i not in as_edge]
         try:
             reading = tuple(
                 SectionGeometry(

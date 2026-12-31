@@ -33,6 +33,8 @@ from the release history and are summaries rather than complete lists.
 - **Wide openings.** Under ACI 318-19 and CIRSOC 201-25 an opening is solved by its tangents and
   as a straight cut across the slab, and the less unfavourable counts. The results name the
   openings taken that way, and flag the ones the section does not touch as an interpretation.
+- **Openings against the column and notches in a free edge**, under the same codes. Each leg of
+  the section ends at the notch or at the edge, whichever is nearer along the section.
 - `PunchingNode.design()`: a first size of studs or stirrups. By a free edge it checks that the
   steel keeps its cover, `edge_cover` or the `c_c` of the slab. Studs are measured at their
   widest part, `head` or `rail_width`, and the outer ones move in from the edge as far as they

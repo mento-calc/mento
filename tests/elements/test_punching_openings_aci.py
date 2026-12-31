@@ -22,6 +22,8 @@ from mento import (
     kNm,
     mm,
 )
+from mento.codes.ACI_318_19_punching import _section_check
+from mento.codes.aci_318_19.punching_sections import special_sections
 from mento.i18n import translate
 from mento.punching_results import PunchingCheck, PunchingSection
 from mento.reports.punching import _BEYOND, _closing, section_table
@@ -147,14 +149,100 @@ def test_an_opening_before_a_free_edge_makes_a_corner_of_it() -> None:
 
 @pytest.mark.parametrize("moments", [(60, 0), (0, 60), (0, -60), (40, 40)])
 def test_the_less_unfavourable_reading_is_chosen_by_its_ratio(moments: tuple[float, float]) -> None:
-    from mento.codes.ACI_318_19_punching import _section_check
-    from mento.codes.aci_318_19.punching_sections import special_sections
-
     node = make([hole(430, 0, 300, 700)], moments=moments)
     check, _ = solved(node)
     (readings,) = special_sections(node, "mm")
     ratios = [_section_check(node, node.forces[0], g.perimeter, g.lengths, geometry=g).DCR for (g,) in readings]
     assert len(ratios) == 2 and check.DCR == min(ratios)
+
+
+# --- Openings on the column and across a free edge ---------------------------
+
+
+def test_an_opening_may_touch_the_column() -> None:
+    """Tangents to (150, ±100) take 2·250·100/150 of the side at x = 250."""
+    check, section = solved(make([hole(250, 0, 200, 200)]))
+    assert length(check) == pytest.approx(2400 - 500 * 100 / 150)
+    assert section.active_openings == (1,) and section.openings_as_edge == ()
+    with pytest.raises(ValueError, match="cannot overlap"):
+        make([hole(249, 0, 200, 200)]).check()
+
+
+def turn(point: tuple[float, float], quarters: int) -> tuple[float, float]:
+    for _ in range(quarters):
+        point = -point[1], point[0]
+    return point
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("quarters", range(4))
+def test_each_leg_leaves_the_slab_by_its_shortest_way(quarters: int, mirrored: bool) -> None:
+    """The edge is at x = 500 and the notch goes from (240, 0) to (520, 150).
+
+    The upper leg turns at the corner and meets the shadow of the notch at y = 250·150/240, 193.75
+    from it. The lower one would have 350 to go along the front, against 250 to the edge.
+    """
+    x, y = turn((380, -75 if mirrored else 75), quarters)
+    b, h = (280, 150) if quarters % 2 == 0 else (150, 280)
+    node = make([hole(x, y, b, h)], {("+x", "+y", "-x", "-y")[quarters]: 350})
+    if quarters % 2:
+        node.column = Column(shape="rectangular", b=500 * mm, h=300 * mm)
+    check, section = solved(node)
+    assert length(check) == pytest.approx(700 + 2 * 500 + 193.75 + 250)
+    assert section.openings_as_edge == () and len(section.edges) == 1
+    # Loaded inside: the box up to the front, the stretch beyond it under y = 150, less the notch.
+    assert section.pressure_area is not None and section.pressure_centroid is not None
+    area = 500 * 700 + 250 * 500 - 260 * 150
+    assert section.pressure_area.to("mm**2").magnitude == pytest.approx(area)
+    centre = (250 * 500 * 375 - 260 * 150 * 370) / area, (250 * 500 * -100 - 260 * 150 * 75) / area
+    expected = turn((centre[0], -centre[1] if mirrored else centre[1]), quarters)
+    assert [c.to("mm").magnitude for c in section.pressure_centroid] == pytest.approx(expected)
+
+
+def test_a_centred_notch_leaves_both_legs_at_the_edge() -> None:
+    check, section = solved(make([hole(410, 0, 340, 100)], {"+x": 350}))
+    assert length(check) == pytest.approx(700 + 2 * 750)
+    assert section.pressure_area is not None
+    assert section.pressure_area.to("mm**2").magnitude == pytest.approx(750 * 700 - 260 * 100)
+
+
+def test_both_legs_may_end_at_the_notch() -> None:
+    """The edge is so far that following the front is shorter on both sides, 350 less 250·50/240."""
+    check, section = solved(make([hole(600, 0, 720, 100)], {"+x": 780}))
+    assert length(check) == pytest.approx(700 + 2 * 500 + 2 * (350 - 250 * 50 / 240))
+    assert section.pressure_area is not None
+    assert section.pressure_area.to("mm**2").magnitude == pytest.approx(500 * 700 - 10 * 100)
+
+
+def test_the_length_does_not_jump_when_the_notch_leaves_the_front() -> None:
+    touching, leaving = (solved(make([hole(x, 75, 280, 150)], {"+x": 350}))[0] for x in (389.99, 390.01))
+    assert length(leaving) == pytest.approx(length(touching), abs=0.05)
+
+
+def test_a_wide_notch_is_a_nearer_edge() -> None:
+    check, section = solved(make([hole(380, 0, 280, 900)], {"+x": 350}))
+    assert length(check) == pytest.approx(700 + 2 * 490)
+    assert section.openings_as_edge == (1,) and section.edges == ("+x",)
+
+
+def test_a_notch_by_a_corner() -> None:
+    """With the slab also cut at y = 250, the only leg towards x follows the front from below."""
+    lengths = []
+    for y, side in ((-142, "+y"), (142, "-y")):
+        node = make([hole(380, y, 280, 100)], {"+x": 350, side: 0}, corner_method="slab_axes_v11")
+        (((section,), *_),) = special_sections(node, "mm")
+        assert section.perimeter.edges_reached == ("+x", side)
+        lengths.append(section.perimeter.length)
+    # From y = -350 to the shadow of (240, -192), 150 along the front, and up the back to the edge.
+    assert lengths == pytest.approx([500 + 600 + 350 - 250 * 192 / 240] * 2)
+
+
+def test_notches_that_need_another_model() -> None:
+    edges = {"+x": 350.0, "+y": 350.0}
+    with pytest.raises(NotImplementedError, match="corner of two free edges"):
+        make([hole(500, 600, 400, 400)], edges, corner_method="slab_axes_v11").check()
+    with pytest.raises(NotImplementedError, match="Notches in two free edges"):
+        make([hole(400, 0, 300, 60), hole(0, 500, 60, 300)], edges, corner_method="slab_axes_v11").check()
 
 
 def test_the_results_name_the_opening() -> None:
