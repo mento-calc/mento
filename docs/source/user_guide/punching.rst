@@ -138,7 +138,13 @@ Openings and thickenings
     )
 
 An opening is placed by its centre, from the axis of the column. Within ``4h`` of the column it
-takes out the part of the perimeter between its tangents (§22.6.4.3).
+takes out the part of the perimeter between its tangents (§22.6.4.3). For a wide opening that is far
+more than the slab loses, so ``check()`` also tries the opening as a straight cut and keeps the less
+unfavourable of the two:
+
+* Where the opening reaches the section, it is a free edge there, as Fig. R22.6.4.3 draws it.
+* Where it does not, the section gives up the whole side facing it. The code does not say this. It
+  is an interpretation, and the results say so whenever it is used, for you to accept or not.
 
 A ``shear_cap`` has to project at least its own thickness (§8.2.5), and a ``drop_panel`` has to
 meet §8.2.4. Both add a critical section around their edge, and the worse of the two governs.

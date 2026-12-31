@@ -85,7 +85,7 @@ CASES: dict[str, dict[str, Any]] = {
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES)
 def test_both_geometries_give_the_same_section(case: dict[str, Any]) -> None:
     node = make(**case)
-    (ours,) = special_sections(node, "mm")
+    (((ours,), *_),) = special_sections(node, "mm")
     p, d = ours.perimeter, ours.d
     other = node.critical_section(d / 2 * mm, opening_reach=4 * node.slab.h)
 
@@ -99,7 +99,7 @@ def test_both_geometries_give_the_same_section(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("edges", [{}, {"-x": 0}, {"+x": 0, "-y": 0}], ids=str)
 def test_both_geometries_agree_around_a_capital(edges: dict[str, float]) -> None:
     node = make(edges, capital=Capital(b=1200 * mm, h=1400 * mm, thickness=150 * mm))
-    ours = special_sections(node, "mm")
+    ours = [tangents[0] for tangents, *_ in special_sections(node, "mm")]
     other = node.critical_sections(lambda d: d / 2)
     assert [s.d for s in other] == pytest.approx([350, 200])
     for a, b in zip(ours, other, strict=True):

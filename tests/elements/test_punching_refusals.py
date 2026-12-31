@@ -185,17 +185,17 @@ class TestSpecialSections:
         p = node(steel).fitting_perimeters(100 * mm)[0].floats("mm")
         everything = Void(0, 0, 400, 400)
         with pytest.raises(ValueError, match="remaining loaded area"):
-            punching_sections._effective(p, [everything], ())
+            punching_sections._effective(p, [everything], [])
         # Shadows from three sides leave the middle of one, which has no inertia across.
         sides = [Void(-300, 0, 20, 300), Void(0, 300, 290, 20), Void(0, -300, 290, 20)]
         with pytest.raises(ValueError, match="Degenerate resisting perimeter"):
-            punching_sections._effective(p, sides, (1, 2, 3))
+            punching_sections._effective(p, sides, sides)
 
-    def test_no_candidate_fits(self, steel: SteelBar) -> None:
-        n = node(steel)
-        n.free_edge_subsets = lambda: ()  # type: ignore[method-assign]
+    def test_no_candidate_fits(self) -> None:
+        """A closed ring needs the four sides, and edges on all of them within its reach leave no section."""
+        edges = {side: 250.0 for side in ("+x", "-x", "+y", "-y")}
         with pytest.raises(ValueError, match="No fitting critical perimeter"):
-            punching_sections._candidates(n, "mm", (400, 400), (0, 0), {}, 200)
+            punching_sections._candidates("mm", (400, 400), (0, 0), {}, 200, {**edges})
 
 
 class TestResults:

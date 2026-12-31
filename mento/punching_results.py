@@ -124,6 +124,9 @@ class PunchingSectionCheck:
     factors: Tuple[PunchingFactor, ...] = ()
     #: How a section at a corner was solved: ``slab_axes_v11`` or ``principal_axes_421_20``.
     corner_method: Optional[str] = None
+    #: Openings taken as a free edge and, among them, those the section does not touch. From 1.
+    openings_as_edge: Tuple[int, ...] = ()
+    openings_beyond: Tuple[int, ...] = ()
     symbols: Mapping[str, str] = field(default_factory=dict)
 
     @property
@@ -146,6 +149,9 @@ class PunchingSection:
     Stresses are signed. Angle in radians counterclockwise from slab x to
     calculation x. Fractions and J refer to calculation axes. J_xy_slab is the product
     before rotation. active_openings uses 1-based indices in node input order.
+    Those in openings_as_edge take a whole side of the section, as a free edge
+    does, in place of the shadow between their tangents. openings_beyond are the
+    ones among them that the section does not touch, where the code draws no edge.
     The circular_arc model is exploratory. A vertex may be a stationary point
     on a curved segment. Include both arcs and resisting_segments in plots.
     """
@@ -169,6 +175,8 @@ class PunchingSection:
     reference: str = "column"
     gross_length: Quantity | None = None
     active_openings: tuple[int, ...] = ()
+    openings_as_edge: tuple[int, ...] = ()
+    openings_beyond: tuple[int, ...] = ()
     gross_segments: tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...] = ()
     resisting_segments: tuple[tuple[tuple[Quantity, Quantity], tuple[Quantity, Quantity]], ...] = ()
     pressure_area: Quantity | None = None
@@ -346,6 +354,8 @@ def _section_check(check: PunchingCheck) -> PunchingSectionCheck:
         contour=_contour(section),
         factors=tuple(factors),
         corner_method=section.method if len(section.edges) == 2 else None,
+        openings_as_edge=section.openings_as_edge,
+        openings_beyond=section.openings_beyond,
     )
 
 

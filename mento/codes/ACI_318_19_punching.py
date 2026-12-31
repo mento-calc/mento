@@ -101,7 +101,14 @@ def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) ->
     plain = node.loaded_column.shape == "rectangular" and not node.openings and node.capital is None
     results = []
     for force in forces:
-        cases = tuple(_section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in sections)
+        cases: tuple[PunchingCheck, ...] = ()
+        for readings in sections:
+            # The code asks for the shadow between tangents. A reading that gives up a whole side
+            # instead stands where it is the less unfavourable of the two. Sections tied in it all count.
+            solved = [
+                tuple(_section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in r) for r in readings
+            ]
+            cases += min(solved, key=lambda tied: max(r.DCR for r in tied))
         worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
         results.append(worst if plain else replace(worst, section_checks=cases))
     return tuple(results)
@@ -129,7 +136,7 @@ def _section_check(
         if geometry
         else eq.side_ratio(float(node.loaded_column.b.to(L).magnitude), float(node.loaded_column.h.to(L).magnitude))
     )
-    alpha = eq.location_factor(4 - len(p.edges_reached))
+    alpha = eq.location_factor(4 - len(p.edges_reached) - len(geometry.given_up if geometry else ()))
     rules: PunchingRules = design_code(concrete).requires("punching_rules")(imperial)
     if fc < rules.minimum_fc:
         raise ValueError(f"{rules.edition} Table 19.2.1.1 requires at least {rules.minimum_fc:g} {S} for general use.")
@@ -230,6 +237,8 @@ def _section_check(
         reference=geometry.name if geometry else ("reinforcement" if outer_capacity is not None else "column"),
         gross_length=p.located_length * L,
         active_openings=geometry.active if geometry else (),
+        openings_as_edge=geometry.as_edge if geometry else (),
+        openings_beyond=geometry.beyond if geometry else (),
         gross_segments=tuple(
             ((a * L, b * L), (x1 * L, y1 * L)) for (a, b), (x1, y1) in (geometry.gross if geometry else p.segments)
         ),

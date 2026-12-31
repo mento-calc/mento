@@ -309,6 +309,19 @@ _CORNER_METHOD = {
 }
 
 
+def _opening_rows(section: "PunchingSectionCheck") -> List[Row]:
+    """The openings that take a side of the section and not the shadow between their tangents."""
+    touched = [i for i in section.openings_as_edge if i not in section.openings_beyond]
+    return [
+        (name, "", ", ".join(map(str, which)), "")
+        for name, which in (
+            ("Openings taken as a free edge", touched),
+            ("Openings that take the side facing them", section.openings_beyond),
+        )
+        if which
+    ]
+
+
 def section_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Table:
     """Where one critical section runs and its properties."""
     imperial = node.slab.concrete.is_imperial
@@ -337,6 +350,7 @@ def section_table(node: "PunchingNode", section: "PunchingSectionCheck") -> Tabl
             size("Width along x", "bx", section.b_x),
             size("Width along y", "by", section.b_y),
             ("Free edges it runs to", "", section.free_edges, ""),
+            *_opening_rows(section),
             size("Centroid from the column axis, x", "xg", section.x_g),
             size("Centroid from the column axis, y", "yg", section.y_g),
             *inertias,
@@ -524,6 +538,12 @@ def _slab_tables(node: "PunchingNode", check: "PunchingCheck") -> List[Tuple[str
     return tables
 
 
+_BEYOND = (
+    "An opening the section does not touch takes the side facing it, not its tangents: "
+    "this is an interpretation of §22.6.4.3, to be accepted by the engineer."
+)
+
+
 def _closing(node: "PunchingNode") -> List[Tuple[str, Dict[str, str]]]:
     """What the whole connection comes to, whatever combination is shown."""
     result = node._connection
@@ -537,6 +557,8 @@ def _closing(node: "PunchingNode") -> List[Tuple[str, Dict[str, str]]]:
         lines = [("The connection does not comply: the detailing of the reinforcement is out of its limits.", {})]
     if not _strip_requirements(result):
         lines.append(("Only punching is checked here: the flexure of the slab goes apart.", {}))
+    if any(section.openings_beyond for check in node.punching_checks for section in check.sections):
+        lines.append((_BEYOND, {}))
     if node.column_model == "circular_arc":
         lines.append(("The round contour is an exploratory model: review the moment transfer on its arcs.", {}))
     return lines
@@ -636,6 +658,10 @@ def show_check(result: "PunchingCheck") -> None:
         _show("**Research only.** Round contour with tangent legs. Moment transfer on arcs needs independent review.")
     elif p.equivalent_side is not None:
         _show(f"Equivalent square side {p.equivalent_side:~P.3f}. Free edges remain in their physical positions.")
+    for name, _, which, _ in _opening_rows(result.governing_section):
+        _show(f"{name}: {which}.")
+    if result.governing_section.openings_beyond:
+        _show(f"**{_BEYOND}**")
     if result.section_checks:
         rows = ["| Reference | Gross | Effective | d | DCR |", "|---|---:|---:|---:|---:|"]
         for r in result.section_checks:

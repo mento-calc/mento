@@ -624,6 +624,16 @@ class PunchingReport:
                         f"Caso {r.combination or idx}, {_REF[p.reference].lower()}. Aberturas activas según §22.6.4.3 del reglamento seleccionado, {', '.join(map(str, p.active_openings))}.",
                         note=True,
                     )
+                if p and (touched := [i for i in p.openings_as_edge if i not in p.openings_beyond]):
+                    self.paragraph(
+                        f"Tomadas como borde libre, por ser menos desfavorable que sus tangentes: {', '.join(map(str, touched))}.",
+                        note=True,
+                    )
+                if p and p.openings_beyond:
+                    self.paragraph(
+                        f"Descuentan el lado de la sección que las enfrenta, por ser menos desfavorable que sus tangentes: {', '.join(map(str, p.openings_beyond))}. La sección no llega a tocarlas. Es una interpretación de §22.6.4.3, que debe aceptar el ingeniero.",
+                        note=True,
+                    )
 
     def reinforcement(self, node: PunchingNode, options: dict[str, Any], *, context: str = "") -> None:
         n = copy(node)

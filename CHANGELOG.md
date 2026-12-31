@@ -30,6 +30,9 @@ from the release history and are summaries rather than complete lists.
 - **Corner columns by two methods**, about the axes of the slab and about the principal axes
   of the section. `check()` solves both and gives a verdict when they agree. When they do
   not, the connection is incomplete until `corner_method` picks one.
+- **Wide openings.** Under ACI 318-19 and CIRSOC 201-25 an opening is solved by its tangents and
+  as a straight cut across the slab, and the less unfavourable counts. The results name the
+  openings taken that way, and flag the ones the section does not touch as an interpretation.
 - `PunchingNode.design()`: a first size of studs or stirrups. By a free edge it checks that the
   steel keeps its cover, `edge_cover` or the `c_c` of the slab. Studs are measured at their
   widest part, `head` or `rail_width`, and the outer ones move in from the edge as far as they

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 import math
 from typing import TYPE_CHECKING
 
 from mento._geometry.contours import rectangle_offset
-from mento._geometry.edges import FreeEdge, refuse_strip
+from mento._geometry.edges import SIDES, FreeEdge, refuse_strip
 from mento._geometry.lines import Segment, XY, vertices, line_properties, width
 from mento._geometry.openings import Void, subtract_shadows, void_integrals
 from mento.punching_perimeter import PerimeterFloats
@@ -26,6 +27,11 @@ class SectionGeometry:
     lengths: tuple[float, ...]
     gross: tuple[Segment, ...]
     active: tuple[int, ...]
+    # Sides given up to openings in place of their tangents, and the openings behind them.
+    given_up: tuple[str, ...] = ()
+    as_edge: tuple[int, ...] = ()
+    # The openings of as_edge that the section around the column does not touch.
+    beyond: tuple[int, ...] = ()
 
 
 def _length(value: Quantity | None, unit: str, *, positive: bool = True) -> float:
@@ -81,11 +87,42 @@ def opening_clearances(node: PunchingNode, unit: str) -> list[float]:
     return [_clearance(node, void, b, h) for void in _holes(node, unit, b, h, limits)]
 
 
-def _effective(p: PerimeterFloats, holes: list[Void], active: tuple[int, ...]) -> PerimeterFloats:
+def _near(v: Void, side: str) -> float:
+    """From O to the line parallel to ``side`` that leaves the whole opening behind it."""
+    a, b = v.reach()
+    centre, half = (v.x, a) if side[1] == "x" else (v.y, b)
+    return (centre if side[0] == "+" else -centre) - half
+
+
+def _opposite(sides: set[str]) -> bool:
+    return any({"+" + axis, "-" + axis} <= sides for axis in "xy")
+
+
+def _cuts(holes: list[Void], active: tuple[int, ...], faces: dict[str, float]) -> list[dict[str, float]]:
+    """The straight lines that can stand for openings, by side and distance from O.
+
+    The first choice has none and leaves every opening to its tangents.
+    """
+    lines = {s: sorted({z for i in active if (z := _near(holes[i - 1], s)) >= faces[s] * (1 - 1e-9)}) for s in SIDES}
+    single = [{s: z} for s in SIDES for z in lines[s]]
+
+    def behind(cut: dict[str, float]) -> set[int]:
+        return {i for i in active for s, z in cut.items() if _near(holes[i - 1], s) >= z}
+
+    # A second line is of use only for an opening that the first one leaves out.
+    pairs = [
+        {**one, **two}
+        for one, two in combinations(single, 2)
+        if not _opposite({*one, *two}) and {*one} != {*two} and behind(one) - behind(two) and behind(two) - behind(one)
+    ]
+    return [{}, *single, *pairs]
+
+
+def _effective(p: PerimeterFloats, holes: list[Void], shading: list[Void]) -> PerimeterFloats:
     """Project from O. Only the physical void footprint is unloaded."""
     if not holes:
         return p
-    kept = subtract_shadows(p.segments, [holes[i - 1] for i in active])
+    kept = subtract_shadows(p.segments, shading)
     xs, ys = zip(*p.vertices)
     area, sx, sy = void_integrals(holes, (min(xs), max(xs), min(ys), max(ys)))
     if area < 0 or area >= p.enclosed_area:
@@ -122,9 +159,13 @@ def _effective(p: PerimeterFloats, holes: list[Void], active: tuple[int, ...]) -
 
 
 def _candidates(
-    node: PunchingNode, unit: str, sides: XY, shift: XY, limits: dict[str, float], depth: float
+    unit: str, sides: XY, shift: XY, limits: dict[str, float], depth: float, cut: dict[str, float]
 ) -> list[PerimeterFloats]:
-    """Build around the actual loaded rectangle and express all points back in column axes."""
+    """Build around the actual loaded rectangle and express all points back in column axes.
+
+    The section always runs to a line of ``cut``. Of the free edges it reaches any subset where it fits.
+    """
+    limits = {**limits, **cut}
     b, h = sides
     cx, cy = shift
     offsets = {"+x": cx + b / 2, "-x": -cx + b / 2, "+y": cy + h / 2, "-y": -cy + h / 2}
@@ -134,8 +175,8 @@ def _candidates(
         return pt[0] + cx, pt[1] + cy
 
     options = []
-    for reach in node.free_edge_subsets():
-        if len(reach) == 4:
+    for reach in (chosen for size in range(len(limits) + 1) for chosen in combinations(limits, size)):
+        if len(reach) == 4 or not {*cut} <= {*reach}:
             continue
         c = rectangle_offset(b, h, depth / 2, corners="straight", edges=edges, reach=reach)
         if not c.fits:
@@ -174,8 +215,88 @@ def _round_sections(
     ]
 
 
-def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
-    """Check every thickness level. Locate the minimum gross perimeter before applying §22.6.4.3."""
+def _given_up(p: PerimeterFloats, cut: dict[str, float], limits: dict[str, float], located: float) -> PerimeterFloats:
+    """Report the free edges of the slab apart from the sides left to openings."""
+    if not cut:
+        return p
+    return replace(p, edges_reached=tuple(s for s in p.edges_reached if s in limits), located_length=located)
+
+
+def _level(
+    name: str,
+    unit: str,
+    sides: XY,
+    shift: XY,
+    limits: dict[str, float],
+    depth: float,
+    holes: list[Void],
+    active: tuple[int, ...],
+) -> list[tuple[SectionGeometry, ...]]:
+    """The readings of §22.6.4.3 for the section around one loaded area, any of which may be used.
+
+    The first deducts the shadow of every opening between its tangents. Each other one gives a side
+    of the section up to the openings on it. Where they reach the section that is the free edge of
+    Fig. R22.6.4.3. Where they do not, losing the side is less than an edge there would take, and it
+    keeps the result from jumping when an opening moves away.
+    """
+    (b, h), (cx, cy) = sides, shift
+    faces = {"+x": cx + b / 2, "-x": -cx + b / 2, "+y": cy + h / 2, "-y": -cy + h / 2}
+    readings: list[tuple[SectionGeometry, ...]] = []
+    refused = None
+    gross: tuple[Segment, ...] = ()
+    located = 0.0
+    for cut in _cuts(holes, active, faces):
+        try:
+            stops = {side: min(z, faces[side] + depth / 2) for side, z in cut.items()}
+            options = _candidates(unit, sides, shift, limits, depth, stops)
+        except ValueError:
+            if not cut:
+                raise
+            continue
+        lengths = tuple(o.length for o in options)
+        shortest = [o for o in options if math.isclose(o.length, min(lengths), rel_tol=1e-12)]
+        if not cut:
+            for p in shortest:
+                refuse_strip(p.edges_reached)
+            gross, located = shortest[0].segments, shortest[0].length
+        elif any(_opposite({*p.edges_reached}) for p in shortest):
+            continue
+        behind = {i: [s for s, z in cut.items() if _near(holes[i - 1], s) >= z] for i in active}
+        as_edge = tuple(i for i in active if behind[i])
+        beyond = tuple(i for i in as_edge if all(cut[s] > faces[s] + depth / 2 for s in behind[i]))
+        shading = [holes[i - 1] for i in active if i not in as_edge]
+        try:
+            reading = tuple(
+                SectionGeometry(
+                    name,
+                    depth,
+                    sides,
+                    _effective(_given_up(p, cut, limits, located), holes, shading),
+                    lengths,
+                    gross if cut else p.segments,
+                    active,
+                    tuple(s for s in cut if s not in limits),
+                    as_edge,
+                    beyond,
+                )
+                for p in shortest
+            )
+        except ValueError as error:
+            refused = refused or error
+            continue
+        readings.append(reading)
+    if not readings:
+        assert refused is not None
+        raise refused
+    return readings
+
+
+def special_sections(node: PunchingNode, unit: str) -> list[list[tuple[SectionGeometry, ...]]]:
+    """Check every thickness level. Locate the minimum gross perimeter before applying §22.6.4.3.
+
+    Every level governs over the others. Within one, the readings of :func:`_level` are alternatives,
+    and the sections of a reading are the ones tied at its minimum perimeter.
+    """
     column = node.loaded_column
     b = _length(column.b, unit)
     h = _length(column.h, unit) if column.shape == "rectangular" else b
@@ -185,7 +306,7 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
     model_sides = (b, h)
     if column.shape != "rectangular":
         if node.column_model == "circular_arc" and column.shape == "circular":
-            return _round_sections(node, unit, b, d, limits)
+            return [[(section,)] for section in _round_sections(node, unit, b, d, limits)]
         if node.column_model != "equivalent_square":
             raise ValueError("Choose column_model explicitly: equivalent_square or, for a circle, circular_arc.")
         # ACI 318-19 §22.6.4.1.2. Preserve the physical free edges and column centre.
@@ -228,8 +349,6 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
     levels.insert(0, ("column", model_sides, (0.0, 0.0), d + t, thickness + t))
     result = []
     for name, sides, shift, depth, h_local in levels:
-        options = _candidates(node, unit, sides, shift, limits, depth)
-        lengths = tuple(o.length for o in options)
         # Model at a step: check clearance to the local loaded area as well
         # as the column. Keep tangent rays and all loads at the original O.
         active = tuple(
@@ -238,19 +357,15 @@ def special_sections(node: PunchingNode, unit: str) -> list[SectionGeometry]:
             if _clearance(node, v, b, h) < 4 * h_local
             or (name != "column" and replace(v, x=v.x - shift[0], y=v.y - shift[1]).gap(*sides) < 4 * h_local)
         )
-        for p in options:
-            if not math.isclose(p.length, min(lengths), rel_tol=1e-12):
-                continue
-            refuse_strip(p.edges_reached)
-            # The section at (d + t)/2 may fall past the edge of the thickening. The 45° crack it
-            # stands for still has the full d + t while the projection is no shorter than t (§8.2.5).
-            if cap is not None and name == "column" and min((cb - b) / 2, (ch - h) / 2) < t - 1e-12 * t:
-                if any(abs(x) > cb / 2 + 1e-10 * b or abs(y) > ch / 2 + 1e-10 * h for x, y in p.vertices):
-                    raise NotImplementedError(
-                        "The drop panel extends less than its thickness and the section around the column "
-                        "crosses its edge. That depth needs a separate model."
-                    )
-            result.append(
-                SectionGeometry(name, depth, sides, _effective(p, holes, active), lengths, p.segments, active)
-            )
+        readings = _level(name, unit, sides, shift, limits, depth, holes, active)
+        # The section at (d + t)/2 may fall past the edge of the thickening. The 45° crack it
+        # stands for still has the full d + t while the projection is no shorter than t (§8.2.5).
+        if cap is not None and name == "column" and min((cb - b) / 2, (ch - h) / 2) < t - 1e-12 * t:
+            points = [point for section in readings[0] for segment in section.gross for point in segment]
+            if any(abs(x) > cb / 2 + 1e-10 * b or abs(y) > ch / 2 + 1e-10 * h for x, y in points):
+                raise NotImplementedError(
+                    "The drop panel extends less than its thickness and the section around the column "
+                    "crosses its edge. That depth needs a separate model."
+                )
+        result.append(readings)
     return result
