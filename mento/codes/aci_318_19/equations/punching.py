@@ -41,7 +41,6 @@ from collections.abc import Sequence
 from mento.codes.aci_318_19.equations.shear import size_effect_factor
 
 __all__ = [
-    "critical_section_offset",
     "size_effect_factor",
     "location_factor",
     "side_ratio",
@@ -54,10 +53,8 @@ __all__ = [
     "minimum_strip_steel",
     "direct_shear_stress",
     "polar_moments_tensor",
-    "polar_moments_projected",
     "polar_moments_plan",
     "shear_stress_coupled",
-    "shear_stress_uncoupled",
     "governing_shear_stress",
     "net_section_actions",
     "corner_axes_421",
@@ -111,27 +108,6 @@ def corner_axes_421(
     ratio = (max(u) - min(u)) / (max(v) - min(v))
     gy = 1 - 1 / (1 + (2 / 3) * math.sqrt(max(0.0, ratio - 0.2)))
     return angle, jx, jy, 0.4, gy
-
-
-def critical_section_offset(d: float) -> float:
-    """Distance from the column face to the critical section — ACI 318-19 / CIRSOC 201-25 §22.6.4.1.
-
-    The clause locates the section so that b_o is a minimum, but "need not be
-    closer than d/2" to the faces of the column, load or reaction area (a),
-    or to a change in slab thickness (b). This is that d/2; which section
-    governs is the caller's search, not this function's. Identical in both
-    codes, as are §22.6.4.1.1 (straight sides for a square or rectangular
-    column) and §22.6.4.1.2 (a circular column may be taken as a square of
-    equal area).
-
-    Args:
-        d: Effective depth, the average of the two directions of §22.6.2.1
-            (mm, or in).
-
-    Returns:
-        d/2 (mm, or in). Same expression in both unit systems.
-    """
-    return d / 2
 
 
 def location_factor(continuous_sides: int) -> float:
@@ -408,8 +384,7 @@ def polar_moments_tensor(
         J_xy = d*I_xy + (d³/12)*Q_xy
 
     No ACI document prints it for a general polygon. Where every side runs
-    along x or y it is R8.4.4.2.3, CRSI Table 5.11 and
-    :func:`polar_moments_projected`, term by term.
+    along x or y it is R8.4.4.2.3 and CRSI Table 5.11, term by term.
 
     Args:
         d: Effective depth (mm, or in).
@@ -425,37 +400,6 @@ def polar_moments_tensor(
     """
     through_depth = d**3 / 12
     return d * I_x + through_depth * Q_yy, d * I_y + through_depth * Q_xx, d * I_xy + through_depth * Q_xy
-
-
-def polar_moments_projected(
-    d: float, I_x: float, I_y: float, I_xy: float, proj_x: float, proj_y: float
-) -> tuple[float, float, float]:
-    """J_c with the d³ term on projected lengths — ACI 421.1R-92 Eq. (B-2), for ACI 318-19 R8.4.4.2.3.
-
-    ACI 421.1R-92 App. B (p. 421.1R-11) gives the octagon beyond the shear
-    reinforcement a d³ term ``ℓ_x2*d³/6``: (d³/12) times Σ|Δx|, the length the
-    section runs along x. CRSI Table 5.13 does the same for circles:
-
-        J_x  = d*I_x  + (d³/12)*Σ|Δy|
-        J_y  = d*I_y  + (d³/12)*Σ|Δx|
-        J_xy = d*I_xy
-
-    Σ|Δx| is not a tensor: it holds only in the axes it was measured in, so
-    an inclined side counts more here than in :func:`polar_moments_tensor`.
-
-    Args:
-        d: Effective depth (mm, or in).
-        I_x: ∫(y - y_G)² dl along the section (mm³, or in³).
-        I_y: ∫(x - x_G)² dl (mm³, or in³).
-        I_xy: ∫(x - x_G)(y - y_G) dl (mm³, or in³).
-        proj_x: Σ|Δx|, the length the section runs along x (mm, or in).
-        proj_y: Σ|Δy|, the length it runs along y (mm, or in).
-
-    Returns:
-        ``(J_x, J_y, J_xy)`` (mm⁴, or in⁴).
-    """
-    through_depth = d**3 / 12
-    return d * I_x + through_depth * proj_y, d * I_y + through_depth * proj_x, d * I_xy
 
 
 def polar_moments_plan(d: float, I_x: float, I_y: float, I_xy: float) -> tuple[float, float, float]:
@@ -548,46 +492,6 @@ def shear_stress_coupled(
     g_x = (m_y * J_x - m_x * J_xy) / det
     g_y = (m_x * J_y - m_y * J_xy) / det
     return v_uv + g_x * x + g_y * y
-
-
-def shear_stress_uncoupled(
-    v_uv: float,
-    gamma_v_x: float,
-    M_sc_x: float,
-    gamma_v_y: float,
-    M_sc_y: float,
-    J_x: float,
-    J_y: float,
-    x: float,
-    y: float,
-) -> float:
-    """Factored shear stress v_u at a point, each moment on its own axis — ACI 318-19 R8.4.4.2.3.
-
-    ``v = v_uv + gamma_v_x*M_sc_x*y/J_x + gamma_v_y*M_sc_y*x/J_y``: R8.4.4.2.3
-    applied about each axis and summed, which is :func:`shear_stress_coupled`
-    with J_xy taken as 0. Where the section has a product term (an L at a
-    corner) this field does not give back the moments it is loaded with.
-    ETABS computes this one at corners, where it sets I23 = 0.
-
-    Args:
-        v_uv: Stress without moment transfer, from :func:`direct_shear_stress`
-            (MPa, or psi).
-        gamma_v_x: gamma_v of the moment about x (its b_1 runs along y).
-        M_sc_x: Moment about x at the centroid of the section (N·mm, or lb·in).
-        gamma_v_y: gamma_v of the moment about y (its b_1 runs along x).
-        M_sc_y: Moment about y at the centroid of the section (N·mm, or lb·in).
-        J_x: J_c that pairs with the moment about x (mm⁴, or in⁴).
-        J_y: J_c that pairs with the moment about y (mm⁴, or in⁴).
-        x: The point's coordinate along x, from the centroid (mm, or in).
-        y: The point's coordinate along y, from the centroid (mm, or in).
-
-    Returns:
-        v_u at (x, y), with its sign (MPa, or psi).
-
-    Raises:
-        ValueError: If J_x or J_y is not positive.
-    """
-    return shear_stress_coupled(v_uv, gamma_v_x, M_sc_x, gamma_v_y, M_sc_y, J_x, J_y, 0.0, x, y)
 
 
 def governing_shear_stress(stresses: Sequence[float]) -> float:

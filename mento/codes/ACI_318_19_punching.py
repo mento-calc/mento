@@ -19,7 +19,6 @@ from dataclasses import replace
 from mento.codes.aci_318_19.punching_sections import SectionGeometry, special_sections
 from typing import TYPE_CHECKING, cast
 
-from mento._geometry.edges import refuse_strip
 from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.punching_results import PunchingCheck, PunchingSection
@@ -97,27 +96,15 @@ def check_punching_many(node: "PunchingNode", forces: list["PunchingForces"]) ->
             raise ValueError("Effective depth in each direction must lie between zero and slab thickness.")
     if node.loaded_column.shape == "rectangular" and node.column_model is not None:
         raise ValueError("Rebuild the node for the new rectangular column without a column_model.")
-    if node.loaded_column.shape != "rectangular" or node.openings or node.capital is not None:
-        sections = special_sections(node, unit)
-        results = []
-        for force in forces:
-            cases = tuple(_section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in sections)
-            worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
-            results.append(replace(worst, section_checks=cases))
-        return tuple(results)
-    options = node.fitting_perimeters(node.slab.d_avg / 2)
-    perimeters = [section.floats(unit) for section in options]
-    if not perimeters:
-        raise ValueError("No fitting perimeter at d/2.")
-    lengths = tuple(p.length for p in perimeters)
-    shortest = min(lengths)
-    minima = [p for p in perimeters if math.isclose(p.length, shortest, rel_tol=1e-12)]
-    for p in minima:
-        refuse_strip(p.edges_reached)
-    return tuple(
-        max((_section_check(node, force, p, lengths) for p in minima), key=lambda r: (r.DCR, -r.v_c.magnitude))
-        for force in forces
-    )
+    sections = special_sections(node, unit)
+    # Nothing to compare by section around a rectangular column in a plain slab.
+    plain = node.loaded_column.shape == "rectangular" and not node.openings and node.capital is None
+    results = []
+    for force in forces:
+        cases = tuple(_section_check(node, force, g.perimeter, g.lengths, geometry=g) for g in sections)
+        worst = max(cases, key=lambda r: (r.DCR, -r.v_c.magnitude))
+        results.append(worst if plain else replace(worst, section_checks=cases))
+    return tuple(results)
 
 
 def _section_check(

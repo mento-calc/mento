@@ -125,12 +125,6 @@ class TestCheck:
         with pytest.raises(ValueError, match="without a column_model"):
             n.check()
 
-    def test_no_perimeter_fits(self, steel: SteelBar, monkeypatch: pytest.MonkeyPatch) -> None:
-        n = node(steel)
-        monkeypatch.setattr(PunchingNode, "fitting_perimeters", lambda self, offset: ())
-        with pytest.raises(ValueError, match="No fitting perimeter"):
-            n.check()
-
     def test_the_section_under_the_check(self, steel: SteelBar) -> None:
         n = node(steel)
         p: PerimeterFloats = n.fitting_perimeters(100 * mm)[0].floats("mm")

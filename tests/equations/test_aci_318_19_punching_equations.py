@@ -28,18 +28,8 @@ from mento.codes.aci_318_19.equations import shear as shear_eq
 
 
 # ---------------------------------------------------------------------------
-# §22.6.4.1 critical section offset, and lambda_s (Eq. 22.5.5.1.3)
+# lambda_s (Eq. 22.5.5.1.3)
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("d, expected", [(200.0, 100.0), (360.0, 180.0), (8.25, 4.125)])
-def test_critical_section_offset_is_half_the_depth(d, expected):
-    assert eq.critical_section_offset(d) == expected
-
-
-def test_crsi_5_13_edge_section_width():
-    # CRSI Ex. 5.13, Fig. 5.60 (p. 5-128): b1 = c1 + d/2 = 24.0 + 8.25/2 = 28.13 in (printed, rounded).
-    assert 24.0 + eq.critical_section_offset(8.25) == pytest.approx(28.13, abs=0.005)
 
 
 def test_size_effect_factor_is_the_one_way_function():
@@ -389,35 +379,6 @@ def test_etabs_a1_corner_j():
     assert J_xy == pytest.approx(-A1_D * A1_LEG**3 / 8, rel=1e-12)  # -7807.5 in⁴
 
 
-def test_tensor_and_projected_rules_agree_when_every_side_runs_along_an_axis():
-    # On the A1 L every side runs along x or y, so Δy²/ℓ = |Δy| and ΔxΔy/ℓ = 0: the same three numbers.
-    tensor = eq.polar_moments_tensor(A1_D, A1_I, A1_I, A1_I_XY, A1_LEG, A1_LEG, 0.0)
-    projected = eq.polar_moments_projected(A1_D, A1_I, A1_I, A1_I_XY, A1_LEG, A1_LEG)
-    assert tensor == pytest.approx(projected, rel=1e-15)
-
-
-def test_tensor_and_projected_rules_differ_on_inclined_sides():
-    """A square of side s turned 45 degrees: each side has |Δx| = |Δy| = s/√2.
-
-    Q_xx = Q_yy = 4*(s/√2)²/s = 2s, and Q_xy = 0 (the four sides alternate in sign);
-    Σ|Δx| = Σ|Δy| = 4s/√2 = 2√2*s. The plan integrals are the same for both rules.
-    """
-    s, d, I_plan, I_xy = 500.0, 200.0, 1.0e8, 0.0
-    J_x_t, J_y_t, _ = eq.polar_moments_tensor(d, I_plan, I_plan, I_xy, 2 * s, 2 * s, 0.0)
-    J_x_p, J_y_p, _ = eq.polar_moments_projected(d, I_plan, I_plan, I_xy, 2 * math.sqrt(2) * s, 2 * math.sqrt(2) * s)
-    assert J_x_p - J_x_t == pytest.approx(d**3 / 12 * (2 * math.sqrt(2) - 2) * s, rel=1e-9)
-    assert J_y_p - J_y_t == pytest.approx(J_x_p - J_x_t, rel=1e-12)
-
-
-def test_only_the_tensor_rule_puts_a_d3_term_in_j_xy():
-    # One side of length L at 45 degrees: Δx = Δy = L/√2, so Q_xx = Q_yy = Q_xy = L/2 and |Δx| = |Δy| = L/√2.
-    L, d, I_plan, I_xy = 300.0, 200.0, 1.0e7, 2.0e6
-    _, _, J_xy_t = eq.polar_moments_tensor(d, I_plan, I_plan, I_xy, L / 2, L / 2, L / 2)
-    _, _, J_xy_p = eq.polar_moments_projected(d, I_plan, I_plan, I_xy, L / math.sqrt(2), L / math.sqrt(2))
-    assert J_xy_t - J_xy_p == pytest.approx(d**3 / 12 * L / 2, rel=1e-12)
-    assert J_xy_p == d * I_xy
-
-
 def test_plan_rule_is_the_tensor_rule_without_the_d3_term():
     I_x, Q_yy, _ = _crsi_table_5_11(1, 660.0, 500.0, 360.0)
     J_x_plan, J_y_plan, J_xy_plan = eq.polar_moments_plan(360.0, I_x, 2.0e8, 3.0e7)
@@ -448,7 +409,7 @@ A1_J_PRINTED = 13_499.08
 def test_etabs_a1_uncoupled_stress_is_the_printed_one():
     # Printed p. 2: "Max Design Shear Stress = 262.56 lb/in²". ETABS takes I23 = 0 at corners.
     stresses = [
-        eq.shear_stress_uncoupled(A1_V_UV, *A1_MOMENTS, A1_J_PRINTED, A1_J_PRINTED, x, y) for x, y in A1_VERTICES
+        eq.shear_stress_coupled(A1_V_UV, *A1_MOMENTS, A1_J_PRINTED, A1_J_PRINTED, 0.0, x, y) for x, y in A1_VERTICES
     ]
     assert round(eq.governing_shear_stress(stresses), 2) == 262.56
     assert eq.governing_shear_stress(stresses) == stresses[0]  # at the inner corner C
@@ -489,9 +450,8 @@ def test_crsi_5_13_edge_column_stress(V, M, printed):
     J_x = 7460.0 * c_AB
     v_uv = eq.direct_shear_stress(V, 2 * b1 + b2, d)
     # M_sc_y = 0 and x = 0, so J_y does not enter; it only has to be positive.
-    v_u = eq.shear_stress_uncoupled(v_uv, 0.38, -M * KIP_FT, 0.38, 0.0, J_x, J_x, 0.0, -c_AB)
+    v_u = eq.shear_stress_coupled(v_uv, 0.38, -M * KIP_FT, 0.38, 0.0, J_x, J_x, 0.0, 0.0, -c_AB)
     assert v_u == pytest.approx(printed, abs=0.1)
-    assert eq.shear_stress_coupled(v_uv, 0.38, -M * KIP_FT, 0.38, 0.0, J_x, J_x, 0.0, 0.0, -c_AB) == v_u
 
 
 def test_positive_moments_raise_the_stress_on_plus_y_and_plus_x():
@@ -534,28 +494,20 @@ def test_only_the_coupled_field_gives_back_the_moments_it_carries():
     assert coupled == pytest.approx((V, 0.4 * M_x, 0.4 * M_y), rel=1e-12)
 
     uncoupled = _returned_by_the_walls(
-        lambda x, y: eq.shear_stress_uncoupled(v_uv, 0.4, M_x, 0.4, M_y, J_x, J_y, x, y), A1_D
+        lambda x, y: eq.shear_stress_coupled(v_uv, 0.4, M_x, 0.4, M_y, J_x, J_y, 0.0, x, y), A1_D
     )
     assert uncoupled[0] == pytest.approx(V, rel=1e-12)
     assert abs(uncoupled[1]) < 0.5 * abs(0.4 * M_x)
     assert abs(uncoupled[2]) < 0.5 * abs(0.4 * M_y)
 
 
-@pytest.mark.parametrize(
-    "rule",
-    [
-        lambda: eq.polar_moments_tensor(A1_D, A1_I, A1_I, A1_I_XY, A1_LEG, A1_LEG, 0.0),
-        lambda: eq.polar_moments_projected(A1_D, A1_I, A1_I, A1_I_XY, A1_LEG, A1_LEG),
-    ],
-)
-def test_a_d3_rule_returns_v_exactly_and_the_moments_short(rule):
+def test_the_d3_rule_returns_v_exactly_and_the_moments_short():
     """The d³ term is not a line integral of the in-plane lever arm, so the moments come back short.
 
-    On the A1 L the two d³ rules give the same J here (every side runs along
-    an axis), and the field returns 0.9143 of gamma_v*M_x and 0.9147 of
+    On the A1 L the field returns 0.9143 of gamma_v*M_x and 0.9147 of
     gamma_v*M_y: about 9 % short. V is exact, as with :func:`polar_moments_plan`.
     """
-    J_x, J_y, J_xy = rule()
+    J_x, J_y, J_xy = eq.polar_moments_tensor(A1_D, A1_I, A1_I, A1_I_XY, A1_LEG, A1_LEG, 0.0)
     V, M_x, M_y = 25_994.0, 44.4542 * KIP_FT, 44.7095 * KIP_FT
     v_uv = eq.direct_shear_stress(V, 2 * A1_LEG, A1_D)
 
@@ -578,11 +530,6 @@ def test_a_d3_rule_returns_v_exactly_and_the_moments_short(rule):
 def test_a_singular_system_is_refused_by_name(J_x, J_y, J_xy):
     with pytest.raises(ValueError, match="singular"):
         eq.shear_stress_coupled(1.0, 0.4, 1.0e7, 0.4, 1.0e7, J_x, J_y, J_xy, 100.0, 100.0)
-
-
-def test_the_uncoupled_field_refuses_a_zero_j_too():
-    with pytest.raises(ValueError, match="singular"):
-        eq.shear_stress_uncoupled(1.0, 0.4, 1.0e7, 0.4, 0.0, 0.0, 1.0e8, 0.0, 100.0)
 
 
 @pytest.mark.parametrize(

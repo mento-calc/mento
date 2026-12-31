@@ -135,6 +135,21 @@ def test_stud_minimum_and_spacing_failure_even_at_low_shear(steel):
     show_design(r)
 
 
+@pytest.mark.parametrize("bare, governs", [(1.15, "minimum"), (1.6, "strength")])
+def test_the_minimum_steel_governs_just_past_the_concrete(steel, bare, governs):
+    # phi 4 sqrt(f'c) b0 d is the bare strength (lambda_s = 1 at 8 in), and studs keep phi 3 sqrt(f'c) of it.
+    # So the demand is (4 bare - 3) sqrt(f'c) against a minimum of 2 sqrt(f'c), §§22.6.6.1, 22.6.7.2 and 22.6.8.3.
+    root = math.sqrt(4000)
+    r = design(us(steel, v=bare * 0.75 * 4 * root * 112 * 8 / 1000), diameter=0.375 * inch)
+    assert r.bare.DCR == pytest.approx(bare)
+    per_line = root * 112 * r.layout.spacing.to("inch").magnitude / 50000
+    assert r.A_v_min.magnitude == pytest.approx(2 * per_line)
+    assert r.A_v_strength.magnitude == pytest.approx((4 * bare - 3) * per_line)
+    assert (r.A_v_min > r.A_v_strength) == (governs == "minimum")
+    assert r.A_v_required == max(r.A_v_min, r.A_v_strength)
+    assert r.status == "sized" and r.A_v_provided >= r.A_v_required
+
+
 def test_metric_closed_stirrups(steel):
     slab = PunchingSlab(concrete=Concrete_ACI_318_19(name="H25", f_c=25 * MPa), steel_bar=steel, h=25 * cm, c_c=2 * cm)
     slab.set_effective_depth(200 * mm, 200 * mm)
