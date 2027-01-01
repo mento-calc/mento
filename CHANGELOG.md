@@ -29,7 +29,8 @@ from the release history and are summaries rather than complete lists.
 - `PunchingForces`: the actions at a punching node, taken at the axis of the column.
 - **Corner columns by two methods**, about the axes of the slab and about the principal axes
   of the section. `check()` solves both and gives a verdict when they agree. When they do
-  not, the connection is incomplete until `corner_method` picks one.
+  not, the connection is incomplete until `corner_method` picks one. `design()` without a
+  method sizes studs or stirrups that satisfy both.
 - **Wide openings.** Under ACI 318-19 and CIRSOC 201-25 an opening is solved by its tangents and
   as a straight cut across the slab, and the less unfavourable counts. The results name the
   openings taken that way, and flag the ones the section does not touch as an interpretation.

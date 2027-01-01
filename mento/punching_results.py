@@ -589,6 +589,10 @@ class PunchingDesign:
     ``status`` is ``"not_required"``, ``"sized"``, ``"rejected"`` with the
     reasons in ``issues``, or ``"incomplete"``. ``missing`` names the data to
     declare: studs by a free edge need the size of their head and rail.
+
+    At a corner without a ``corner_method`` the layout answers to both, and
+    ``bare`` and ``outer`` are the worse of the two. ``corner_bare`` and
+    ``corner_outer`` compare them.
     """
 
     status: str
@@ -612,6 +616,8 @@ class PunchingDesign:
     pressure_centroid: tuple[Quantity, Quantity] | None = None
     advisories: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    corner_bare: PunchingComparison | None = None
+    corner_outer: PunchingComparison | None = None
     #: Under EN 1992-1-1, the arrangement sized, to declare on a node, and its check.
     reinforcement: PunchingReinforcement | None = None
     reinforced: PunchingConnection | None = None
@@ -644,3 +650,13 @@ def envelope_punching(checks: Sequence[PunchingCheck]) -> PunchingCheck:
     if governing is None:
         raise ValueError("envelope_punching needs at least one checked combination.")
     return replace(governing, label="envelope", combination=governing.combination or governing.label)
+
+
+def compare_methods(left: tuple[PunchingCheck, ...], right: tuple[PunchingCheck, ...]) -> PunchingComparison | None:
+    """Both corner methods side by side, or ``None`` where no section is an L."""
+    cases = (case for result in (*left, *right) for case in result.section_checks or (result,))
+    if not any(case.section is not None and len(case.section.edges) == 2 for case in cases):
+        return None
+    pairs = tuple(zip(left, right, strict=True))
+    crossings = tuple(x.combination for x, y in pairs if (x.DCR > 1) != (y.DCR > 1))
+    return PunchingComparison(envelope_punching(left), envelope_punching(right), crossings, pairs)

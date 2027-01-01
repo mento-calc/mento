@@ -703,6 +703,12 @@ def show_design(result: "PunchingDesign") -> None:
             f"{result.bare.section.edition} · Bare table {result.bare.section.strength_table}, "
             f"row {', '.join(result.bare.section.governing_rows)}. Reinforced table 22.6.6.1."
         )
+    for place, pair in (("Bare", result.corner_bare), ("Outer", result.corner_outer)):
+        if pair is not None:
+            parts.append(
+                f"{place} corner by both methods. Slab axes DCR {pair.slab_axes.DCR:.5f}, "
+                f"principal axes DCR {pair.principal_axes.DCR:.5f}."
+            )
     if result.issues:
         parts.append("**Review** " + ", ".join(result.issues))
     if result.missing:

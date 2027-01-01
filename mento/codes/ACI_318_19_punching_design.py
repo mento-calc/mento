@@ -13,7 +13,15 @@ from mento.codes.registry import design_code
 from mento.codes.aci_318_19.punching_rules import PunchingRules
 from mento.codes.aci_318_19.punching_sections import opening_clearances
 from mento.punching_perimeter import PerimeterFloats, build_critical_perimeter
-from mento.punching_results import PunchingLayout, PunchingDesign, envelope_punching, identify_checks
+from mento.punching_results import (
+    PunchingCheck,
+    PunchingComparison,
+    PunchingDesign,
+    PunchingLayout,
+    compare_methods,
+    envelope_punching,
+    identify_checks,
+)
 from mento.units import MPa, psi, inch, mm, Quantity
 
 if TYPE_CHECKING:
@@ -143,6 +151,14 @@ def _clear_of_openings(node: PunchingNode, sections: list[PerimeterFloats], unit
         )
 
 
+def _worse(
+    runs: list[tuple[PunchingCheck, ...]],
+) -> tuple[tuple[PunchingCheck, ...], PunchingComparison | None]:
+    """The worse method of each combination, and both side by side where there are two."""
+    checks = tuple(max(pair, key=lambda check: check.DCR) for pair in zip(*runs, strict=True))
+    return checks, compare_methods(*runs) if len(runs) == 2 else None
+
+
 def design_punching_ACI_318_19(
     node: PunchingNode,
     *,
@@ -161,7 +177,11 @@ def design_punching_ACI_318_19(
     rail_width: Quantity | None = None,
     edge_cover: Quantity | None = None,
 ) -> PunchingDesign:
-    """One common layout for all combinations, without changing the bare check snapshot."""
+    """One common layout for all combinations, without changing the bare check snapshot.
+
+    At a corner without a method it is one for both methods too. They share the
+    sections and the strength, so the worse stress of each section covers both.
+    """
     if node.loaded_column.shape != "rectangular":
         raise NotImplementedError("Reinforcement design requires a rectangular column. Use check() for other supports.")
     if node.capital is not None:
@@ -186,7 +206,9 @@ def design_punching_ACI_318_19(
     _count(max_lines, 1, "max_lines")
     if lines is not None:
         _count(lines, 1, "lines")
-    bare = envelope_punching(node._shear_checks())
+    nodes = node._by_corner_method() if node._undecided_corner else (node,)
+    bare_checks, corner_bare = _worse([one._shear_checks() for one in nodes])
+    bare = envelope_punching(bare_checks)
     section = bare.section
     assert section is not None
     d = float(bare.d.to(L).magnitude)
@@ -208,7 +230,7 @@ def design_punching_ACI_318_19(
     nx = math.ceil(h / (2 * d)) + 1 if legs_x is None else _count(legs_x, 2, "legs_x")
     ny = math.ceil(b / (2 * d)) + 1 if legs_y is None else _count(legs_y, 2, "legs_y")
     if bare.DCR <= 1 and lines is None:
-        return PunchingDesign("not_required", bare)
+        return PunchingDesign("not_required", bare, corner_bare=corner_bare)
     _clear_of_openings(node, [], unit)
     if sum(math.isclose(float(p.to(L).magnitude), b0, rel_tol=1e-12) for p in section.candidate_lengths) != 1:
         raise NotImplementedError("Cruciform design needs a unique inner perimeter.")
@@ -243,7 +265,7 @@ def design_punching_ACI_318_19(
     # Fixed layouts retain the supplied pitch, including finer precision.
     s = _schedule_length(smax) if spacing is None else target
     if s <= 0:
-        return PunchingDesign("rejected", bare, ("shaft_interference",), s_max=smax * L)
+        return PunchingDesign("rejected", bare, ("shaft_interference",), s_max=smax * L, corner_bare=corner_bare)
     vs = provided * fy / (b0 * s)
     ratio = vu / min(limit, phi * (vc + vs))
     # ACI 421.1R-20 §4.3.2 discusses close first stirrups. For studs flag for review only.
@@ -284,6 +306,7 @@ def design_punching_ACI_318_19(
             A_v_min=minimum * s * L**2,
             A_v_required=need * s * L**2,
             A_v_provided=provided * L**2,
+            corner_bare=corner_bare,
         )
     # The lines that fit before each free edge the inner section does not reach.
     least_body = db if not studs else max(wide or math.sqrt(eq.MIN_HEAD_AREA_RATIO) * db, rail or 0.0)
@@ -296,20 +319,24 @@ def design_punching_ACI_318_19(
     for n in [lines] if lines is not None else range(1, max_lines + 1):
         short = {side: fit for side, fit in room_for.items() if fit < n}
         polygons = _outer_sections(node, eq.outer_offset(s0 + (n - 1) * s, d), unit, section.edges, tuple(short))
-        checks = identify_checks(
-            tuple(
-                max(
-                    (
-                        _section_check(
-                            node, f, p, (p.length,), outer_capacity=phi * exterior, outer_row="e" if studs else "a"
-                        )
-                        for p in polygons
-                    ),
-                    key=lambda check: check.DCR,
+        runs = [
+            identify_checks(
+                tuple(
+                    max(
+                        (
+                            _section_check(
+                                one, f, p, (p.length,), outer_capacity=phi * exterior, outer_row="e" if studs else "a"
+                            )
+                            for p in polygons
+                        ),
+                        key=lambda check: check.DCR,
+                    )
+                    for f in node.forces
                 )
-                for f in node.forces
             )
-        )
+            for one in nodes
+        ]
+        checks, corner_outer = _worse(runs)
         outer = envelope_punching(checks)
         history.append((n, outer.combination, outer.DCR))
         if outer.DCR <= 1:
@@ -371,6 +398,8 @@ def design_punching_ACI_318_19(
         inner_DCR=ratio,
         outer=outer,
         outer_checks=checks,
+        corner_bare=corner_bare,
+        corner_outer=corner_outer,
         trials=tuple(history),
         outer_area=poly.enclosed_area * L**2,
         pressure_centroid=(poly.enclosed_centroid[0] * L, poly.enclosed_centroid[1] * L),

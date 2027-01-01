@@ -647,6 +647,22 @@ class PunchingReport:
         self.page(f"Armadura preliminar     /     {r.combination or 'Envolvente'}", "Control del perímetro exterior")
         if context:
             self.paragraph(context)
+        pairs = [
+            (place, both)
+            for place, both in (("Sin armadura", design.corner_bare), ("Exterior", design.corner_outer))
+            if both is not None
+        ]
+        if pairs:
+            self.paragraph(
+                "No se eligió un método de esquina. La armadura se dimensiona para cumplir con los dos, "
+                "con el más desfavorable en cada sección."
+            )
+            self.table(
+                ["DCR por método", "Ejes de losa", "Ejes principales"],
+                [[place, fmt(both.slab_axes.DCR, 5), fmt(both.principal_axes.DCR, 5)] for place, both in pairs],
+                [6.0, 5.5, 5.5],
+                (0,),
+            )
         layout = design.layout
         if layout is None or design.outer is None:
             self.paragraph(
@@ -661,7 +677,7 @@ class PunchingReport:
         assert outer.section and design.inner_DCR is not None
         kind = "pernos" if layout.system == "studs" else "ramas de estribo"
         self.paragraph(
-            f"{p.edition}, {_METHOD[p.method].lower()}. Se estudian {layout.lines} líneas de {layout.legs_per_line} {kind} de diámetro {_dimension(layout.diameter, length)} {length}. Primera línea a {_dimension(layout.first, length)} {length} de la cara y paso radial de {_dimension(layout.spacing, length)} {length}."
+            f"{p.edition}, {'los dos métodos de esquina' if pairs else _METHOD[p.method].lower()}. Se estudian {layout.lines} líneas de {layout.legs_per_line} {kind} de diámetro {_dimension(layout.diameter, length)} {length}. Primera línea a {_dimension(layout.first, length)} {length} de la cara y paso radial de {_dimension(layout.spacing, length)} {length}."
         )
         if layout.spans is not None:
             places = 1 if length == "mm" else 2

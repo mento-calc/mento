@@ -99,7 +99,8 @@ ACI 421.1R-20 does. ``check()`` solves both.
 
 Where both agree there is a verdict. Where they do not, the status is ``incomplete`` until you
 pick one, ``corner_method="slab_axes_v11"`` or ``corner_method="principal_axes_421_20"``, when
-you build the node. ``design()`` always needs it.
+you build the node. ``design()`` does not wait for that: without a method it sizes one layout that
+satisfies both, and ``design.corner_bare`` and ``design.corner_outer`` compare them.
 
 Sizing studs or stirrups
 ------------------------

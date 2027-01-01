@@ -176,10 +176,8 @@ def test_si_beta_size_limit_and_threshold():
         assert eq.peripheral_spacing(200, v, 25, 0.75, studs=True, is_imperial=False) == s
 
 
-def test_no_false_pass_at_ceiling_or_unsupported_topology(steel):
+def test_no_false_pass_at_ceiling(steel):
     assert "stress_ceiling" in design(us(steel, v=500)).issues
-    with pytest.raises(ValueError, match="corner_method"):
-        design(us(steel, edges={"+x": 0 * inch, "+y": 0 * inch}, method=None))
 
 
 def test_automatic_and_fixed_legs(steel):

@@ -27,6 +27,7 @@ from mento.punching_results import (
     PunchingConnection,
     PunchingDesign,
     PunchingRequirement,
+    compare_methods,
     envelope_punching,
     identify_checks,
 )
@@ -700,16 +701,6 @@ def _free_edges(edges: object) -> Mapping[str, Quantity]:
     return MappingProxyType({side: edges[side] for side in _EDGE_SIDES if side in edges})
 
 
-def _compare(left: tuple[PunchingCheck, ...], right: tuple[PunchingCheck, ...]) -> PunchingComparison | None:
-    """Both corner methods side by side, or ``None`` where no section is an L."""
-    cases = (case for result in (*left, *right) for case in result.section_checks or (result,))
-    if not any(case.section is not None and len(case.section.edges) == 2 for case in cases):
-        return None
-    pairs = tuple(zip(left, right, strict=True))
-    crossings = tuple(x.combination for x, y in pairs if (x.DCR > 1) != (y.DCR > 1))
-    return PunchingComparison(envelope_punching(left), envelope_punching(right), crossings, pairs)
-
-
 class PunchingNode(NodeGeometry):
     """
     A slab-column connection: a PunchingSlab on its support, with the actions of
@@ -1000,7 +991,7 @@ class PunchingNode(NodeGeometry):
         self._punching_checked = False
         self._punching_checks = ()
         self._checked_inputs = None
-        checks, result = self._solve() if self._corner_method or len(self.edges) < 2 else self._solve_corner()
+        checks, result = self._solve_corner() if self._undecided_corner else self._solve()
         self._punching_checks = checks
         self._punching_checked = True
         self._checked_inputs = self._inputs()
@@ -1021,6 +1012,11 @@ class PunchingNode(NodeGeometry):
             requirements = evaluate(self, checks)
         return checks, PunchingConnection.from_checks(shear, requirements)
 
+    @property
+    def _undecided_corner(self) -> bool:
+        """Whether the section can be a corner and no method was chosen for it."""
+        return self._corner_method is None and len(self.edges) > 1
+
     def _by_corner_method(self) -> tuple[PunchingNode, PunchingNode]:
         """This node by each corner method, slab axes first."""
         first, second = copy(self), copy(self)
@@ -1031,7 +1027,7 @@ class PunchingNode(NodeGeometry):
     def _solve_corner(self) -> tuple[tuple[PunchingCheck, ...], PunchingConnection]:
         """Both corner methods, or a single run where the edges are too far for an L section."""
         (left, first), (right, second) = (node._solve() for node in self._by_corner_method())
-        comparison = _compare(left, right)
+        comparison = compare_methods(left, right)
         if comparison is None:
             return left, first
         result = PunchingConnection.from_methods(first, second, comparison)
@@ -1066,7 +1062,7 @@ class PunchingNode(NodeGeometry):
     def compare_corner_methods(self) -> PunchingComparison:
         """Evaluate two independent envelopes without modifying the selected method or results."""
         left, right = (node._shear_checks() for node in self._by_corner_method())
-        comparison = _compare(left, right)
+        comparison = compare_methods(left, right)
         if comparison is None:
             raise ValueError("No governing L section for a corner comparison.")
         return comparison
@@ -1123,6 +1119,10 @@ class PunchingNode(NodeGeometry):
         area would fit. Towards an edge farther away the lines stop where they
         no longer fit, and the outer section runs to that edge if it is the
         shorter. Openings past 4h and past the outer section change nothing.
+
+        A corner without a corner_method gets a layout that satisfies both, and
+        corner_bare and corner_outer on the result compare them. Each section is
+        sized by the less favourable of the two.
 
         EN 1992-1-1 also sizes stirrups in a square grid, system="stirrup_grid".
         Its result carries the arrangement in ``reinforcement``, ready for a
